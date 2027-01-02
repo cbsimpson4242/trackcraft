@@ -248,7 +248,7 @@ fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
 }
 fn frames(n: i64, rate: u32) -> String {
     let ms = n as f64 * 1000. / rate.max(1) as f64;
-    format!("{ms:.1} ms • {n}")
+    told!("{ms:.1} ms • {n}", ms, n)
 }
 fn jack_of(input: Input) -> Option<Jack> {
     match input {
@@ -279,7 +279,7 @@ impl Studio {
             Err(_) if !path.exists() => {}
             Err(e) => {
                 let _ = std::fs::copy(&path, path.with_extension("json.bak"));
-                self.status = format!("{} unreadable: {e:#}", path.display());
+                self.status = said!("{path} unreadable: {e:#}", path = path.display(), e);
             }
         }
         self.wires.path = Some(path);
@@ -319,7 +319,7 @@ impl Studio {
             session::swap_file(path, |f| Ok(serde_json::to_writer_pretty(f, &now)?))
         };
         if let Err(e) = write() {
-            self.status = format!("Audio settings not saved: {e:#}");
+            self.status = said!("Audio settings not saved: {e:#}", e);
         }
         self.wires.saved = now;
     }
@@ -423,11 +423,11 @@ impl Studio {
         };
         let name = side.named(jack).unwrap_or_else(|| {
             let word = if input { "In" } else { "Out" };
-            format!("{word} {}", jack.label())
+            told!("{word} {jack}", word, jack = jack.label())
         });
         match self.jack_there(input, jack) {
             true => name,
-            false => format!("{name} (missing)"),
+            false => told!("{name} (missing)", name),
         }
     }
     pub(super) fn jack_there(&self, input: bool, jack: Jack) -> bool {
@@ -553,7 +553,7 @@ impl Studio {
     /// Tell what was passed over, once the choice is made.
     pub(super) fn wires_noted(&mut self) {
         if let Some(note) = self.wires.note.take() {
-            self.status = note;
+            self.status = note.into();
         }
     }
     /// The next MIDI port for the notes of a hardware instrument.
@@ -578,7 +578,7 @@ impl Studio {
             if let Some(jack) = jack.filter(|j| !self.jack_there(input, *j)) {
                 let word = if input { "from" } else { "to" };
                 all.push(Gone {
-                    name: format!("{name} {word}"),
+                    name: told!("{name} {word}", name = known(name), word = known(word)),
                     wants: self.jack_name(input, jack).replace(" (missing)", ""),
                     from,
                 });
@@ -613,7 +613,7 @@ impl Studio {
                 look(
                     input,
                     Some(c.jack),
-                    &format!("{name}, {what}"),
+                    &told!("{name}, {what}", name, what),
                     Route::Gear(c.who),
                 );
             }
@@ -644,12 +644,15 @@ impl Studio {
         let one = all.first()?;
         let rest = match all.len() {
             1 => String::new(),
-            n => format!(" and {} more", n - 1),
+            n => told!(" and {number} more", number = n - 1),
         };
         let key = self.key_text("go.audio");
-        Some(format!(
-            "Not on this device: {} {}{rest}   •   {key} shows what is missing",
-            one.name, one.wants
+        Some(told!(
+            "Not on this device: {name} {wants}{rest}   •   {key} shows what is missing",
+            name = one.name,
+            wants = one.wants,
+            rest,
+            key
         ))
     }
     /// Give a route up for good, for something that is there.
@@ -708,7 +711,7 @@ impl Studio {
             Ok(())
         })?;
         self.rebuild()?;
-        self.status = format!("{} {} no longer   •   Ctrl+Z to undo", g.name, g.wants);
+        self.status = said!("{name} {wants} no longer   •   Ctrl+Z to undo", name = g.name, wants = g.wants);
         Ok(())
     }
 
@@ -724,12 +727,14 @@ impl Studio {
         if let Some(p) = self.wires.print.as_ref().filter(|p| p.of == now) {
             return Ok(Some(p.print.clone()));
         }
-        anyhow::bail!(
-            "{} {} hardware, which only plays in real time   •   {} plays the song once and exports it",
-            names.join(", "),
-            if names.len() == 1 { "uses" } else { "use" },
-            self.key_text("file.export-live")
-        )
+        let why = counted!(
+            names.len(),
+            "{names} uses hardware, which only plays in real time   •   {key} plays the song once and exports it",
+            "{names} use hardware, which only plays in real time   •   {key} plays the song once and exports it",
+            names = names.join(", "),
+            key = self.key_text("file.export-live")
+        );
+        bail!(why)
     }
     /// The song plays for what hardware gives back.
     pub(super) fn passing(&self) -> bool {
@@ -764,13 +769,13 @@ impl Studio {
         let names = bay::needs(&self.now.session);
         ensure!(
             !names.is_empty(),
-            "No track uses hardware, so nothing has to play in real time   •   {} exports",
-            self.key_text("file.export")
+            "No track uses hardware, so nothing has to play in real time   •   {key_text} exports",
+            key_text = self.key_text("file.export")
         );
         let missing = self.gone();
         let cut = |g: &&Gone| matches!(g.from, Route::Gear(..));
         if let Some(g) = missing.iter().find(cut) {
-            anyhow::bail!("{} {} is not on this device", g.name, g.wants);
+            bail!("{name} {wants} is not on this device", name = g.name, wants = g.wants);
         }
         if self.play.is_some() {
             self.pause()?;
@@ -808,9 +813,9 @@ impl Studio {
             then,
         });
         self.wires.played = true;
-        self.status = format!(
-            "Real-time pass for {}   •   Leave the project alone. Space ends it",
-            names.join(", ")
+        self.status = said!(
+            "Real-time pass for {names}   •   Leave the project alone. Space ends it",
+            names = names.join(", ")
         );
         Ok(())
     }
@@ -840,17 +845,18 @@ impl Studio {
             "The project was changed during the real-time pass. Run it again"
         );
         if ended {
-            self.status = format!("Real-time pass ended early. Nothing was {what}");
+            self.status = said!("Real-time pass ended early. Nothing was {what}", what);
             return Ok(());
         }
-        done.with_context(|| format!("The real-time pass broke off. Nothing was {what}"))?;
+        done.with_context(|| told!("The real-time pass broke off. Nothing was {what}", what))?;
         self.cursor = 0;
         let late = pass.print.trouble();
         ensure!(
             late == 0,
             "The hardware came back too late {late} times, so nothing was {what}. Try a larger \
-             buffer, or measure the delay on the audio page"
-        );
+             buffer, or measure the delay on the audio page",
+            late,
+            what);
         self.wires.print = Some(Printed {
             print: pass.print,
             of: pass.of,
@@ -890,21 +896,21 @@ impl Studio {
             Some(News::Back(name)) => {
                 self.wires.tried = None;
                 self.wires.counts = [None, None];
-                self.status = format!("Audio is back: {name}   •   Space to play");
+                self.status = said!("Audio is back: {name}   •   Space to play", name);
             }
             Some(News::Told(text)) if !self.capturing() && self.wires.pass.is_none() => {
-                self.status = text;
+                self.status = text.into();
             }
             Some(News::Told(_)) => {}
             // The others go on, and so does a recording. It has to know.
             Some(News::Part(text)) => {
                 self.wires.counts = [None, None];
-                self.status = text;
+                self.status = text.into();
             }
         }
         if !self.recording() {
             if let Some(why) = self.wires.broke.take() {
-                self.status += &format!("   •   The audio device is gone: {why}");
+                self.status += &told!("   •   The audio device is gone: {why}", why);
             }
         }
         self.wires_seek();
@@ -934,13 +940,13 @@ impl Studio {
             self.wires.seen = Some(self.key);
             self.gone_learn();
             if let Some(note) = self.gone_note() {
-                self.status = note;
+                self.status = note.into();
             }
         }
         let playing = self.play.is_some();
-        if playing && !self.wires.played && self.status.starts_with("Playing") {
+        if playing && !self.wires.played && self.status.starts_with(say("Playing")) {
             if let Some(note) = self.gone_note() {
-                self.status = note;
+                self.status = note.into();
             }
         }
         self.check_tick();
@@ -988,9 +994,10 @@ impl Studio {
         }
         let key = self.key_text("go.audio");
         self.wires.broke = self.recording().then(|| why.into());
-        self.status = format!(
-            "The audio device is gone: {why}   •   It goes on when it is back, or choose another with {key}"
-        );
+        self.status = said!(
+            "The audio device is gone: {why}   •   It goes on when it is back, or choose another with {key}",
+            why = known(why),
+            key);
     }
     /// Open what the page shows, once for every device.
     fn wires_look(&mut self) {
@@ -1002,7 +1009,7 @@ impl Studio {
             // Asking also keeps it open.
             let done = self.wires.rig.output().map(drop);
             if let (true, Err(e)) = (fresh, done) {
-                self.status = format!("The audio device does not open: {e:#}");
+                self.status = said!("The audio device does not open: {e:#}", e);
             }
         }
         if fresh {
@@ -1046,12 +1053,12 @@ impl Studio {
         if rolls {
             self.cursor = at.min(session::MAX_FRAMES - 1);
             self.start_playing()?;
-            self.status = "Playing with the server   •   Space to pause".into();
+            self.status = say("Playing with the server   •   Space to pause").into();
         } else if self.recording() {
             self.tape_end()?;
         } else {
             self.pause()?;
-            self.status = "Stopped with the server".into();
+            self.status = say("Stopped with the server").into();
         }
         Ok(())
     }
@@ -1060,7 +1067,7 @@ impl Studio {
 
     pub(super) fn measure(&mut self) -> Result<()> {
         if self.wires.probe.take().is_some() {
-            self.status = "Measurement stopped".into();
+            self.status = say("Measurement stopped").into();
             return Ok(());
         }
         ensure!(!self.capturing(), commands::TAKING);
@@ -1068,10 +1075,10 @@ impl Studio {
         let (out, input) = self.wires.test;
         self.wires.found = None;
         self.wires.probe = Some(Probe::start(&self.rig(), out, input)?);
-        self.status = format!(
-            "Measuring from {} to {}   •   A short burst of noise is heard",
-            self.jack_name(false, out),
-            self.jack_name(true, input)
+        self.status = said!(
+            "Measuring from {jack_name} to {jack_name2}   •   A short burst of noise is heard",
+            jack_name = self.jack_name(false, out),
+            jack_name2 = self.jack_name(true, input)
         );
         Ok(())
     }
@@ -1081,14 +1088,14 @@ impl Studio {
         };
         self.wires.probe = None;
         self.status = match &found {
-            Ok(f) => format!(
-                "Round trip of {} samples at {}   •   Use it as recording offset or for a device",
-                f.frames,
-                audio::khz(f.rate)
+            Ok(f) => said!(
+                "Round trip of {frames} samples at {what}   •   Use it as recording offset or for a device",
+                frames = f.frames,
+                what = audio::khz(f.rate)
             ),
-            Err(e) => format!("No result: {e:#}"),
+            Err(e) => said!("No result: {e:#}", e),
         };
-        self.wires.found = Some(found.map_err(|e| format!("{e:#}")));
+        self.wires.found = Some(found.map_err(|e| told!("{e:#}", e)));
     }
     fn found(&self) -> Result<Found> {
         let found = self.wires.found.as_ref();
@@ -1126,7 +1133,7 @@ impl Studio {
             Ok(())
         })?;
         self.rebuild()?;
-        self.status = format!("{late} samples are made up for   •   Ctrl+Z to undo");
+        self.status = said!("{late} samples are made up for   •   Ctrl+Z to undo", late);
         Ok(())
     }
     fn found_to_recorder(&mut self) -> Result<()> {
@@ -1136,7 +1143,7 @@ impl Studio {
             "This is more than recordings can be moved by"
         );
         self.recorder_set(|r| r.offset = offset);
-        self.status = format!("Recordings are put {offset} samples earlier from now on");
+        self.status = said!("Recordings are put {offset} samples earlier from now on", offset);
         Ok(())
     }
 
@@ -1152,25 +1159,25 @@ impl Studio {
     pub(super) fn dim_toggle(&mut self) -> Result<()> {
         let next = !self.section().main.dim;
         self.section_set(|s| (s.main.dim, s.second.dim) = (next, next));
-        self.status = format!(
-            "Dim {}   •   Exports are not touched",
-            on(next).to_lowercase()
+        self.status = said!(
+            "Dim {on}   •   Exports are not touched",
+            on = on(next).to_lowercase()
         );
         Ok(())
     }
     pub(super) fn mono_toggle(&mut self) -> Result<()> {
         let next = !self.section().main.mono;
         self.section_set(|s| (s.main.mono, s.second.mono) = (next, next));
-        self.status = format!(
-            "Mono {}   •   Exports are not touched",
-            on(next).to_lowercase()
+        self.status = said!(
+            "Mono {on}   •   Exports are not touched",
+            on = on(next).to_lowercase()
         );
         Ok(())
     }
     /// Refuse to have speakers or headphones play where a voltage is.
     fn sound_there(&self, jack: Jack, on: bool) -> Result<()> {
         match self.refused(Who::Monitor, jack, false).filter(|_| on) {
-            Some(no) => anyhow::bail!(no),
+            Some(no) => bail!(no),
             None => Ok(()),
         }
     }
@@ -1180,11 +1187,11 @@ impl Studio {
         self.sound_there(self.section().at(place).jack, next)?;
         self.section_set(|s| s.at_mut(place).on = next);
         let jack = self.section().at(place).jack;
-        self.status = format!(
-            "{} {}   •   {}",
-            place.name(),
-            on(next).to_lowercase(),
-            self.jack_name(false, jack)
+        self.status = said!(
+            "{place} {on}   •   {jack_name}",
+            place = place.name(),
+            on = on(next).to_lowercase(),
+            jack_name = self.jack_name(false, jack)
         );
         Ok(())
     }
@@ -1198,7 +1205,7 @@ impl Studio {
         if !self.gone().is_empty() {
             self.wires.face = Face::Missing;
         }
-        self.status = "Audio device   •   Page shows more   •   F1 returns to Session".into();
+        self.status = say("Audio device   •   Page shows more   •   F1 returns to Session").into();
         Ok(())
     }
     pub(super) fn open_monitors(&mut self) -> Result<()> {
@@ -1241,7 +1248,7 @@ impl Studio {
             Face::Missing => {
                 let gone = self.gone();
                 let (leaf, pages) = self.leaf(gone.len());
-                let turn = format!("{} of {pages}", leaf + 1);
+                let turn = told!("{leaf} of {pages}", leaf = leaf + 1, pages);
                 all.push(tool("Audio", "Missing", gone.len(), !gone.is_empty()));
                 all.push(tool("Audio", "More of the list", turn, false));
                 let lost = match self.section().lost {
@@ -1251,7 +1258,7 @@ impl Studio {
                 all.push(tool("Audio", "Missing outputs", lost, false));
                 for (k, g) in gone.iter().skip(leaf * LIST).take(LIST).enumerate() {
                     let group = ["Not on this device", "More of them", "Even more"][k / 6];
-                    all.push(tool(group, &g.name, &g.wants, false));
+                    all.push(tool(group, g.name.clone(), g.wants.clone(), false));
                 }
             }
         }
@@ -1264,16 +1271,16 @@ impl Studio {
         let direct = io.system == Kind::Direct;
         let server = io.system == Kind::Jack;
         let state = match (&r.lost, r.output) {
-            (Some(_), _) => "Gone, try again".into(),
-            (None, Some(s)) => format!("Open, {}", audio::khz(s.rate)),
-            _ => "Opens to play".into(),
+            (Some(_), _) => say("Gone, try again").into(),
+            (None, Some(s)) => told!("Open, {what}", what = audio::khz(s.rate)),
+            _ => say("Opens to play").into(),
         };
         all.push(tool("Audio", "State", state, r.lost.is_some()));
         let g = "Device";
         let name = |n: &Option<String>| match direct {
-            true => n.clone().unwrap_or("Default".into()),
-            false if server => "The server's".into(),
-            false => format!("{} in a set", io.parts.len()),
+            true => n.clone().unwrap_or(say("Default").into()),
+            false if server => say("The server's").into(),
+            false => told!("{parts} in a set", parts = io.parts.len()),
         };
         all.push(tool(g, "Sound system", io.system.name(), !direct));
         all.push(tool(g, "Output device", name(&io.output), false));
@@ -1281,24 +1288,24 @@ impl Studio {
         let rate = match (io.rate, r.output) {
             _ if server => r
                 .output
-                .map_or("The server's".into(), |s| audio::khz(s.rate)),
-            (0, Some(s)) => format!("Auto • {}", audio::khz(s.rate)),
-            (0, None) => "Auto".into(),
+                .map_or(say("The server's").into(), |s| audio::khz(s.rate)),
+            (0, Some(s)) => told!("Auto • {what}", what = audio::khz(s.rate)),
+            (0, None) => say("Auto").into(),
             (n, _) => audio::khz(n),
         };
         all.push(tool(g, "Sample rate", rate, !server && io.rate != 0));
         let buffer = match (server, r.output) {
-            (true, None) => "The server's".into(),
-            (true, Some(s)) => format!("{} samples", s.block),
-            (false, _) if io.buffer == 0 => "512 samples".into(),
-            _ => format!("{} samples", io.buffer),
+            (true, None) => say("The server's").into(),
+            (true, Some(s)) => told!("{block} samples", block = s.block),
+            (false, _) if io.buffer == 0 => say("512 samples").into(),
+            _ => told!("{buffer} samples", buffer = io.buffer),
         };
         all.push(tool(g, "Buffer size", buffer, false));
         let g = "Channels";
         let count = |set: u16, open: Option<usize>| match (set, open) {
-            (0, Some(n)) => format!("All • {n}"),
-            (0, None) => "All".into(),
-            (n, Some(have)) if (n as usize) > have => format!("{n}, has {have}"),
+            (0, Some(n)) => told!("All • {n}", n),
+            (0, None) => say("All").into(),
+            (n, Some(have)) if (n as usize) > have => told!("{n}, has {have}", n, have),
             (n, _) => n.to_string(),
         };
         let outs = r.output.map(|s| s.channels).or(self.channels(false));
@@ -1316,13 +1323,13 @@ impl Studio {
         let both = r
             .output
             .and(r.input)
-            .map(|_| format!("{:.1} ms", r.round_trip()));
+            .map(|_| told!("{round_trip:.1} ms", round_trip = r.round_trip()));
         all.push(tool(g, "Both ways", both.unwrap_or_else(none), false));
         all.push(tool(g, "Dropouts", r.dropouts, r.dropouts > 0));
-        let load = format!(
-            "{} • peak {}",
-            engine::percent(r.load),
-            engine::percent(r.worst)
+        let load = told!(
+            "{what} • peak {with}",
+            what = engine::percent(r.load),
+            with = engine::percent(r.worst)
         );
         all.push(Tool {
             level: r.load.min(1.),
@@ -1332,10 +1339,10 @@ impl Studio {
         all.push(tool(g, "Follow it", on(w.book.follow), w.book.follow));
         all.push(tool(g, "Control it", on(w.book.lead), w.book.lead));
         let rolls = match w.rig.transport() {
-            None => "None".into(),
+            None => say("None").into(),
             Some((rolls, at)) => {
                 let word = if rolls { "Rolls" } else { "Stands" };
-                format!("{word} at {:.1} s", at as f64 / RATE as f64)
+                told!("{word} at {what:.1} s", word, what = at as f64 / RATE as f64)
             }
         };
         all.push(tool(g, "Its state", rolls, false));
@@ -1347,18 +1354,18 @@ impl Studio {
             all.push(tool(g, "Heard", on(m.on), m.on));
             all.push(tool(g, "Plays on", self.jack_name(false, m.jack), false));
             let level = match m.level {
-                x if x <= Monitor::LOW => "Silent".into(),
-                0. => "0 dB".into(),
-                x => format!("{x:+.0} dB"),
+                x if x <= Monitor::LOW => say("Silent").into(),
+                0. => say("0 dB").into(),
+                x => told!("{x:+.0} dB", x),
             };
             all.push(tool(g, "Level", level, m.level != 0.));
             all.push(tool(g, "Dim", on(m.dim), m.dim));
             all.push(tool(g, "Mono", on(m.mono), m.mono));
         }
         let g = "For all";
-        all.push(tool(g, "Dim by", format!("{:.0} dB", s.dim), false));
+        all.push(tool(g, "Dim by", told!("{dim:.0} dB", dim = s.dim), false));
         let cue = s.cue.map(|j| self.jack_name(false, j));
-        let cue = cue.unwrap_or("Master".into());
+        let cue = cue.unwrap_or(say("Master").into());
         all.push(tool(g, "Preview on", cue, s.cue.is_some()));
         let lost = match s.lost {
             Lost::Master => "Master",
@@ -1375,8 +1382,8 @@ impl Studio {
         let side = if w.input { "Inputs" } else { "Outputs" };
         all.push(tool(g, "Side", side, false));
         let port = ports.get(at);
-        let name = port.map_or("None".into(), |p| match p.name.is_empty() {
-            true => "Give a name".into(),
+        let name = port.map_or(say("None").into(), |p| match p.name.is_empty() {
+            true => say("Give a name").into(),
             false => p.name.clone(),
         });
         all.push(tool(g, "Name", name, false));
@@ -1392,7 +1399,7 @@ impl Studio {
         all.push(tool(g, "Favourite", on(first), first));
         let hidden = port.is_some_and(|p| p.hidden);
         all.push(tool(g, "Hidden", on(hidden), hidden));
-        let turn = format!("{} of {pages}", leaf + 1);
+        let turn = told!("{leaf} of {pages}", leaf = leaf + 1, pages);
         all.push(tool(g, "More of the list", turn, false));
         for (k, (i, p)) in ports
             .iter()
@@ -1428,7 +1435,7 @@ impl Studio {
             let level = heard.fold(0f32, |a, b| a.max(*b));
             all.push(Tool {
                 level: if w.input { level.min(1.) } else { 0. },
-                ..tool(group, &p.jack.label(), name, i == at)
+                ..tool(group, p.jack.label(), name, i == at)
             });
         }
     }
@@ -1450,8 +1457,8 @@ impl Studio {
         all.push(tool(g, "Measure", state, w.probe.is_some()));
         let g = "Round trip";
         let found = match &w.found {
-            None => "Not measured".into(),
-            Some(Err(_)) => "Not found".into(),
+            None => say("Not measured").into(),
+            Some(Err(_)) => say("Not found").into(),
             Some(Ok(f)) => frames(f.frames as i64, f.rate),
         };
         all.push(tool(g, "Result", found, matches!(w.found, Some(Ok(_)))));
@@ -1469,10 +1476,10 @@ impl Studio {
         let count = self.hard().len();
         let name = spot.as_ref().map(|x| {
             let name = bay::name(&self.now.session, x.owner).unwrap_or_default();
-            format!("{} of {count} • {name}", at + 1)
+            told!("{at} of {count} • {name}", at = at + 1, count, name)
         });
-        all.push(tool(g, "Device", name.unwrap_or("None".into()), false));
-        let late = spot.map_or("–".into(), |x| format!("{} samples", x.late));
+        all.push(tool(g, "Device", name.unwrap_or(say("None").into()), false));
+        let late = spot.map_or("–".into(), |x| told!("{late} samples", late = x.late));
         all.push(tool(g, "Its delay", late, false));
         let whole = self.found().map(|f| f.round_trip().to_string());
         let whole = whole.unwrap_or("–".into());
@@ -1480,7 +1487,7 @@ impl Studio {
         let g = "Real time";
         let needs = bay::needs(&self.now.session);
         let names = match needs.is_empty() {
-            true => "Nothing".into(),
+            true => say("Nothing").into(),
             false => needs.join(", "),
         };
         all.push(tool(g, "Needed by", names, !needs.is_empty()));
@@ -1496,7 +1503,7 @@ impl Studio {
     pub(super) fn wires_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let what = self.panel.tools.get(k).map(|t| (t.group, t.label.clone()));
         let (group, label) = what.context("Control changed")?;
-        match (group, label.as_str()) {
+        match (group, &*label) {
             ("Audio", "Page") => {
                 self.wires.face = turn(&Face::ALL, self.wires.face, d);
                 self.wires.leaf = 0;
@@ -1507,17 +1514,17 @@ impl Studio {
                 self.wires.tried = None;
                 self.wires.counts = [None, None];
                 let shape = self.rig().output()?;
-                self.status = format!(
-                    "Open   •   {} outputs at {}",
-                    shape.channels,
-                    audio::khz(shape.rate)
+                self.status = said!(
+                    "Open   •   {channels} outputs at {what}",
+                    channels = shape.channels,
+                    what = audio::khz(shape.rate)
                 );
                 return Ok(());
             }
             ("Audio", "Missing") => {
                 self.status = match self.gone_note() {
-                    Some(note) => note,
-                    None => "This device has everything that the project asks for".into(),
+                    Some(note) => note.into(),
+                    None => say("This device has everything that the project asks for").into(),
                 };
                 return Ok(());
             }
@@ -1561,13 +1568,13 @@ impl Studio {
     /// The control and its new value in the status line.
     fn wires_say(&mut self, k: usize) {
         if let Some(t) = self.wires_tools().into_iter().nth(k) {
-            self.status = format!("{}   •   {}", t.label, t.value);
+            self.status = said!("{label}   •   {value}", label = t.label, value = t.value);
         }
         self.wires_noted();
     }
     fn gone_show(&mut self, g: &Gone) -> Result<()> {
         self.route_show(g.from)?;
-        self.status = format!("{} {}, which is not on this device", g.name, g.wants);
+        self.status = said!("{name} {wants}, which is not on this device", name = g.name, wants = g.wants);
         Ok(())
     }
     /// Go to a device of any chain.
@@ -1666,10 +1673,10 @@ impl Studio {
                 self.panel.io.system = next;
                 self.device_changed();
                 self.status = match self.panel.io.system {
-                    Kind::Direct => "Straight to the sound card".into(),
-                    Kind::Joint => self.set_said(),
-                    Kind::Jack => "A sound server with the JACK interface   •   It decides about \
-                                   the rate and the buffer"
+                    Kind::Direct => say("Straight to the sound card").into(),
+                    Kind::Joint => self.set_said().into(),
+                    Kind::Jack => say("A sound server with the JACK interface   •   It decides about \
+                                   the rate and the buffer")
                         .into(),
                 };
             }
@@ -1701,9 +1708,9 @@ impl Studio {
                 };
                 self.panel.io.buffer = turn(&BUFFERS, now, d);
                 self.device_changed();
-                self.status = format!(
-                    "{} samples   •   Small reacts faster, large is safer",
-                    self.panel.io.buffer
+                self.status = said!(
+                    "{buffer} samples   •   Small reacts faster, large is safer",
+                    buffer = self.panel.io.buffer
                 );
             }
             "Outputs open" | "Inputs open" => {
@@ -1715,14 +1722,14 @@ impl Studio {
                 let n = *slot;
                 self.device_changed();
                 self.status = match n {
-                    0 => format!("{label}: all that the device has"),
-                    n => format!("{label}: {n}"),
+                    0 => said!("{label}: all that the device has", label = known(label)),
+                    n => said!("{label}: {n}", label = known(label), n),
                 };
             }
             "Dropouts" | "Callback load" => {
                 self.wires.rig.forget_worst();
                 self.status =
-                    "The highest load starts again. Dropouts count since the start".into();
+                    say("The highest load starts again. Dropouts count since the start").into();
             }
             "Follow it" | "Control it" => {
                 let book = &mut self.wires.book;
@@ -1733,14 +1740,14 @@ impl Studio {
                 *slot ^= true;
                 let word = on(*slot);
                 self.wires.rolled = None;
-                self.status = format!("{label}   •   {word}");
+                self.status = said!("{label}   •   {word}", label = known(label), word);
                 if direct {
-                    self.status += "   •   Only a sound server has a transport";
+                    self.status += say("   •   Only a sound server has a transport");
                 }
             }
             _ => {
                 let t = self.panel.tools.iter().find(|t| t.label == label);
-                self.status = t.map_or(String::new(), |t| format!("{label}   •   {}", t.value));
+                self.status = t.map_or(String::new(), |t| told!("{label}   •   {value}", label = t.label, value = t.value)).into();
             }
         }
         Ok(())
@@ -1819,9 +1826,9 @@ impl Studio {
             self.wires.at = self.leaf(ports.len()).0 * LIST + k - PORT_ROWS - 2;
             let p = ports.get(self.wires.at).context("Control changed")?;
             self.status = match d > 0 {
-                true => format!(
-                    "{} chosen   •   Name and Width change it",
-                    self.jack_name(input, p.jack)
+                true => said!(
+                    "{jack_name} chosen   •   Name and Width change it",
+                    jack_name = self.jack_name(input, p.jack)
                 ),
                 false => return self.port_name_ask(input, p.jack),
             };
@@ -1844,9 +1851,9 @@ impl Studio {
                 let name = self.jack_name(input, jack);
                 self.status = match dc {
                     true => {
-                        format!("{name} passes voltages, as you say   •   Kept for this device")
+                        said!("{name} passes voltages, as you say   •   Kept for this device", name)
                     }
-                    false => format!("{name} is for sound only, as far as is known"),
+                    false => said!("{name} is for sound only, as far as is known", name),
                 };
             }
             "Favourite" | "Hidden" => {
@@ -1859,12 +1866,12 @@ impl Studio {
                 self.port_edit(input, (jack, count), |side, jack, _| side.mark(jack, mark, !was));
                 let name = self.jack_name(input, jack);
                 self.status = match (mark, was) {
-                    (Mark::Hidden, false) => format!(
-                        "{name} is in no list any more   •   What uses it already goes on"
-                    ),
-                    (Mark::Hidden, true) => format!("{name} can be chosen again"),
-                    (_, false) => format!("{name} comes first wherever a port is chosen"),
-                    (_, true) => format!("{name} is in its usual place again"),
+                    (Mark::Hidden, false) => said!(
+                        "{name} is in no list any more   •   What uses it already goes on",
+                        name),
+                    (Mark::Hidden, true) => said!("{name} can be chosen again", name),
+                    (_, false) => said!("{name} comes first wherever a port is chosen", name),
+                    (_, true) => said!("{name} is in its usual place again", name),
                 };
             }
             _ => {
@@ -1882,8 +1889,8 @@ impl Studio {
                     "There is no channel behind this one to put it together with"
                 );
                 self.status = match jack {
-                    Jack::Pair(_) => "Two mono ports".into(),
-                    Jack::Mono(_) => "One stereo port".into(),
+                    Jack::Pair(_) => say("Two mono ports").into(),
+                    Jack::Mono(_) => say("One stereo port").into(),
                 };
             }
         }
@@ -1896,7 +1903,7 @@ impl Studio {
             false => book.outputs(&io),
         };
         let word = if input { "input" } else { "output" };
-        let title = format!("Name of {word} {}", jack.label());
+        let title = told!("Name of {word} {jack}", word, jack = jack.label());
         let name = side.named(jack).unwrap_or_default();
         let note = "Kept for this device. Nothing takes the name away";
         self.enter(entry::What::Port(input, jack), &title, name, note);
@@ -1907,7 +1914,7 @@ impl Studio {
         self.port_edit(input, (jack, count), |side, jack, _| {
             side.rename(jack, text);
         });
-        self.status = format!("This port is {}", self.jack_name(input, jack));
+        self.status = said!("This port is {jack_name}", jack_name = self.jack_name(input, jack));
         Ok(())
     }
     fn hardware_tool(&mut self, label: &str, d: i32) -> Result<()> {
@@ -1915,9 +1922,9 @@ impl Studio {
             "Plays on" => {
                 self.ask_channels(false);
                 self.wires.test.0 = self.jack_turn(false, self.wires.test.0, d);
-                self.status = format!(
-                    "Plays on   •   {}",
-                    self.jack_name(false, self.wires.test.0)
+                self.status = said!(
+                    "Plays on   •   {jack_name}",
+                    jack_name = self.jack_name(false, self.wires.test.0)
                 );
             }
             "Comes back on" => {
@@ -1930,15 +1937,15 @@ impl Studio {
                 }
                 self.wires.test.1 = turn(&all, now, d);
                 let name = self.jack_name(true, self.wires.test.1);
-                self.status = format!("Comes back on   •   {name}");
+                self.status = said!("Comes back on   •   {name}", name);
             }
             "Measure" => return self.measure(),
             "Result" => {
                 self.status = match &self.wires.found {
-                    None => "Connect the output to the input with a cable, then measure".into(),
-                    Some(Err(e)) => format!("No result: {e}"),
+                    None => say("Connect the output to the input with a cable, then measure").into(),
+                    Some(Err(e)) => said!("No result: {e}", e),
                     Some(Ok(f)) => {
-                        format!("{} samples, of which the device tells {}", f.frames, f.told)
+                        said!("{frames} samples, of which the device tells {told}", frames = f.frames, told = f.told)
                     }
                 }
             }
@@ -1947,7 +1954,7 @@ impl Studio {
             "Recording offset" => {
                 let far = record::Settings::FAR;
                 self.recorder_set(|r| r.offset = (r.offset + d as i64).clamp(-far, far));
-                self.status = format!("Recording offset   •   {}", self.recorder().offset);
+                self.status = said!("Recording offset   •   {offset}", offset = self.recorder().offset);
             }
             "Device" => {
                 let count = self.hard().len() as i32;
@@ -1971,9 +1978,9 @@ impl Studio {
             "Use as delay" => return self.found_to_device(),
             "Needed by" => {
                 self.status = match self.printed() {
-                    Ok(None) => "No track uses hardware. Exports run as fast as they can".into(),
-                    Ok(Some(_)) => "The hardware was heard. Exports run as fast as they can".into(),
-                    Err(e) => e.to_string(),
+                    Ok(None) => say("No track uses hardware. Exports run as fast as they can").into(),
+                    Ok(Some(_)) => say("The hardware was heard. Exports run as fast as they can").into(),
+                    Err(e) => e.to_string().into(),
                 }
             }
             "Play and export" => return self.export_live(),

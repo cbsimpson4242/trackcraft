@@ -55,13 +55,13 @@ fn others(i: usize, d: i32, n: usize) -> impl Iterator<Item = usize> {
 fn title(p: &Patch, i: usize) -> String {
     let name = match p.nodes[i].kind {
         _ if !p.nodes[i].name.is_empty() => &p.nodes[i].name,
-        Kind::Oscillator => "Osc",
-        Kind::Amp => "Amp",
-        Kind::Hold => "Hold",
+        Kind::Oscillator => say("Osc"),
+        Kind::Amp => say("Amp"),
+        Kind::Hold => say("Hold"),
         k => k.name(),
     };
     // Controls have room for twelve letters.
-    format!("{} {name}", i + 1).chars().take(12).collect()
+    crate::lang::letters(told!("{number} {name}", number = i + 1, name = known(name)), 12)
 }
 fn end(p: &Patch, id: u16) -> Result<usize> {
     p.index_of(id).context("Missing node")
@@ -92,7 +92,7 @@ impl Studio {
             return vec![];
         };
         let e = &self.modular;
-        let none = || "None".to_string();
+        let none = || say("None").to_string();
         let at = e.node(p);
         let node = at.map(|i| &p.nodes[i]);
         let param = node.and_then(|n| e.param(n));
@@ -126,7 +126,7 @@ impl Studio {
                 let on = node.is_some_and(|n| n.on);
                 let value = node.zip(param).map_or_else(none, |(n, (i, s))| {
                     match super::patch::given(n, i) {
-                        true => "Project".into(),
+                        true => say("Project").into(),
                         false => s.show(n.params[i]),
                     }
                 });
@@ -150,7 +150,7 @@ impl Studio {
                     tool("Patch", "Go to source", count(&|c, id| c.to == id), false),
                     tool("Patch", "Go to target", count(&|c, id| c.from == id), false),
                     tool("Patch", "Voices", p.voices, false),
-                    tool("Patch", "Glide", format!("{:.0} ms", p.glide_ms), false),
+                    tool("Patch", "Glide", told!("{glide_ms:.0} ms", glide_ms = p.glide_ms), false),
                 ]
             }
             1 => {
@@ -158,7 +158,7 @@ impl Studio {
                 let c = at.map(|i| p.cables[i]);
                 let from = c.and_then(|c| Some((c, p.index_of(c.from)?)));
                 let to = c.and_then(|c| Some((c, p.index_of(c.to)?)));
-                let amount = c.map_or_else(none, |c| format!("{:+.2}", c.amount));
+                let amount = c.map_or_else(none, |c| told!("{amount:+.2}", amount = c.amount));
                 let output = from.and_then(|(c, i)| {
                     let outs = p.nodes[i].kind.info().outs;
                     outs.get(c.output as usize).map(|p| p.name)
@@ -171,7 +171,7 @@ impl Studio {
                     tool(
                         "Cable",
                         "Cable",
-                        at.map_or_else(none, |i| format!("{} of {}", i + 1, p.cables.len())),
+                        at.map_or_else(none, |i| told!("{number} of {cables}", number = i + 1, cables = p.cables.len())),
                         false,
                     ),
                     tool("Cable", "Amount", &amount, false),
@@ -210,7 +210,7 @@ impl Studio {
                             .eq(Patch::preset(i).nodes.iter().map(|n| (n.kind, &n.params)));
                         tool(
                             if i < 4 { "Instruments" } else { "Effects" },
-                            name,
+                            *name,
                             if on { "Loaded" } else { "Load" },
                             on,
                         )
@@ -279,7 +279,7 @@ impl Studio {
                 1 => cables(e, &mut p, k - 4, d)?,
                 _ => library(e, &mut p, k - 4)?,
             },
-            _ => anyhow::bail!("Unknown modular control"),
+            _ => bail!("Unknown modular control"),
         };
         p.check()?;
         if self.modular_patch() != Some(&p) {
@@ -289,7 +289,7 @@ impl Studio {
             })?;
         }
         if !note.is_empty() {
-            self.status = note;
+            self.status = note.into();
         }
         Ok(())
     }
@@ -297,10 +297,10 @@ impl Studio {
 
 fn describe(p: &Patch, i: usize) -> String {
     let voiced = p.voiced().get(i).copied().unwrap_or_default();
-    format!(
-        "{} runs {}",
-        p.nodes[i].kind.name(),
-        if voiced {
+    told!(
+        "{kind} runs {what}",
+        kind = p.nodes[i].kind.name(),
+        what = if voiced {
             "once for every voice"
         } else {
             "once for the whole track"
@@ -316,12 +316,12 @@ fn nodes(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
             }
             let i = p.add(Node::new(Kind::Oscillator))?;
             e.select(i);
-            return Ok("Node added. Choose its type, then connect it".into());
+            return Ok(say("Node added. Choose its type, then connect it").into());
         }
         10 => {
             p.voices = (p.voices as i32 + d).clamp(1, MAX_VOICES as i32) as u8;
             return Ok(if p.voices == 1 {
-                "One voice plays the newest held note".into()
+                say("One voice plays the newest held note").into()
             } else {
                 String::new()
             });
@@ -357,14 +357,14 @@ fn nodes(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
             *p = next.context("No other type fits here")?;
             e.param = 0;
             if p.cables.len() < lost {
-                return Ok("Type changed. Cables that no longer fit were removed".into());
+                return Ok(say("Type changed. Cables that no longer fit were removed").into());
             }
             return Ok(describe(p, at));
         }
         3 => {
             p.remove(at);
             e.select(at.saturating_sub(1));
-            return Ok("Node removed with its cables".into());
+            return Ok(say("Node removed with its cables").into());
         }
         7 => {
             let i = p.add(p.nodes[at].clone())?;
@@ -376,7 +376,7 @@ fn nodes(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
                 }
             }
             e.select(i);
-            return Ok("Node copied with its inputs. Connect its output".into());
+            return Ok(say("Node copied with its inputs. Connect its output").into());
         }
         8 | 9 => {
             let ends: Vec<_> = p
@@ -431,7 +431,7 @@ fn rewire(p: &mut Patch, at: usize, options: impl IntoIterator<Item = Cable>) ->
         }
     }
     p.cables[at] = old;
-    anyhow::bail!("Nothing else can be connected here")
+    bail!("Nothing else can be connected here")
 }
 
 fn cables(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
@@ -466,12 +466,12 @@ fn cables(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
             match p.connect(c) {
                 Ok(i) => {
                     e.cable = i;
-                    return Ok("Connected. Choose its ends and amount".into());
+                    return Ok(say("Connected. Choose its ends and amount").into());
                 }
                 Err(e) => why = why.or(Some(e)),
             }
         }
-        return Err(why.unwrap_or_else(|| anyhow::anyhow!("Nothing can be connected here")));
+        return Err(why.unwrap_or_else(|| anyhow!("Nothing can be connected here")));
     }
     let at = e.cable(p).context("Connect two nodes first")?;
     let c = p.cables[at];
@@ -534,12 +534,12 @@ fn cables(e: &mut Editor, p: &mut Patch, k: usize, d: i32) -> Result<String> {
             })?;
             e.select(i);
             e.page = 0;
-            return Ok("Amplifier inserted in the cable. Choose its type".into());
+            return Ok(say("Amplifier inserted in the cable. Choose its type").into());
         }
         _ => {
             p.cables.remove(at);
             e.cable = at.saturating_sub(1);
-            return Ok("Cable removed".into());
+            return Ok(say("Cable removed").into());
         }
     }
     Ok(String::new())
@@ -557,7 +557,7 @@ fn library(e: &mut Editor, p: &mut Patch, k: usize) -> Result<String> {
         }
         8 => {
             e.copied = Some(p.clone());
-            return Ok("Patch copied. Select another track to paste it".into());
+            return Ok(say("Patch copied. Select another track to paste it").into());
         }
         9 => {
             *p = instead(p, e.copied.clone().context("Copy a patch first")?)?;
@@ -567,10 +567,10 @@ fn library(e: &mut Editor, p: &mut Patch, k: usize) -> Result<String> {
             let hears = |p: &Patch| p.nodes.iter().any(|n| n.kind == Kind::Output);
             ensure!(hears(p), "Add an audio out first, or every node would go");
             match p.tidy() {
-                0 => return Ok("Every node reaches an audio out".into()),
+                0 => return Ok(say("Every node reaches an audio out").into()),
                 n => {
                     e.select(0);
-                    return Ok(format!("Removed {n} nodes that could not be heard"));
+                    return Ok(told!("Removed {n} nodes that could not be heard", n));
                 }
             }
         }

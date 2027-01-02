@@ -5,7 +5,8 @@ use crate::{
     bridge::{Action, Action::*, Hit, Tab, View},
     session::{self, tempo, Bpm, Device, Fx, Section, Session, Voice, MAX_FRAMES, RATE},
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::{self, known, own, say, Context, Said, Show};
+use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
     thread::JoinHandle,
@@ -91,6 +92,8 @@ mod gear_lanes_tests;
 mod joint_tests;
 #[path = "studio/names.rs"]
 mod names;
+#[path = "studio/languages.rs"]
+pub mod languages;
 #[path = "studio/launch.rs"]
 pub mod launch;
 #[cfg(test)]
@@ -393,7 +396,7 @@ pub struct Studio {
     undo: history::History,
     redo: history::History,
     title: String,
-    pub status: String,
+    pub status: Said,
     tab: Tab,
     looping: bool,
     snap: bool,
@@ -435,7 +438,7 @@ impl Studio {
                 let read = session::interchange::open(p, &Default::default())?;
                 let mut app = Self::from_session(read.session, read.title.clone());
                 app.saved = u64::MAX;
-                app.status = format!("Opened {}", read.title);
+                app.status = said!("Opened {title}", title = read.title);
                 app.exchange_note(read.title, read.report, true);
                 return Ok(app);
             } else {
@@ -453,7 +456,7 @@ impl Studio {
                 )
             }
         } else {
-            (demo()?, "After Hours".into())
+            (demo()?, say("After Hours").into())
         };
         Ok(Self::from_session(session, title))
     }
@@ -537,7 +540,7 @@ impl Studio {
             tab: Tab::Devices,
             looping: true,
             snap: true,
-            status: "Space to play   •   Drag clip edges to trim   •   Drop audio to add a track"
+            status: say("Space to play   •   Drag clip edges to trim   •   Drop audio to add a track")
                 .into(),
             first: 0,
             cursor: 0,
@@ -570,7 +573,7 @@ impl Studio {
             piano: &self.playing,
             settings: &self.prefs.set,
             tabs: self.tabs(),
-            devices: [false, true].map(|input| Some(self.device_title(input))),
+            devices: [false, true].map(|input| Some(self.device_title(input).text())),
             sheet: self.sheet(),
             live: &self.live,
             auto: self.curve_page(),
@@ -681,14 +684,14 @@ impl Studio {
             self.live.listen(p);
             let (peak, under) = p.meter();
             self.master_peak = self.master_peak.max(peak);
-            if under > 0 && self.status.starts_with("Playing") {
-                self.status = format!("Playing   •   {under} buffer underruns")
+            if under > 0 && self.status.starts_with(say("Playing")) {
+                self.status = said!("Playing   •   {under} buffer underruns", under)
             }
             if p.done() && !self.recording() {
                 self.sync.meet.ended = true;
                 self.pause()?;
                 self.cursor = 0;
-                self.status = "Stopped".into();
+                self.status = say("Stopped").into();
             }
             self.follow_playhead();
         }
@@ -748,7 +751,7 @@ impl Studio {
         self.control_play();
         self.live.base = Some(self.now.session.clone());
         self.sway_hold();
-        self.status = "Playing   •   Space to pause".into();
+        self.status = say("Playing   •   Space to pause").into();
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
@@ -756,7 +759,7 @@ impl Studio {
         let done = self.rebuild_now();
         match refused {
             // The project is as it was, and so is what plays.
-            Some(why) => anyhow::bail!(why),
+            Some(why) => bail!(why),
             None => done,
         }
     }
@@ -823,7 +826,7 @@ impl Studio {
         // Whatever somebody does, nothing gets into its own signal.
         self.refused = audio::routing::ring::made(&base.session, &self.now.session);
         if let Some(why) = &self.refused {
-            self.status = why.clone();
+            self.status = why.clone().into();
             self.now = base;
             self.saying = None;
             self.tidy();
@@ -853,7 +856,7 @@ impl Studio {
         // Notes live in clips from the first edit on, whatever it was.
         let s = &mut self.now.session;
         if let Err(e) = s.use_phrases_everywhere().and_then(|()| s.tidy_phrases()) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
         self.arrange_follow(&base.session);
         self.undo.push(base, label);
@@ -1092,7 +1095,7 @@ impl Studio {
                 && !matches!(hit.action, Record | Play | Stop | Tab(_) | Tool(_))
                 && !self.writes_beside_takes(hit.action)
             {
-                anyhow::bail!("Stop recording first");
+                bail!("Stop recording first");
             }
             // SDL can batch a click with undo, deletion or track selection.
             // Never use indices from a previous frame after its target is gone.
@@ -1176,7 +1179,7 @@ impl Studio {
         match self.patch_motion(x, y) {
             Ok(true) => return,
             Ok(false) => {}
-            Err(e) => self.status = format!("{e:#}"),
+            Err(e) => self.status = said!("{e:#}", e),
         }
         self.hover = self.hit(x, y).map(|h| self.edge_hit(h).action);
         self.strand_hover(x, y);
@@ -1351,7 +1354,7 @@ impl Studio {
         self.pause()?;
         self.start = 0;
         self.cursor = 0;
-        self.status = "Stopped".into();
+        self.status = say("Stopped").into();
         Ok(())
     }
     fn add_track(&mut self, t: session::Track) -> Result<()> {
@@ -1366,7 +1369,7 @@ impl Studio {
         self.commit(base);
         self.action(Fit)?;
         self.rebuild()?;
-        self.status = "Track added".into();
+        self.status = say("Track added").into();
         Ok(())
     }
     pub fn open_mastering(&mut self) -> Result<()> {
@@ -1376,13 +1379,13 @@ impl Studio {
         );
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.mastering.active = true;
-        self.status = "Master export   •   F1 returns to Session".into();
+        self.status = say("Master export   •   F1 returns to Session").into();
         Ok(())
     }
     pub fn open_routing(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(5)))?;
         self.routes = true;
-        self.status = "Buses and sends   •   Page changes section   •   F6 closes routing".into();
+        self.status = say("Buses and sends   •   Page changes section   •   F6 closes routing").into();
         Ok(())
     }
     /// What a key that works everywhere does on the page now on show. Tests use
@@ -1454,7 +1457,7 @@ impl Studio {
                 Play | Stop | Record | Tab(_) | Focus(_) | Activate(_) | Tool(_)
             )
         {
-            anyhow::bail!("Finish the recording first");
+            bail!("Finish the recording first");
         }
         let i = self.now.track;
         let j = self.now.clip;
@@ -1501,7 +1504,7 @@ impl Studio {
             _ if self.now.session.tracks.is_empty()
                 && !matches!(a, Tab(_) | Undo | Redo | Stop | Loop | Snap | Save) =>
             {
-                anyhow::bail!("Record or import a track first")
+                bail!("Record or import a track first")
             }
             Curve => {}
             Auto(part) => self.curve_part(part, 1)?,
@@ -1510,7 +1513,7 @@ impl Studio {
             Play => {
                 if self.play.is_some() {
                     // Stopping may have more to say, about a take or a print.
-                    self.status = "Paused".into();
+                    self.status = say("Paused").into();
                     self.pause_here()?
                 } else {
                     self.manners.origin = Some(self.cursor);
@@ -1551,7 +1554,7 @@ impl Studio {
                 self.control.page.open = None;
                 // What was under the pointer may have left with the old page.
                 self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
-                if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO, events::INTRO].contains(&&*self.status) {
+                if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO, events::INTRO].iter().any(|t| self.status.is(t)) {
                     self.status.clear();
                 }
                 if self.status == patch::INTRO {
@@ -1621,13 +1624,13 @@ impl Studio {
             Undo | Redo => {
                 // Unfinished clip edits go first: they were the last thing done.
                 if self.wave_cancel() {
-                    self.status = "Cancelled. Nothing changed".into();
+                    self.status = say("Cancelled. Nothing changed").into();
                     return Ok(());
                 }
                 if let Some(what) = self.step_history(a == Undo, 1) {
                     self.settle_history()?;
                     let word = if a == Undo { "Undo" } else { "Redo" };
-                    self.status = format!("{word}   •   {what}");
+                    self.status = said!("{word}   •   {what}", word, what);
                 }
             }
             Split if self.grouped() => self.arrange_split()?,

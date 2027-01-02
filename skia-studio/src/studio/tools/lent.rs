@@ -180,7 +180,7 @@ impl Studio {
             self.arrange.strands.draws = draws;
             let editor = self.tool_editor();
             if let Some(tool) = self.tool_of(editor) {
-                self.status = format!("{} in {}", tool.name(), editor.name());
+                self.status = said!("{tool} in {editor}", tool = tool.name(), editor = editor.name());
             }
         }
     }

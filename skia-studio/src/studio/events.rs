@@ -89,8 +89,8 @@ impl Lane {
         match self {
             Self::Gain => clip::decibels((v * 2.) as f32),
             Self::Pan => clip::pan_name((v * 2. - 1.) as f32),
-            Self::Pitch => format!("{:+.2} st", (v * 2. - 1.) * GLIDE / 100.),
-            Self::Formant => format!("{:+.2} st", (v * 2. - 1.) * THROAT / 100.),
+            Self::Pitch => told!("{what:+.2} st", what = (v * 2. - 1.) * GLIDE / 100.),
+            Self::Formant => told!("{what:+.2} st", what = (v * 2. - 1.) * THROAT / 100.),
             _ => String::new(),
         }
     }
@@ -484,7 +484,7 @@ impl Studio {
         self.events_tidy();
         if self.events_clip().is_some_and(|c| c.reel.is_none()) {
             // It gets its first event, which changes nothing that is heard.
-            self.events_run(vec![(vec![], Op::Open)], "Opening", "Clip opened".into())?;
+            self.events_run(vec![(vec![], Op::Open)], "Opening", "Clip opened")?;
         }
         let s = self.events_scene()?;
         let at = Self::events_fold(&s, self.events_cursor(&s));
@@ -513,8 +513,8 @@ impl Studio {
         let tag = s.events()[picks[0]].tag.as_ref();
         let name = tag.map_or(String::new(), |t| t.name.clone());
         let title = match picks.len() {
-            1 => "Name of this event".into(),
-            n => format!("Name of {n} events"),
+            1 => say("Name of this event").into(),
+            n => told!("Name of {n} events", n),
         };
         self.events.picks = picks;
         self.enter(entry::What::Events, &title, name, "Empty shows its number");
@@ -531,7 +531,7 @@ impl Studio {
         self.events.slot = Some((i, j));
         self.events.picks = vec![0];
         self.wave.whole = true;
-        self.status = format!("{} in the audio editor", self.slot_name(i, j));
+        self.status = said!("{slot_name} in the audio editor", slot_name = self.slot_name(i, j));
         Ok(())
     }
     /// The place that keys are about, as a content frame: the cursor of the
@@ -688,7 +688,7 @@ impl Studio {
         (Arc::as_ptr(t.media_for(session::mixed::Kind::Audio)) as usize, &self.events.picks).hash(&mut hash);
         for e in &picks {
             (e.start, e.offset, e.len).hash(&mut hash);
-            format!("{:?}{:?}", e.tag, e.elastic).hash(&mut hash);
+            format!("{tag:?}{elastic:?}", tag = e.tag, elastic = e.elastic).hash(&mut hash);
         }
         let key = hash.finish();
         let known = self.events.heard.as_ref().is_some_and(|h| h.0 == key);
@@ -728,7 +728,8 @@ impl Studio {
     }
     /// Edit as one undo step: at once if that needs no audio to be read or
     /// written, and otherwise away from the window.
-    pub(super) fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
+    pub(super) fn events_run(&mut self, steps: Steps, doing: &'static str, done: impl Into<Said>) -> Result<()> {
+        let done = done.into();
         let (track, place) = self.events_host().context("Select an audio clip first")?;
         let warps = steps.iter().filter(|s| matches!(s.1, Op::Warp(_))).count();
         if !self.wave.working() && steps.iter().all(|s| light(&s.1)) {
@@ -750,16 +751,16 @@ impl Studio {
             let lane = |r: &Revision| r.session.tracks[track].lane.clone();
             if lane(&self.now) == lane(&base) {
                 self.now = base;
-                anyhow::bail!("That changes nothing");
+                bail!("That changes nothing");
             }
             self.events.picks = chosen;
             self.events.point = None;
-            self.saying = Some("Edit events".into());
+            self.saying = Some(say("Edit events").into());
             self.commit(base);
             self.saying = None;
             self.rebuild()?;
             self.arrange_refresh();
-            self.status = format!("{done}   •   Ctrl+Z to undo");
+            self.status = said!("{done}   •   Ctrl+Z to undo", done);
             return self.events_tick();
         }
         let coming = self.events.coming.clone();
@@ -797,7 +798,7 @@ impl Studio {
                 }))
             }),
             doing,
-            done: format!("{done}   •   Ctrl+Z to undo"),
+            done: told!("{done}   •   Ctrl+Z to undo", done),
             shown: None,
             tempo: None,
         })?;
@@ -807,7 +808,7 @@ impl Studio {
     fn events_op(&mut self, all: bool, op: Op, doing: &'static str, done: &str) -> Result<()> {
         let s = self.events_scene()?;
         let picks = self.events_picked(&s, all)?;
-        self.events_run(vec![(picks, op)], doing, done.into())
+        self.events_run(vec![(picks, op)], doing, known(done).show().into_owned())
     }
     /// Show what some edits of the project in `base` come to.
     fn events_live(&mut self, base: &Revision, steps: &Steps) -> Result<()> {
@@ -887,7 +888,7 @@ impl Studio {
                     let gain = if db <= -72. { 0. } else { 10f32.xpowf(db / 20.) };
                     gain.min(MAX_GAIN)
                 };
-                self.status = format!("Event gain {}", clip::decibels(gain(first()?.level.gain)));
+                self.status = said!("Event gain {what}", what = clip::decibels(gain(first()?.level.gain)));
                 let to = |e: &Audio| gain(e.level.gain);
                 let all = groups(&picks, &old, |e| Ok(to(e).to_bits()))?;
                 let all = all.into_iter().map(|(g, k)| (k, Op::SetGain(f32::from_bits(g))));
@@ -896,7 +897,7 @@ impl Studio {
             }
             Dial::Pan => {
                 let to = |p: f32| ((p * 100. + steps * 2.).round() / 100.).clamp(-1., 1.);
-                self.status = format!("Event pan {}", clip::pan_name(to(first()?.level.pan)));
+                self.status = said!("Event pan {what}", what = clip::pan_name(to(first()?.level.pan)));
                 let all = groups(&picks, &old, |e| Ok(to(e.level.pan).to_bits()))?;
                 let all = all.into_iter().map(|(p, k)| (k, Op::Pan(f32::from_bits(p))));
                 self.events_live(base, &all.collect())?;
@@ -914,7 +915,7 @@ impl Studio {
                 };
                 let now = to(first()?)?;
                 let name = if k == Dial::Pitch { "Pitch" } else { "Formants" };
-                self.status = format!("{name} {:+.2} semitones", now as f32 / 100.);
+                self.status = said!("{name} {what:+.2} semitones", name, what = now as f32 / 100.);
                 let edit = |to: i32| match k {
                     Dial::Pitch => Edit::Pitch(to),
                     _ => Edit::Formant(to),
@@ -929,24 +930,24 @@ impl Studio {
                 let style = e.elastic.as_ref().map(|w| w.style().sense);
                 let now = own.map(|o| o.sense).or(style).unwrap_or(SENSE);
                 let to = (f32::from(now) + steps).round().clamp(0., 100.) as u8;
-                self.status = format!("Onset sensitivity {to}%");
+                self.status = said!("Onset sensitivity {to}%", to);
                 self.events_live(base, &vec![(picks, Op::Onsets(Mark::Sense(to)))])?;
             }
             Dial::Strength => {
                 let to = i32::from(self.wave.before) + steps.round() as i32;
                 self.wave.strength = to.clamp(0, 100) as u8;
-                self.status = format!("Quantize strength {}%", self.wave.strength);
+                self.status = said!("Quantize strength {strength}%", strength = self.wave.strength);
             }
             Dial::Cross => {
                 let from = self.events.cross_before;
                 let at = CROSSES.iter().position(|c| *c >= from);
                 let to = at.unwrap_or(0) as i32 + steps.round() as i32;
                 self.events.cross.len = CROSSES[to.clamp(0, CROSSES.len() as i32 - 1) as usize];
-                self.status = format!("Crossfades take {}", self.events_cross_text());
+                self.status = said!("Crossfades take {events_cross_text}", events_cross_text = self.events_cross_text());
             }
             Dial::Act(a) => {
                 let all = groups(&picks, &old, |e| Ok(a.turned(e.acts(), steps)))?;
-                self.status = a.say(&a.turned(first()?.acts(), steps));
+                self.status = a.say(&a.turned(first()?.acts(), steps)).into();
                 let all = all.into_iter().map(|(o, k)| (k, Op::Act(o)));
                 self.events_live(base, &all.collect())?;
                 self.events.picks = picks;
@@ -956,8 +957,8 @@ impl Studio {
     }
     pub fn events_cross_text(&self) -> String {
         match self.events.cross.len {
-            0 => "the overlap".into(),
-            n => format!("{} ms", n as f64 * 1000. / RATE as f64),
+            0 => say("the overlap").into(),
+            n => told!("{what} ms", what = n as f64 * 1000. / RATE as f64),
         }
     }
 
@@ -1092,7 +1093,7 @@ impl Studio {
             return Ok(());
         }
         if let Some(why) = self.events_refusal(k) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let continues = |old: Key| match (old, k) {
             (Key::Dial(a, ..), Key::Dial(b, ..)) => a == b,
@@ -1182,7 +1183,7 @@ impl Studio {
             }
             Key::Slide(d) => {
                 self.events_more(vec![(picks, Op::Slide(-ms(10) * i64::from(d)))])?;
-                self.status = "The audio moved inside its events".into();
+                self.status = say("The audio moved inside its events").into();
             }
             Key::Fade(out, d) => {
                 let e = &s.events()[picks[0]];
@@ -1191,7 +1192,7 @@ impl Studio {
                 let shape = if out { e.level.shape.1 } else { e.level.shape.0 };
                 self.events_more(vec![(picks, Op::Fade { out, len, shape })])?;
                 let side = if out { "out" } else { "in" };
-                self.status = format!("Fade {side} {} ms", len * 1000 / RATE as u64);
+                self.status = said!("Fade {side} {what} ms", side, what = len * 1000 / RATE as u64);
             }
             Key::Level(d, fine) => {
                 let (event, lane) = (picks[0], self.events.lane);
@@ -1211,7 +1212,7 @@ impl Studio {
                     _ => 0.0025,
                 };
                 p.value = (p.value + step * f32::from(d)).clamp(0., 1.);
-                self.status = format!("{} {}", lane.name(), lane.text(p.value));
+                self.status = said!("{lane} {text}", lane = lane.name(), text = lane.text(p.value));
                 self.events_draw(event, points)?;
             }
             _ => {}
@@ -1271,12 +1272,12 @@ impl Studio {
             return Ok(());
         }
         let status = std::mem::take(&mut self.status);
-        self.saying = Some("Edit events".into());
+        self.saying = Some(say("Edit events").into());
         self.commit(d.base);
         self.saying = None;
         self.rebuild()?;
         self.arrange_refresh();
-        self.status = format!("{status}   •   Ctrl+Z to undo");
+        self.status = said!("{status}   •   Ctrl+Z to undo", status);
         Ok(())
     }
     fn events_escape(&mut self) -> Result<()> {
@@ -1288,26 +1289,26 @@ impl Studio {
                 (e.held, e.later, e.draft, e.grab) = (None, None, None, None);
                 (e.ghost, e.band) = (None, None);
                 self.events_tidy();
-                self.status = "Cancelled. Nothing changed".into();
+                self.status = say("Cancelled. Nothing changed").into();
                 return Ok(());
             }
             self.drag = Some(d);
             return Ok(());
         }
         if self.wave_cancel() {
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
             return Ok(());
         }
         let e = &mut self.events;
         if std::mem::take(&mut e.help) {
         } else if e.point.take().is_some() || e.mark.take().is_some() {
-            self.status = "No point chosen".into();
+            self.status = say("No point chosen").into();
         } else if !e.picks.is_empty() {
             e.picks.clear();
-            self.status = "No event chosen".into();
+            self.status = say("No event chosen").into();
         } else if e.focus {
             e.focus = false;
-            self.status = "Keys go to the arrangement".into();
+            self.status = say("Keys go to the arrangement").into();
         }
         Ok(())
     }
@@ -1321,18 +1322,20 @@ impl Studio {
         let from = s.zero() + e.start as i64;
         let name = e.tag.as_ref().map_or("", |t| t.name.as_str());
         let name = match name {
-            "" => format!("Event {}", self.events.picks[0] + 1),
+            "" => told!("Event {events}", events = self.events.picks[0] + 1),
             name => name.to_string(),
         };
         let more = match self.events.picks.len() {
-            1 => format!(" of {}", s.events().len()),
-            n => format!(" and {} more", n - 1),
+            1 => told!(" of {events}", events = s.events().len()),
+            n => told!(" and {number} more", number = n - 1),
         };
-        self.status = format!(
-            "{name}{more}   •   {:.3} to {:.3} s   •   {}",
-            secs(from),
-            secs(from + e.len as i64),
-            clip::decibels(e.level.gain),
+        self.status = said!(
+            "{name}{more}   •   {secs:.3} to {secs2:.3} s   •   {what}",
+            name,
+            more,
+            secs = secs(from),
+            secs2 = secs(from + e.len as i64),
+            what = clip::decibels(e.level.gain),
         );
     }
     /// Choose one event and show it.
@@ -1409,7 +1412,7 @@ impl Studio {
                         let p = all[next];
                         let lane = self.events.lane;
                         self.wave.cursor = p.0 - offset as f64;
-                        self.status = format!("Point {}   •   {}", next + 1, lane.text(p.1.value));
+                        self.status = said!("Point {next}   •   {text}", next = next + 1, text = lane.text(p.1.value));
                         return Ok(());
                     }
                 }
@@ -1438,7 +1441,7 @@ impl Studio {
             Key::All => {
                 self.events.picks = (0..count).collect();
                 self.events.point = None;
-                self.status = format!("{count} events chosen");
+                self.status = said!("{count} events chosen", count);
             }
             Key::Escape => {}
             Key::Onset(d) => {
@@ -1465,15 +1468,15 @@ impl Studio {
                 self.events.lane = Lane::ALL[next.rem_euclid(Lane::ALL.len() as i32) as usize];
                 (self.events.point, self.events.mark) = (None, None);
                 self.status = match self.events.lane {
-                    Lane::Events => "Drags move events and their edges".into(),
-                    Lane::Onsets => "Drag an onset, Enter adds one at the cursor".into(),
-                    l => format!("{} curves   •   Click an event to add a point", l.name()),
+                    Lane::Events => say("Drags move events and their edges").into(),
+                    Lane::Onsets => say("Drag an onset, Enter adds one at the cursor").into(),
+                    l => said!("{what} curves   •   Click an event to add a point", what = l.name()),
                 };
             }
             Key::Grid(d) => {
                 self.wave.grid_step(turn(d));
                 self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
-                self.status = format!("Grid {}", self.wave.grid_name());
+                self.status = said!("Grid {grid_name}", grid_name = self.wave.grid_name());
             }
             Key::Zoom(d) => {
                 self.view_keep(tools::Editor::Audio, true);
@@ -1509,7 +1512,7 @@ impl Studio {
             }
             Key::Shape(d) => {
                 self.events.cross.shape = self.events.cross.shape.step(turn(d));
-                self.status = format!("Crossfades: {}", self.events.cross.shape.name());
+                self.status = said!("Crossfades: {shape}", shape = self.events.cross.shape.name());
             }
             Key::Copy => {
                 let picks = self.events_picked(&s, false)?;
@@ -1519,7 +1522,7 @@ impl Studio {
                 let picks = self.events_picked(&s, false)?;
                 self.events_copy(&s, &picks);
                 let op = Op::Delete { close: false };
-                return self.events_run(vec![(picks, op)], "Cutting", "Events cut".into());
+                return self.events_run(vec![(picks, op)], "Cutting", "Events cut");
             }
             Key::Paste => return self.events_paste(&s, at),
             Key::Split => {
@@ -1533,7 +1536,7 @@ impl Studio {
                     picks = (0..count).filter(inside).collect();
                 }
                 let op = Op::Split(vec![at], self.events_auto());
-                return self.events_run(vec![(picks, op)], "Splitting", "Event split".into());
+                return self.events_run(vec![(picks, op)], "Splitting", "Event split");
             }
             Key::Slice(how) => {
                 let cut = match how {
@@ -1580,8 +1583,8 @@ impl Studio {
                 let target = if loudness { clip::TARGET } else { 0. };
                 let op = Op::Normalize { loudness, target };
                 let done = match loudness {
-                    true => format!("Each event set for {target} LUFS"),
-                    false => "Each event set for a 0 dB peak".into(),
+                    true => told!("Each event set for {target} LUFS", target),
+                    false => say("Each event set for a 0 dB peak").into(),
                 };
                 return self.events_op(true, op, "Measuring", &done);
             }
@@ -1605,7 +1608,7 @@ impl Studio {
                     grid: self.wave.grid_beats(),
                     strength,
                 };
-                let done = format!("Events {strength}% on the {} grid", self.wave.grid_name());
+                let done = told!("Events {strength}% on the {grid_name} grid", strength, grid_name = self.wave.grid_name());
                 return self.events_op(true, op, "Moving", &done);
             }
             Key::Stretch(left, d) => {
@@ -1625,7 +1628,7 @@ impl Studio {
                 let shape = if out { e.level.shape.1 } else { e.level.shape.0 }.step(1);
                 let len = fade_len(e, out);
                 let op = Op::Fade { out, len, shape };
-                let done = format!("Fade: {}", shape.name());
+                let done = told!("Fade: {shape}", shape = shape.name());
                 return self.events_run(vec![(picks, op)], "Fading", done);
             }
             Key::Mode(d) => {
@@ -1634,7 +1637,7 @@ impl Studio {
                 let w = self.now.session.warp_of(&s.events()[picks[0]])?;
                 let mode = w.style().mode.step(turn(d));
                 let op = Op::Warp(vec![Edit::Mode(mode)]);
-                let done = format!("Mode: {}", mode.name());
+                let done = told!("Mode: {mode}", mode = mode.name());
                 return self.events_run(vec![(picks, op)], "Stretching", done);
             }
             Key::Option(d) => {
@@ -1649,20 +1652,20 @@ impl Studio {
                 let most = i32::from(session::launcher::MAX_COLOR) + 1;
                 let to = (i32::from(now) + turn(d)).rem_euclid(most) as u8;
                 let step = vec![(picks, Op::Color(to))];
-                return self.events_run(step, "Colouring", "Event colour changed".into());
+                return self.events_run(step, "Colouring", "Event colour changed");
             }
             Key::Add => {
                 let picks = self.events_picked(&s, false)?;
                 if self.events.lane == Lane::Onsets {
                     let op = Op::Onsets(Mark::Add(at));
-                    return self.events_run(vec![(picks, op)], "Listening", "Onset added".into());
+                    return self.events_run(vec![(picks, op)], "Listening", "Onset added");
                 }
                 let e = picks[0];
                 self.events.picks = vec![e];
                 let points = self.events_with(&s, e, at as f64, None)?;
                 let op = curve_op(self.events.lane, points);
                 let point = self.events.point;
-                self.events_run(vec![(vec![e], op)], "Drawing", "Point added".into())?;
+                self.events_run(vec![(vec![e], op)], "Drawing", "Point added")?;
                 self.events.point = point;
             }
             Key::Bend => {
@@ -1671,16 +1674,16 @@ impl Studio {
                 let i = self.events.point.unwrap_or(0);
                 let p = all.get_mut(i).context("Choose a point of a curve first")?;
                 (p.shape, self.status) = match p.shape {
-                    Shape::Hold => (Shape::Linear, "Straight to the next point".into()),
-                    Shape::Linear => (Shape::Curve(0.6), "Curve to the next point".into()),
+                    Shape::Hold => (Shape::Linear, say("Straight to the next point").into()),
+                    Shape::Linear => (Shape::Curve(0.6), say("Curve to the next point").into()),
                     Shape::Curve(c) if c > 0. => {
-                        (Shape::Curve(-0.6), "Curve the other way".into())
+                        (Shape::Curve(-0.6), say("Curve the other way").into())
                     }
                     Shape::Curve(_) => (
                         Shape::smooth(0.5),
-                        "S-shape to the next point, gentle at both ends".into(),
+                        say("S-shape to the next point, gentle at both ends").into(),
                     ),
-                    _ => (Shape::Hold, "Hold until the next point".into()),
+                    _ => (Shape::Hold, say("Hold until the next point").into()),
                 };
                 let done = self.status.clone();
                 let step = vec![(vec![event], curve_op(lane, all))];
@@ -1696,8 +1699,8 @@ impl Studio {
                     lane => curve_op(lane, vec![]),
                 };
                 let done = match lane {
-                    Lane::Events => "Played at its own speed and pitch again".to_string(),
-                    lane => format!("{} are as they were found", lane.name()),
+                    Lane::Events => say("Played at its own speed and pitch again").to_string(),
+                    lane => told!("{lane} are as they were found", lane = lane.name()),
                 };
                 self.events.point = None;
                 return self.events_run(vec![(picks, op)], "Resetting", done);
@@ -1759,7 +1762,7 @@ impl Studio {
         let mut t = self.now.session.tracks[s.track].clone();
         t.lane.slots = None;
         self.events.copied = Some((t, c));
-        self.status = format!("{n} events copied   •   Ctrl+V puts them at the cursor");
+        self.status = said!("{n} events copied   •   Ctrl+V puts them at the cursor", n);
     }
     fn events_paste(&mut self, s: &Scene, at: u64) -> Result<()> {
         let (from, c) = self.events.copied.clone().context("Copy some events first")?;
@@ -1827,7 +1830,7 @@ impl Studio {
         ensure!(i < all.len(), "Choose a point of a curve first");
         all.remove(i);
         let step = vec![(vec![event], curve_op(lane, all))];
-        self.events_run(step, "Drawing", "Point removed".into())
+        self.events_run(step, "Drawing", "Point removed")
     }
 }
 /// Events that get the same value together, in order of the first of each.

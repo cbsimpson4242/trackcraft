@@ -64,9 +64,9 @@ impl Studio {
         let state = self.followed();
         let locked = state.as_ref().is_some_and(|s| s.locked);
         let from = match (&state, f) {
-            (Some(s), Some(f)) if s.code => format!("Time code {}", f.chase.rate.name()),
-            (Some(_), Some(f)) if f.bpm().is_some() => "MIDI clock".into(),
-            (Some(_), _) => "Nothing yet".into(),
+            (Some(s), Some(f)) if s.code => told!("Time code {rate}", rate = f.chase.rate.name()),
+            (Some(_), Some(f)) if f.bpm().is_some() => say("MIDI clock").into(),
+            (Some(_), _) => say("Nothing yet").into(),
             _ => none(),
         };
         let tempo = f.filter(|f| !f.by_code()).and_then(|f| f.bpm());
@@ -80,14 +80,14 @@ impl Studio {
             false => s.roles.clock_out,
         });
         let (given, device) = id.map_or_else(|| (none(), false), |id| self.beat_words(id));
-        let port = port.map_or("No port found".into(), |p| p.1);
+        let port = port.map_or(say("No port found").into(), |p| p.1);
         let mut all = vec![
             tool(
                 LEAD,
                 "Follow a port",
                 match self.following() {
-                    true => self.sync_leads().unwrap_or("MIDI input".into()),
-                    false => "Off".into(),
+                    true => self.sync_leads().unwrap_or(say("MIDI input").into()),
+                    false => say("Off").into(),
                 },
                 self.following(),
             ),
@@ -102,7 +102,7 @@ impl Studio {
             tool(
                 LEAD,
                 "Incoming tempo",
-                tempo.map_or_else(none, |b| format!("{b:.2} BPM")),
+                tempo.map_or_else(none, |b| told!("{b:.2} BPM", b)),
                 false,
             ),
             tool(
@@ -132,7 +132,7 @@ impl Studio {
                 p.stamp().text(p.rate),
                 p.start != [0; 4],
             ),
-            tool(CODE, "Dropout", format!("{} frames", p.dropout), false),
+            tool(CODE, "Dropout", told!("{dropout} frames", dropout = p.dropout), false),
             tool(PORT, "For port", port, false),
             tool(
                 PORT,
@@ -153,8 +153,8 @@ impl Studio {
                 PORT,
                 "Clock offset",
                 match way.offset {
-                    0. => "0 ms".into(),
-                    ms => format!("{ms:+.0} ms"),
+                    0. => say("0 ms").into(),
+                    ms => told!("{ms:+.0} ms", ms),
                 },
                 way.offset != 0.,
             ),
@@ -172,13 +172,13 @@ impl Studio {
         ];
         let rows = self.clock_rows();
         let (leaf, leaves) = self.sync_leaf(rows.len());
-        let turn = format!("{} of {leaves}", leaf + 1);
+        let turn = told!("{leaf} of {leaves}", leaf = leaf + 1, leaves);
         all.push(tool(PAGE, "More clocks", turn, false));
         if rows.is_empty() {
             all.push(tool(DEVICES, "No clock device", "–", false));
         }
         let rows = rows.into_iter().skip(leaf * ROWS).take(ROWS);
-        all.extend(rows.map(|r| tool(DEVICES, &r.name, r.words, r.silent)));
+        all.extend(rows.map(|r| tool(DEVICES, r.name, r.words, r.silent)));
         all
     }
     /// The part of the list of devices on show, and how many there are.
@@ -193,11 +193,11 @@ impl Studio {
         let at = before.filter(|t| t.group == DEVICES).count();
         let at = at + self.sync_leaf(rows.len()).0 * ROWS;
         let Some(r) = rows.into_iter().nth(at) else {
-            self.status = "No device of this song sends a clock".into();
+            self.status = say("No device of this song sends a clock").into();
             return Ok(());
         };
         self.device_show(r.seat.owner, r.seat.way, r.seat.module)?;
-        self.status = format!("{}   •   {}", r.name, r.words);
+        self.status = said!("{name}   •   {words}", name = r.name, words = r.words);
         Ok(())
     }
     pub(super) fn sync_midi_tool(&mut self, what: &str, d: i32) -> Result<()> {
@@ -219,7 +219,7 @@ impl Studio {
             "Rate" => {
                 let p = &mut self.sync.prefs;
                 p.rate = rate_step(p.rate, d);
-                self.status = format!("Time code of {} frames a second", p.rate.name());
+                self.status = said!("Time code of {rate} frames a second", rate = p.rate.name());
             }
             "Song begins at" => {
                 let p = &self.sync.prefs;
@@ -232,14 +232,14 @@ impl Studio {
                 let now = self.sync.prefs.dropout as i32 + d.signum() * 5;
                 let now = now.clamp(*DROPOUTS.start() as i32, *DROPOUTS.end() as i32) as u32;
                 self.sync.prefs.dropout = now;
-                self.status = format!("Goes on without time code for {now} frames");
+                self.status = said!("Goes on without time code for {now} frames", now);
             }
             "For port" => {
                 let n = self.control.ports.all().len();
                 ensure!(n > 0, "No MIDI port found");
                 let at = self.sync.port.min(n - 1) as i32 + d.signum();
                 self.sync.port = at.rem_euclid(n as i32) as usize;
-                self.status = self.sync_port().map(|p| p.1).unwrap_or_default();
+                self.status = self.sync_port().map(|p| p.1).unwrap_or_default().into();
                 return Ok(());
             }
             "Direction" => {
@@ -254,7 +254,7 @@ impl Studio {
             "In use" => return self.sync_use(),
             "Given by" => {
                 let (id, name) = self.sync_port().context("No MIDI port found")?;
-                self.status = format!("Clock and start of {name}: {}", self.beat_words(&id).0);
+                self.status = said!("Clock and start of {name}: {beat_words}", name, beat_words = self.beat_words(&id).0);
                 return Ok(());
             }
             "More clocks" => {
@@ -265,12 +265,12 @@ impl Studio {
             "Locked to" | "State" | "Incoming tempo" | "Incoming code" | "Incoming jitter"
             | "Off by" => {
                 self.status = match (self.followed(), what) {
-                    (None, _) => "No port is followed".into(),
+                    (None, _) => say("No port is followed").into(),
                     (_, "Incoming jitter") => {
-                        "How much single messages miss their place. The more, the more calmly they are followed".into()
+                        say("How much single messages miss their place. The more, the more calmly they are followed").into()
                     }
-                    (_, "Off by") => "How far this song is ahead of the other device".into(),
-                    (Some(s), _) => format!("{}: {}", self.follow_text(), s.state),
+                    (_, "Off by") => say("How far this song is ahead of the other device").into(),
+                    (Some(s), _) => said!("{follow_text}: {state}", follow_text = self.follow_text(), state = s.state),
                 };
                 return Ok(());
             }
@@ -295,15 +295,16 @@ impl Studio {
                 let way = *way;
                 self.status = match what {
                     "Clock offset" if from => {
-                        format!("This song is {:+.0} ms after {name}", way.offset)
+                        said!("This song is {offset:+.0} ms after {name}", offset = way.offset, name)
                     }
                     "Clock offset" => {
-                        format!(
-                            "{name} is {:+.0} ms after the beat at the speakers",
-                            way.offset
+                        said!(
+                            "{name} is {offset:+.0} ms after the beat at the speakers",
+                            name,
+                            offset = way.offset
                         )
                     }
-                    _ => format!("{name}   •   {what} changed"),
+                    _ => said!("{name}   •   {what} changed", name, what = known(what)),
                 };
             }
         }
@@ -321,7 +322,7 @@ impl Studio {
         let stamp = Stamp::parse(text).filter(|s| s.near(rate) == *s);
         let s = stamp.context("Type a time code such as 01:00:00:00, that this rate has")?;
         self.sync.prefs.start = [s.hour, s.minute, s.second, s.frame];
-        self.status = format!("The first bar lies at {}", s.text(rate));
+        self.status = said!("The first bar lies at {text}", text = s.text(rate));
         self.sync_chosen();
         Ok(())
     }
@@ -341,7 +342,7 @@ impl Studio {
         if at == 0 {
             return match self.following() {
                 true => self.follow_toggle(),
-                false => Err(anyhow::anyhow!("No MIDI port found")),
+                false => Err(anyhow!("No MIDI port found")),
             };
         }
         self.sync_lead(&all[at as usize - 1], true)
@@ -362,8 +363,8 @@ impl Studio {
         self.control_store();
         self.control_connect()?;
         self.status = match roles.clock_out {
-            true => format!("{name} is not sent anything any more"),
-            false => format!("{name} is sent what is chosen here"),
+            true => said!("{name} is not sent anything any more", name),
+            false => said!("{name} is sent what is chosen here", name),
         };
         Ok(())
     }
@@ -375,7 +376,7 @@ impl Studio {
         let all = self.control.ports.all();
         let port = all.into_iter().find(|p| p.0 == id);
         let (_, name, here) = port.context("No MIDI port found")?;
-        ensure!(!on || here, "{name} is not connected");
+        ensure!(!on || here, "{name} is not connected", name);
         if !on {
             return match self.following() {
                 true => self.follow_toggle(),
@@ -390,7 +391,7 @@ impl Studio {
         self.follow_begin();
         self.control_store();
         self.control_connect()?;
-        self.status = format!("{name} leads the transport, as chosen on the Sync page");
+        self.status = said!("{name} leads the transport, as chosen on the Sync page", name);
         Ok(())
     }
 }

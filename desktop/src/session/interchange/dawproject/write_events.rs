@@ -97,9 +97,10 @@ impl Export<'_> {
         own.into_iter().for_each(|l| self.shade(l));
         for x in curves {
             let Some(target) = self.tracks[i].param(&x.param).map(String::from) else {
-                self.report.lost(format!(
-                    "Automation in a clip on {name:?} of {:?}, which is no longer there",
-                    x.label
+                self.report.lost(told!(
+                    "Automation in a clip on {name:?} of {label:?}, which is no longer there",
+                    name,
+                    label = x.label
                 ));
                 continue;
             };
@@ -122,29 +123,29 @@ impl Export<'_> {
             end = end.max(e.end());
         }
         if over {
-            self.report.rough(format!(
+            self.report.rough(told!(
                 "Events in clips on {name:?} lie on each other. Other programs may only play the \
-                 upper one, without the crossfade"
-            ));
+                 upper one, without the crossfade",
+                name));
         }
         if list.iter().any(|e| e.elastic.as_ref().is_some_and(shaped)) {
-            self.report.rough(format!(
+            self.report.rough(told!(
                 "Shifted formants of events on {name:?} are kept for TrackCraft. Export audio to \
-                 have them elsewhere"
-            ));
+                 have them elsewhere",
+                name));
         }
         if reel.acting() {
-            self.report.rough(format!(
+            self.report.rough(told!(
                 "Chance, repeats and conditions of events on {name:?} are kept for TrackCraft. \
                  Other programs play each of these events once, every time. Write out what the \
-                 operators do to have it elsewhere"
-            ));
+                 operators do to have it elsewhere",
+                name));
         }
         if reel.link != 0 {
-            self.report.rough(format!(
+            self.report.rough(told!(
                 "Linked clips on {name:?} are linked in TrackCraft. For other programs each is a \
-                 clip of its own"
-            ));
+                 clip of its own",
+                name));
         }
         Ok(())
     }

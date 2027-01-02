@@ -13,8 +13,9 @@ use crate::studio::{
 
 const BAR: f32 = 42.;
 /// A label with a button at each side.
-fn stepper(d: &mut Draw<'_>, v: &View<'_>, (x, y, h): (f32, f32, f32), text: &str, parts: [Keys; 2]) -> f32 {
-    let (bw, wide) = (room::LEAST, 66.);
+fn stepper(d: &mut Draw<'_>, v: &View<'_>, (x, y, h): (f32, f32, f32), text: impl Show, parts: [Keys; 2]) -> f32 {
+    let text = &text.said();
+    let (bw, wide) = (room::LEAST, (d.measure(own(text), 11.) + 8.).ceil().max(66.));
     for (k, part) in parts.into_iter().enumerate() {
         let a = Action::Piano(part);
         let kx = x + k as f32 * (bw + wide);
@@ -34,7 +35,7 @@ fn switch(d: &mut Draw<'_>, v: &View<'_>, a: Action, (x, y, w, h): (f32, f32, f3
     if on {
         d.rect(x + 6., y + h - 5., w - 12., 2., 0., HOT);
     }
-    let label = fit(d, label, 11., w - 10.);
+    let label = fit(d, known(label), 11., w - 10.);
     d.center(x + w / 2., y + h / 2. - 1., 11., &label, if on { HOT } else { TEXT });
     d.hit(a, x, y, w, h);
     x + w + 4.
@@ -47,7 +48,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let a = Action::Touch(Part::Shape(*shape));
         x = switch(d, v, a, (x, ky, 104., kh), shape.name(), s.board == *shape);
     }
-    let low = format!("From C{}", s.low as i32 - 1);
+    let low = told!("From C{what}", what = s.low as i32 - 1);
     x = stepper(d, v, (x + 6., ky, kh), &low, [Keys::Low(-1), Keys::Low(1)]);
     if s.board == Shape::Piano {
         let count = arrange::count(s.octaves as usize, "octave");
@@ -56,15 +57,16 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let end = switch(d, v, Action::Piano(Keys::Latch), (x, ky, 60., kh), "Latch", v.piano.latch);
     let end = switch(d, v, hands::command("keys.slides"), (end, ky, 60., kh), "Slides", s.slides);
     let end = switch(d, v, hands::command("keys.strike"), (end, ky, 96., kh), s.strike.name(), false);
-    let scale = v.studio.board_scale().label();
-    let said: &[&str] = match (s.board, s.slides) {
-        (Shape::Scale, _) => &[&scale],
+    let scale = v.studio.board_scale().told();
+    use lang::Name::{Own, Word};
+    let said: &[lang::Name<'_>] = match (s.board, s.slides) {
+        (Shape::Scale, _) => &[Own(&scale)],
         (_, true) => &[
-            "Lower is louder. Slide along the keys to bend, up and down for the timbre",
-            "Lower is louder. Slide to bend, up and down for the timbre",
-            "Lower is louder. Slide to bend",
+            Word("Lower is louder. Slide along the keys to bend, up and down for the timbre"),
+            Word("Lower is louder. Slide to bend, up and down for the timbre"),
+            Word("Lower is louder. Slide to bend"),
         ],
-        (_, false) => &["Lower is louder. Slide to play the keys on the way", "Lower is louder"],
+        (_, false) => &[Word("Lower is louder. Slide to play the keys on the way"), Word("Lower is louder")],
     };
     let (said, size) = told(d, said, 11., w - end - 20.);
     d.text(end + 6., ky + kh / 2., size, said, MID);
@@ -81,7 +83,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let (fx, fy) = m.from;
         if (m.cents, m.timbre) != (0, 0) {
             d.path(&[(fx, fy), m.at], 2., HOT);
-            let text = format!("{:+.1} st   {:+.0}%", m.cents as f32 / 100., m.timbre as f32 / 10.);
+            let text = told!("{what:+.1} st   {with:+.0}%", what = m.cents as f32 / 100., with = m.timbre as f32 / 10.);
             let tw = d.measure(&text, 11.) + 16.;
             let tx = (m.at.0 - tw / 2.).clamp(x, x + w - tw);
             let ty = (m.at.1 - 62.).max(top);

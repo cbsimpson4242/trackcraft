@@ -213,7 +213,7 @@ impl Studio {
         }
         if let Part::Knob(dial) = part {
             if let Some(why) = self.carried_refusal(Key::Turn(dial, 1, false)) {
-                anyhow::bail!(why);
+                bail!(why);
             }
             self.finish_write();
             let holder = *shown.lead().context(NONE)?;
@@ -228,7 +228,7 @@ impl Studio {
         let k = under.unwrap_or(0);
         if shown.trace.is_none() || shown.of(k).is_none() {
             self.carried_tell();
-            anyhow::bail!(match shown.trace {
+            bail!(match shown.trace {
                 None => "Choose a setting for the curve first   •   A lists them",
                 _ => "This one has no such curve yet. \"Same on all\" gives it one",
             });
@@ -240,7 +240,7 @@ impl Studio {
             shown = self.carried();
         }
         if let Some(why) = self.carried_refusal(Key::Add) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.finish_write();
         let h = shown.all[k];
@@ -253,7 +253,7 @@ impl Studio {
                 last: (x, y),
                 gone: vec![],
             };
-            self.status = "Drag over points of the curve to remove them, with Alt all on the way".into();
+            self.status = say("Drag over points of the curve to remove them, with Alt all on the way").into();
             self.carried_take(hold, h, (x, y))?;
             if let Some(grab) = &mut self.carried.grab {
                 // It works where it comes down as well.
@@ -442,7 +442,7 @@ impl Studio {
         grab.moved |= far >= 2.;
         if grab.moved {
             if let Err(e) = self.carried_drag(&mut grab, x, y) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
         self.carried.grab = Some(grab);
@@ -487,14 +487,14 @@ impl Studio {
                         _ => up,
                     };
                     t.points[i].shape = t.points[i].shape.turn(by);
-                    self.status = format!("Bend {:+.0}%", t.points[i].shape.amount() * 100. + 0.);
+                    self.status = said!("Bend {shape:+.0}%", shape = t.points[i].shape.amount() * 100. + 0.);
                 }
                 self.carried_draw(t);
             }
             Hold::End => {
                 let to = h.time(&before, self.carried_snap(&h, g.at(x)));
                 let t = resized(&before, to.round().max(1.) as u64);
-                self.status = format!("The curve is {} long", length_name(&t));
+                self.status = said!("The curve is {length_name} long", length_name = length_name(&t));
                 self.carried_draw(t);
             }
             Hold::Draw { last } => {
@@ -520,9 +520,9 @@ impl Studio {
                 let more: Vec<u64> = before.points.iter().filter(hit).map(|p| p.at).collect();
                 gone.extend(more.into_iter().filter(|at| !gone.contains(at)).collect::<Vec<_>>());
                 self.status = match gone.len() {
-                    0 => "Drag over points of the curve to remove them".into(),
-                    1 => "1 point to remove".into(),
-                    n => format!("{n} points to remove"),
+                    0 => say("Drag over points of the curve to remove them").into(),
+                    1 => say("1 point to remove").into(),
+                    n => said!("{n} points to remove", n),
                 };
                 let mut t = before;
                 t.points.retain(|p| !gone.contains(&p.at));
@@ -541,8 +541,8 @@ impl Studio {
                 all.sort_unstable();
                 all.dedup();
                 self.status = match all.len() {
-                    1 => "1 point chosen".into(),
-                    n => format!("{n} points chosen"),
+                    1 => say("1 point chosen").into(),
+                    n => said!("{n} points chosen", n),
                 };
                 self.carried.chosen = all;
             }

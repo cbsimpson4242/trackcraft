@@ -4,8 +4,9 @@
 //! what it is written on.
 use super::{sharp::{made as in_layout, Way, SHOWN}, *};
 use crate::{
+    lang,
     paint::marks::{self, Mark},
-    studio::{commands::tests::every_page, lists::Scope},
+    studio::{commands::tests::every_page, lists::Scope, shell_tests::names},
     theme::Theme,
     Viewport, LEAST,
 };
@@ -45,7 +46,8 @@ fn own(text: &str) -> bool {
                 let name = f.file_name().unwrap().to_string_lossy().to_string();
                 if f.is_dir() {
                     read(&f, out);
-                } else if name.ends_with(".rs") && !name.contains("tests") {
+                } else if name.ends_with(".rs") && !name.contains("tests") && name != "words.rs" {
+                    // `words.rs` lists what controller scripts say, in files of their own.
                     let text = std::fs::read_to_string(&f).unwrap();
                     out.extend(text.split('"').skip(1).map(String::from));
                 }
@@ -56,6 +58,65 @@ fn own(text: &str) -> bool {
         read(&root.join("src"), &mut all);
         read(&root.join("../desktop/src"), &mut all);
         all
+    });
+    all.contains(text) || lang::now().is_some() && lang::english(text).is_some()
+}
+/// Texts that nobody can translate, in a language that marks what it knows.
+fn unsaid(all: &[Mark], given: &BTreeSet<String>) -> Vec<Fault> {
+    let texts = all.iter().filter_map(|m| match m {
+        Mark::Text { text, ink, from, .. } => Some((text, *from, *ink)),
+        Mark::Short(text, _, from) => Some((text, *from, Rect::default())),
+        _ => None,
+    });
+    let word = |t: &str| {
+        let words = t.split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() > 1);
+        words.into_iter().any(|w| !lang::made::SAME.contains(&w))
+    };
+    // Every number with a fraction has the sign of the language.
+    let point = |t: &str| {
+        let t: Vec<char> = t.chars().collect();
+        let digit = |i: usize| t.get(i).is_some_and(char::is_ascii_digit);
+        let points = (1..t.len()).filter(|&i| t[i] == '.' && digit(i - 1) && digit(i + 1)).count();
+        points == 1 && !t.contains(&'/')
+    };
+    let somebodys = |t: &str| {
+        let start = t.strip_suffix('…').map(str::trim_end);
+        // Tracks have their number before the name, and samples behind it.
+        let bare = t.trim_matches(|c: char| c.is_ascii_digit() || c == ' ');
+        given.contains(t) || given.contains(bare) || t.starts_with('/') || t.starts_with(&*std::env::temp_dir().to_string_lossy()) || start.is_some_and(|s| given.iter().any(|g| g.starts_with(s)))
+    };
+    let known = |t: &str| t.contains(lang::made::MARK) || somebodys(t);
+    // The help has files of its own, and is English where a language has none.
+    let help = |t: &str, from: marks::From| {
+        let at = short(from);
+        // The line below the list is made of the help's own words and of keys.
+        let part = |p: &str| manual(p.trim_matches(|c: char| c == '…' || c == ' ' || c.is_ascii_digit()));
+        if at.starts_with("workspace/help.rs") && t.split(", ").filter(|p| p.contains(' ')).any(part) {
+            return true;
+        }
+        (at.starts_with("workspace/help") || at.starts_with("workspace/palette")) && manual(t.trim_end_matches('…').trim())
+    };
+    let texts = texts.filter(|(t, from, _)| point(t) && !help(t, from) || word(t) && !known(t) && !help(t, from));
+    let fault = |(t, from, at): (&String, _, _)| Fault { text: t.clone(), what: "is in no language".into(), from, at };
+    texts.map(fault).collect()
+}
+/// What a window shows that is not in the language that marks its words.
+pub fn left_over(a: &mut Studio) -> Vec<String> {
+    let given = names(a);
+    let id = a.window_ids()[0];
+    marked(a, id, 1.);
+    let all = unsaid(&marked(a, id, 1.), &given);
+    all.into_iter().map(|f| format!("{}: {}", short(f.from), f.text)).collect()
+}
+/// If the English help says this somewhere.
+fn manual(text: &str) -> bool {
+    use std::sync::OnceLock;
+    static ALL: OnceLock<String> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/help/en");
+        let files = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+        let files = files.filter(|p| p.extension().is_some_and(|e| e == "txt"));
+        files.map(|p| std::fs::read_to_string(p).unwrap()).collect()
     });
     all.contains(text)
 }
@@ -79,38 +140,15 @@ struct Fault {
     from: marks::From,
     at: Rect,
 }
-/// Names that somebody gave stay as short as they have to be.
-fn given(a: &Studio) -> BTreeSet<String> {
-    fn names(v: &serde_json::Value, out: &mut BTreeSet<String>) {
-        match v {
-            serde_json::Value::Object(all) => {
-                for (k, v) in all {
-                    match v.as_str() {
-                        Some(s) if ["name", "title"].contains(&k.as_str()) => {
-                            out.insert(s.into());
-                        }
-                        _ => names(v, out),
-                    }
-                }
-            }
-            serde_json::Value::Array(all) => all.iter().for_each(|v| names(v, out)),
-            _ => {}
-        }
-    }
-    let mut all = BTreeSet::from([a.title.clone()]);
-    let s = &a.now.session;
-    let lanes: Vec<_> = s.tracks.iter().map(|t| &t.lane).collect();
-    let parts = serde_json::json!([lanes, s.routing, s.folders, s.launcher, s.cues]);
-    names(&parts, &mut all);
-    all
-}
 /// Texts of one layer that can still be seen: where, and drawn by what.
 type Live<'a> = Vec<(&'a str, Rect, marks::From)>;
 fn crossing(live: &Live, slack: f32, bad: &mut Vec<Fault>) {
     for (i, (a, ra, from)) in live.iter().enumerate() {
         for (b, rb, other) in &live[i + 1..] {
             let c = common(ra, rb);
-            if c.width() > slack && c.height() > slack && !(a == b && ra == rb) {
+            // Signs above and below letters may come close to the next line.
+            let high = if lang::now().is_some() { slack + 1. } else { slack };
+            if c.width() > slack && c.height() > high && !(a == b && ra == rb) {
                 bad.push(Fault {
                     text: a.to_string(),
                     what: format!("lies over “{b}” of {}", short(other)),
@@ -142,9 +180,13 @@ fn faults(all: &[Mark], s: f32, given: &BTreeSet<String>) -> Vec<Fault> {
                 crossing(&live, slack, &mut bad);
                 live.clear();
             }
-            Mark::Short(whole, _, from) => {
-                if own(whole) {
-                    say(whole, "has no room".into(), from, Rect::default());
+            // The words of another language may be cut, as a note says the whole
+            // text. Something has to be left of them.
+            Mark::Short(whole, rest, from) => {
+                let least = if lang::now().is_some_and(|l| l.code.starts_with("x-")) { 2 } else { 3 };
+                let cut = lang::now().is_some() && rest.chars().count() > least;
+                if own(whole) && !cut {
+                    say(whole, format!("has no room, “{rest}” is left"), from, Rect::default());
                 }
             }
             Mark::Fill(f) => {
@@ -207,8 +249,10 @@ fn faults(all: &[Mark], s: f32, given: &BTreeSet<String>) -> Vec<Fault> {
                         }
                     }
                     // Letters may be drawn a little wider than they count, but
-                    // no higher.
-                    let high = on.top >= row.top - 0.25 * s && on.bottom <= row.bottom + 0.25 * s;
+                    // no higher. Only a sign above or below a letter, which
+                    // English does not have, may touch the rim.
+                    let rim = if lang::now().is_some() { 1. } else { 0.25 } * s;
+                    let high = on.top >= row.top - rim && on.bottom <= row.bottom + rim;
                     if !high || !holds(&row, &on, slack) {
                         let [l, t, r, b] = [f.left, f.top, f.right, f.bottom].map(|x| (x / s) as i32);
                         say(text, format!("leaves what it is on, {l} {t} to {r} {b}"), from, *ink);
@@ -229,12 +273,14 @@ impl Found {
     /// Look at every window of the program in every theme at every scale.
     fn look(&mut self, a: &mut Studio, what: &str) {
         let _ = a.tick();
-        let given = given(a);
+        let given = names(a);
         for (w, id) in a.window_ids().into_iter().enumerate() {
             for s in SCALES {
                 // What was drawn first may be laid out for another size.
                 marked(a, id, s);
-                for theme in Theme::ALL {
+                // Another language has the letters of the same fonts in all.
+                let themes = if lang::now().is_some() { &Theme::ALL[..1] } else { &Theme::ALL[..] };
+                for &theme in themes {
                     a.dress(theme, 0);
                     self.judge(a, id, s, &given, &format!("{what}, window {w}, {theme:?}, {s}"));
                 }
@@ -243,12 +289,14 @@ impl Found {
     }
     /// One window as it is dressed now.
     fn once(&mut self, a: &mut Studio, w: usize, s: f32, what: &str) {
-        let (id, given) = (a.window_ids()[w], given(a));
+        let (id, given) = (a.window_ids()[w], names(a));
         self.judge(a, id, s, &given, what);
     }
     fn judge(&mut self, a: &mut Studio, id: u32, s: f32, given: &BTreeSet<String>, what: &str) {
         self.1 += 1;
-        for f in faults(&marked(a, id, s), s, given) {
+        let all = marked(a, id, s);
+        let marks = lang::now().is_some_and(|t| std::ptr::eq(t, lang::made::marked()));
+        for f in if marks { unsaid(&all, given) } else { faults(&all, s, given) } {
             let at = [f.at.left, f.at.top].map(|x| x / s);
             let texts = self.0.entry(short(f.from)).or_default();
             let all = texts.entry(format!("“{}” {}", f.text, f.what)).or_default();
@@ -298,7 +346,7 @@ fn both(found: &mut Found, a: &mut Studio, what: &str) -> Result<()> {
     a.windows_settle();
     Ok(())
 }
-fn pages_in(profile: &str) -> Result<()> {
+pub(super) fn pages_in(profile: &str) -> Result<()> {
     let mut found = Found::default();
     let mut wrong = None;
     let mut known = vec![];
@@ -341,7 +389,7 @@ fn pages_in(profile: &str) -> Result<()> {
     }
     found.none()
 }
-fn shown_in(profile: &str) -> Result<()> {
+pub(super) fn shown_in(profile: &str) -> Result<()> {
     let mut found = Found::default();
     for (name, open) in SHOWN {
         let mut a = in_layout(profile, Theme::Dark)?;
@@ -386,14 +434,14 @@ fn lists() -> Vec<Scope> {
         All, History, Recent, Templates, Versions, Tracks, Flags, Keys, KeyHere, Ghosts, Devices,
         Panels, Displays, PluginMenu, PluginPrograms, PluginPresets, PluginWords, Plugins,
         PluginTroubles, PluginFolders, Remotes, RemoteSettings, Curves, KeySets, Pins, PinMenu,
-        Behind, Patterns(Aim::Clips), Patterns(Aim::Slot), Patterns(Aim::Roll), Sources,
+        Behind, Patterns(Aim::Clips), Patterns(Aim::Slot), Patterns(Aim::Roll), Sources, Languages, LanguageGaps,
     ];
     let known = |s: &Scope| match s {
         All | History | Recent | Templates | Versions | Tracks | Flags | Keys | KeyHere => true,
         Ghosts | Devices | Panels | Displays | PluginMenu | PluginPrograms => true,
         PluginPresets | PluginWords | Plugins | PluginTroubles | PluginFolders => true,
         Remotes | RemoteSettings | Curves | KeySets | Pins | PinMenu => true,
-        Behind | Patterns(_) | Sources => true,
+        Behind | Patterns(_) | Sources | Languages | LanguageGaps => true,
     };
     assert!(all.iter().all(known));
     all
@@ -409,7 +457,7 @@ fn over(a: &Studio) -> Option<String> {
 }
 /// Everything that a command opens over the page, wherever it does.
 #[test]
-fn whatever_a_command_opens_has_room() -> Result<()> {
+pub(super) fn whatever_a_command_opens_has_room() -> Result<()> {
     let mut found = Found::default();
     let mut seen = BTreeSet::new();
     let all = &commands::registry().list;
@@ -463,7 +511,7 @@ fn whatever_a_command_opens_has_room() -> Result<()> {
 /// Every question that waits for an answer, and the longest ones that a file
 /// name or a fault of the disk can make.
 #[test]
-fn every_question_has_room() -> Result<()> {
+pub(super) fn every_question_has_room() -> Result<()> {
     use crate::studio::entry::{Ask, Matter};
     let mut found = Found::default();
     let name = "A project with a rather long name for the second album";
@@ -522,7 +570,7 @@ fn every_question_has_room() -> Result<()> {
 /// The page of shortcuts with each of its questions, the tour, messages,
 /// cards and notes about controls, and the large keys for fingers.
 #[test]
-fn what_explains_the_program_has_room() -> Result<()> {
+pub(super) fn what_explains_the_program_has_room() -> Result<()> {
     use crate::studio::{help, palette};
     use sdl2::keyboard::{Keycode as K, Mod};
     let mut found = Found::default();

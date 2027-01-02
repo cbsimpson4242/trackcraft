@@ -5,7 +5,8 @@
 //! and unknown methods are refused, sizes are only believed as far as the data
 //! bears them out, and there is a limit to what one archive may unpack to.
 use super::inflate::{deflate, Crc, Inflate};
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::{own, Context};
+use anyhow::Result;
 use std::{
     collections::HashMap,
     io::{Read, Seek, SeekFrom, Write},
@@ -43,17 +44,17 @@ pub fn inside(name: &str) -> Result<String> {
             && !drive
             && !name.contains(['\\', '\0'])
             && name.len() <= 4096,
-        "Unsafe path in the archive: {name:?}"
-    );
+        "Unsafe path in the archive: {name:?}",
+        name = own(name));
     let mut parts = vec![];
     for p in name.split('/') {
         match p {
             "" | "." => {}
-            ".." => bail!("Unsafe path in the archive: {name:?}"),
+            ".." => bail!("Unsafe path in the archive: {name:?}", name = own(name)),
             p => parts.push(p),
         }
     }
-    ensure!(!parts.is_empty(), "Unsafe path in the archive: {name:?}");
+    ensure!(!parts.is_empty(), "Unsafe path in the archive: {name:?}", name = own(name));
     Ok(parts.join("/"))
 }
 
@@ -134,7 +135,7 @@ impl<R: Read + Seek> Archive<R> {
             let name = std::str::from_utf8(&b[46..46 + n]).context("Unreadable name in ZIP")?;
             let folder = name.ends_with('/');
             let name = inside(name)?;
-            ensure!(u16_at(b, 8) & 1 == 0, "{name} is encrypted");
+            ensure!(u16_at(b, 8) & 1 == 0, "{name} is encrypted", name);
             let method = u16_at(b, 10);
             let mut e = Entry {
                 deflated: method == 8,
@@ -150,20 +151,20 @@ impl<R: Read + Seek> Archive<R> {
             }
             ensure!(
                 matches!(method, 0 | 8),
-                "{name} is packed in a way that cannot be read"
-            );
+                "{name} is packed in a way that cannot be read",
+                name);
             ensure!(
                 method == 8 || e.packed == e.size,
-                "Damaged ZIP archive: {name}"
-            );
+                "Damaged ZIP archive: {name}",
+                name);
             ensure!(
                 e.at.checked_add(e.packed).is_some_and(|x| x <= size),
-                "Damaged ZIP archive: {name}"
-            );
+                "Damaged ZIP archive: {name}",
+                name);
             ensure!(
                 entries.insert(name.clone(), e).is_none(),
-                "The archive holds {name} twice"
-            );
+                "The archive holds {name} twice",
+                name);
         }
         Ok(Self {
             input,
@@ -191,7 +192,7 @@ impl<R: Read + Seek> Archive<R> {
         let e = *self
             .entries
             .get(&name)
-            .with_context(|| format!("{name} is missing from the archive"))?;
+            .with_context(|| told!("{name} is missing from the archive", name))?;
         ensure!(
             e.size <= self.budget,
             "This archive unpacks to an unreasonable size"
@@ -199,9 +200,9 @@ impl<R: Read + Seek> Archive<R> {
         self.budget -= e.size;
         self.input.seek(SeekFrom::Start(e.at))?;
         let mut b = [0; 30];
-        let short = || format!("{name} is cut short");
+        let short = || told!("{name} is cut short", name);
         self.input.read_exact(&mut b).with_context(short)?;
-        ensure!(u32_at(&b, 0) == LOCAL, "Damaged ZIP archive: {name}");
+        ensure!(u32_at(&b, 0) == LOCAL, "Damaged ZIP archive: {name}", name);
         let skip = i64::from(u16_at(&b, 26)) + i64::from(u16_at(&b, 28));
         self.input.seek(SeekFrom::Current(skip))?;
         let packed = self.input.by_ref().take(e.packed);
@@ -219,15 +220,15 @@ impl<R: Read + Seek> Archive<R> {
                 break;
             }
             done += n as u64;
-            ensure!(done <= e.size, "Damaged ZIP archive: {name}");
+            ensure!(done <= e.size, "Damaged ZIP archive: {name}", name);
             crc.push(&block[..n]);
             out.write_all(&block[..n])?;
             step(n as u64)?;
         }
         ensure!(
             done == e.size && crc.value() == e.crc,
-            "The checksum of {name} does not match its contents"
-        );
+            "The checksum of {name} does not match its contents",
+            name);
         Ok(done)
     }
     /// A small entry in memory.
@@ -235,8 +236,9 @@ impl<R: Read + Seek> Archive<R> {
         let size = self.entries.get(&inside(name)?).map_or(0, |e| e.size);
         ensure!(
             size <= most,
-            "{name} is larger than {} MiB",
-            most.div_ceil(1 << 20)
+            "{name} is larger than {div_ceil} MiB",
+            name = own(name),
+            div_ceil = most.div_ceil(1 << 20)
         );
         let mut out = vec![];
         self.copy(name, &mut out, |_| Ok(()))?;
@@ -339,7 +341,7 @@ impl<W: Write + Seek> Builder<W> {
             done += b.len() as u64;
             Ok(out.write_all(b)?)
         })?;
-        ensure!(done == size, "{name} changed while it was being written");
+        ensure!(done == size, "{name} changed while it was being written", name = own(name));
         entry.crc = crc.value();
         let end = self.out.stream_position()?;
         self.out.seek(SeekFrom::Start(entry.at + 14))?;
@@ -350,8 +352,8 @@ impl<W: Write + Seek> Builder<W> {
     fn add(&mut self, name: &str, entry: Entry) -> Result<()> {
         ensure!(
             inside(name)? == name && self.made.iter().all(|m| m.name != name),
-            "Bad file name for an archive: {name}"
-        );
+            "Bad file name for an archive: {name}",
+            name = own(name));
         self.made.push(Made {
             name: name.into(),
             entry,

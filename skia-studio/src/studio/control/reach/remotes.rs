@@ -104,7 +104,7 @@ impl Reach<'_> {
         };
         match to {
             Ok(f) => self.c.look(self.a, f),
-            Err(e) => self.a.status = format!("{e:#}"),
+            Err(e) => self.a.status = said!("{e:#}", e),
         }
     }
 }

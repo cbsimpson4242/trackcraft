@@ -9,7 +9,9 @@
             "audio::plugins::", "audio::rig::", "audio::instruments::", "audio::guests::",
             "audio::sound::", "audio::modular::", "audio::tail_tests::"]},
   {"name": "commands", "filters": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::"]},
+  {"name": "languages", "filters": ["studio::windows::tests::words::", "studio::languages::"]},
   {"name": "editor", "filters": ["studio::"],
-   "skip": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::"]},
+   "skip": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::",
+            "studio::windows::tests::words::", "studio::languages::"]},
   {"name": "session"}
 ]

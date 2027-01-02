@@ -443,7 +443,7 @@ impl Roll {
     /// Let the chosen notes glide to the one that comes next.
     pub(in crate::studio::roll) fn glide(&self) -> Result<Vec<(usize, Note)>> {
         if let Some(why) = self.pen_refusal(true) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let share = f32::from(100 - self.tools.pen.glide.min(100)) / 100.;
         let from = (share * f32::from(LIFE)).round() as u16;
@@ -465,7 +465,7 @@ impl Roll {
         flat: bool,
     ) -> Result<(Vec<(usize, Note)>, bool)> {
         if let Some(why) = self.pen_refusal(false) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut whole = true;
         let mut one = |i: usize| {

@@ -26,7 +26,8 @@ use crate::session::RATE;
 use crate::session::{
     self, control::Book, rate::Rate, sequence::Sequence, tempo, Bpm, Section,
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -287,11 +288,11 @@ impl TryFrom<Stored> for Patch {
         let mut p = Self::new(s.kind);
         for (id, value) in s.values {
             let i = s.kind.layout().find(&id);
-            let i = i.with_context(|| format!("Unknown instrument parameter {id}"))?;
+            let i = i.with_context(|| told!("Unknown instrument parameter {id}", id))?;
             ensure!(
                 s.kind.layout().param(i).holds(value),
-                "Instrument parameter {id} is out of range"
-            );
+                "Instrument parameter {id} is out of range",
+                id);
             p.values[i] = value;
         }
         (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);

@@ -57,11 +57,11 @@ fn join(
     let model = p.zones.get(at).context("Select a zone")?.clone();
     let mut group = mates(&p.zones, at);
     let count = group.len() + all.len();
-    ensure!(count <= TURNS as usize, "A zone has up to {TURNS} variants");
+    ensure!(count <= TURNS as usize, "A zone has up to {TURNS} variants", TURNS);
     ensure!(
         p.zones.len() + all.len() <= MAX_ZONES,
-        "A sampler holds up to {MAX_ZONES} zones"
-    );
+        "A sampler holds up to {MAX_ZONES} zones",
+        MAX_ZONES);
     let end = group.last().map_or(at, |i| *i) + 1;
     for (k, heard) in all.into_iter().enumerate() {
         let mut z = model.clone();
@@ -182,8 +182,8 @@ impl Studio {
                     };
                     ensure!(
                         all.len() + count <= Pad::VARIANTS,
-                        "A pad has up to {} samples",
-                        Pad::VARIANTS
+                        "A pad has up to {what} samples",
+                        what = Pad::VARIANTS
                     );
                     let way = match was.variants.is_empty() || !adds {
                         true => random,
@@ -206,7 +206,7 @@ impl Studio {
             }
         }
         let all = self.inst().map_or(0, |s| variants_of(&s));
-        self.status = format!("{} added   •   {}", plural(count, "variant"), said(all));
+        self.status = said!("{plural} added   •   {said}", plural = plural(count, "variant"), said = said(all));
         Ok(())
     }
     /// The way that the variants on show are chosen.
@@ -285,7 +285,7 @@ impl Studio {
     }
 }
 fn said(count: usize) -> String {
-    format!("{} in all   •   Ctrl+Z to undo", plural(count, "sample"))
+    told!("{plural} in all   •   Ctrl+Z to undo", plural = plural(count, "sample"))
 }
 /// Samples that the pad or zone on show has to choose from.
 fn variants_of(s: &Shown<'_>) -> usize {
@@ -332,15 +332,15 @@ impl Studio {
         let slice = cut.slice.min(count.saturating_sub(1));
         let chosen = match count {
             0 => "-".into(),
-            n => format!("{} of {n}", slice + 1),
+            n => told!("{slice} of {n}", slice = slice + 1, n),
         };
         let mut out = vec![tool(CARD, "Slice", chosen, false)];
         let worth = z.map_or([0.; VALUES], |z| z.worth(slice));
         for (i, v) in worth.into_iter().enumerate() {
-            let name = format!("Value {}", i + 1);
-            out.push(tool(CARD, &name, shown(v), v != 0.));
+            let name = told!("Value {number}", number = i + 1);
+            out.push(tool(CARD, name, shown(v), v != 0.));
         }
-        let drags = format!("Value {}", cut.which % VALUES + 1);
+        let drags = told!("Value {cut}", cut = cut.which % VALUES + 1);
         out.push(tool(CARD, "On wave", drags, false));
         out
     }
@@ -365,7 +365,7 @@ impl Studio {
             _ => {
                 let which = &mut self.midi.inst.more.cut.which;
                 *which = cycle(*which % VALUES, VALUES, d);
-                self.status = format!("Dragging a slice up and down sets value {}", *which + 1);
+                self.status = said!("Dragging a slice up and down sets value {what}", what = *which + 1);
             }
         }
         Ok(())
@@ -376,7 +376,7 @@ impl Studio {
         };
         let Some(s) = self.inst() else { return };
         let v = s.patch.zones[zone].worth(slice).map(shown);
-        self.status = format!("Slice {}   •   {}", slice + 1, v.join("   •   "));
+        self.status = said!("Slice {slice}   •   {what}", slice = slice + 1, what = v.join("   •   "));
     }
     /// A slice was pressed on the waveform or in the list.
     pub(super) fn slice_press(&mut self, slice: usize, top: Option<usize>) {
@@ -402,6 +402,6 @@ impl Studio {
 pub fn shown(v: f32) -> String {
     match (v * 100.).round() as i32 {
         0 => "0%".into(),
-        n => format!("{n:+}%"),
+        n => told!("{n:+}%", n),
     }
 }

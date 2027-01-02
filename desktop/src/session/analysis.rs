@@ -486,8 +486,8 @@ pub fn cuts(media: &Media, z: &Zone, how: Cuts) -> Result<Vec<u64>> {
     out.dedup();
     ensure!(
         out.len() <= MAX_MARKS,
-        "This gives more than {} slices. Choose longer ones or a lower sensitivity",
-        MAX_MARKS + 1
+        "This gives more than {what} slices. Choose longer ones or a lower sensitivity",
+        what = MAX_MARKS + 1
     );
     ensure!(!out.is_empty(), "There is nothing to cut here");
     Ok(out)
@@ -539,8 +539,8 @@ pub fn apart(z: &Zone, marks: &[u64], first: u8, trigger: Trigger) -> Result<Vec
     ensure!(count > 1, "Cut the sample into slices first");
     ensure!(
         count <= 128,
-        "{count} slices, but there are 128 keys. Choose fewer cuts"
-    );
+        "{count} slices, but there are 128 keys. Choose fewer cuts",
+        count);
     let first = first.min((128 - count) as u8);
     let whole = (z.end - z.start) as f32;
     Ok(edges

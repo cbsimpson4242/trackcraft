@@ -1084,7 +1084,7 @@ impl Clap {
             self.try_ports();
             let rate = self.wanted.get().rate;
             voice.active = ((*self.fx).activate)(self.fx, rate.f64(), 1, MAX_FRAMES as u32) != 0;
-            ensure!(voice.active, "The plugin cannot run at {}", rate.name());
+            ensure!(voice.active, "The plugin cannot run at {rate}", rate = rate.name());
             AUDIO.set(true);
             voice.running = ((*self.fx).start)(self.fx) != 0;
             AUDIO.set(false);

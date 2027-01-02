@@ -128,7 +128,7 @@ fn find(media: &Media, region: (u64, u64), progress: &Progress) -> Result<Voice>
         let mut out = vec![];
         for h in all {
             let r = h.join();
-            out.extend(r.map_err(|_| anyhow::anyhow!("Analysis stopped"))??);
+            out.extend(r.map_err(|_| anyhow!("Analysis stopped"))??);
         }
         Ok::<_, anyhow::Error>(out)
     })?;

@@ -9,13 +9,13 @@ impl Studio {
     pub(in crate::studio) fn open_touch(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.touch.page = true;
-        self.status = "Touch and pen   •   They apply at once   •   F1 returns to Session".into();
+        self.status = say("Touch and pen   •   They apply at once   •   F1 returns to Session").into();
         Ok(())
     }
     /// The next way of showing things for fingers.
     pub(in crate::studio) fn touch_mode_step(&mut self, d: i32) -> Result<()> {
         self.prefer(|s| s.fingers.step(d));
-        self.status = format!("Touch mode   •   {}", self.prefs.set.fingers.name());
+        self.status = said!("Touch mode   •   {fingers}", fingers = self.prefs.set.fingers.name());
         Ok(())
     }
     /// The strip with modifier keys comes or goes.
@@ -39,14 +39,14 @@ impl Studio {
         self.desk.palette = None;
         self.toggle_palette()?;
         self.touch.wants = Some(self.touch.edits);
-        self.status = "Pick a command for the ring   •   Esc leaves it as it is".into();
+        self.status = say("Pick a command for the ring   •   Esc leaves it as it is").into();
         Ok(())
     }
     pub(in crate::studio) fn touch_tools(&self) -> Vec<Row> {
         let s = &self.prefs.set;
         let fingers = s.fingers != settings::Fingers::Off;
         let dots = match s.dots {
-            0 => format!("Auto • {:.0}", self.touch.gestures.density.mm(25.4)),
+            0 => told!("Auto • {mm:.0}", mm = self.touch.gestures.density.mm(25.4)),
             n => n.to_string(),
         };
         vec![
@@ -74,7 +74,7 @@ impl Studio {
     pub(in crate::studio) fn touch_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let what = self.panel.tools.get(k).map(|t| (t.group, t.label.clone()));
         let (group, label) = what.context("Control changed")?;
-        match (group, label.as_str()) {
+        match (group, &*label) {
             (_, "Touch mode") => return self.touch_mode_step(d),
             (_, "Enlarge") => self.prefer(|s| s.glass = !s.glass),
             (_, "Knobs") => self.prefer(|s| s.turn.step(d)),
@@ -99,7 +99,7 @@ impl Studio {
             (_, "Usual ring") => {
                 let under = self.touch.edits.0;
                 self.prefer(|s| drop(s.ring.remove(under.key())));
-                self.status = format!("{}   •   The usual actions", under.name());
+                self.status = said!("{under}   •   The usual actions", under = under.name());
                 return Ok(());
             }
             (_, "Note velocity") => self.prefer(|s| s.notes.step(d)),
@@ -111,10 +111,10 @@ impl Studio {
             (_, "Slides") => return self.board_slides(),
             (_, "Velocity") => return self.board_strike(d),
             (_, "Open") => return self.action(Action::Tab(Tab::Tools(board::KEYS))),
-            _ => anyhow::bail!("Control changed"),
+            _ => bail!("Control changed"),
         }
         if let Some(t) = self.touch_tools().into_iter().nth(k) {
-            self.status = format!("{}   •   {}", t.label, t.value);
+            self.status = said!("{label}   •   {value}", label = t.label, value = t.value);
         }
         Ok(())
     }

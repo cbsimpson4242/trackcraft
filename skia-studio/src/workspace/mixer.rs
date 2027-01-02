@@ -74,7 +74,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
     if load <= 0. {
         return about.into();
     }
-    format!("{:.1}% of the time of a block   •   {about}", load * 100.)
+    told!("{load:.1}% of the time of a block   •   {about}", load = load * 100., about)
 }
 /// Processor time as a thin line under the name of a strip, up to a whole
 /// block. Most strips take little, so the line grows quickly at first.
@@ -117,7 +117,7 @@ fn page(lines: &[usize], size: usize, focus: Option<usize>) -> (usize, usize, us
 /// page, and from the last one to the first.
 fn more(d: &mut Draw<'_>, v: &View<'_>, a: Action, (x, y, w): (f32, f32, f32), hidden: usize) {
     let ink = mix(DIM, TEXT, heat(v, a) * 2.);
-    d.text(x + 4., y + 7.5, 10., &format!("{hidden} more"), ink);
+    d.text(x + 4., y + 7.5, 10., &told!("{hidden} more", hidden), ink);
     d.hit(a, x, y - 1., w, line_h());
 }
 fn pan_h() -> f32 {
@@ -335,19 +335,20 @@ fn line(
             SEND_BAR,
         );
     }
-    let text = fit(d, label, 10., w - 8.);
+    let text = fit(d, known(label), 10., w - 8.);
     d.text(x + 4., y + (line_h() - 2.) / 2., 10., &text, ink);
     d.hit(a, x, y - 1., w, line_h());
 }
 /// The name of a container for instruments, without that word where the whole
 /// name has no room.
-fn brief(d: &Draw<'_>, name: &str, room: f32) -> String {
+fn brief(d: &Draw<'_>, name: impl Show, room: f32) -> String {
+    let name = &name.said();
     match name.strip_prefix("Instrument ") {
         Some(rest) if d.measure(name, 10.) > room => {
             let (first, rest) = rest.split_at(1);
             first.to_uppercase() + rest
         }
-        _ => name.into(),
+        _ => name.to_string(),
     }
 }
 /// What a device listens to stands at the end of its line, as far as the name
@@ -407,7 +408,7 @@ fn held(d: &mut Draw<'_>, v: &View<'_>, n: usize, (x, y, w): (f32, f32, f32), l:
     d.bezel(x, y, w, 16., 2., if l.clip { RED } else { RULE }, face);
     let text = match l.hold {
         x if x < 0.002 => "-inf".to_string(),
-        x => format!("{:.1}", 20. * x.log10() + 0.),
+        x => told!("{what:.1}", what = 20. * x.log10() + 0.),
     };
     let ink = if l.clip { ON_RED } else { MID };
     d.center(x + w / 2., y + 8., 10., &text, ink);
@@ -497,7 +498,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             x + w / 2.,
             y + h / 2. - 8.,
             10.,
-            &format!("{} tracks", count.len()),
+            &told!("{count} tracks", count = count.len()),
             MID,
         );
         d.center(x + w / 2., y + h / 2. + 8., 10., "No bus", DIM);
@@ -628,7 +629,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let ly = at + (k - first) as f32 * line_h();
         let a = part(Part::Send(id, k as u16));
         let label = match pre {
-            true => format!("{name} (pre)"),
+            true => told!("{name} (pre)", name),
             false => name.clone(),
         };
         // The bar is as long as the parameter goes, up to +6 dB.
@@ -669,7 +670,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             let text = fit(d, "Into its track", 10., iw - 8.);
             d.text(ix + 4., at + (line_h() - 2.) / 2., 10., &text, DIM);
         }
-        let out = format!("> {}", s.output);
+        let out = told!("> {output}", output = s.output);
         let a = part(Part::Output(id));
         let rest = iw - 21.;
         if !s.lane.inner() {
@@ -690,7 +691,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         at += line_h();
         if track.is_some() {
             let label = if s.group.is_empty() {
-                "No group"
+                say("No group")
             } else {
                 &s.group
             };
@@ -730,7 +731,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         more_of::pan_mark(d, ix + 4., py + 6., pw, wants);
         more_of::lamp(d, x + 4., py, sign);
     }
-    d.right(x + w - 8., py, 10., &pan_text(gain[1]), MID);
+    d.right(x + w - 8., py, 10., pan_text(gain[1]), MID);
     at += pan_h();
     // Fader and meters fill what is left, down to the keys.
     let keys_y = y + h - key_h() - 7.;
@@ -840,17 +841,17 @@ fn desk(d: &mut Draw<'_>, v: &View<'_>, (x, foot, w): (f32, f32, f32), h: f32, k
     let cue = cue.unwrap_or(m.cue / 2.);
     let mix = v.studio.value_now(Action::Strip(Part::Desk(2)));
     let mix = mix.unwrap_or(m.blend);
-    let text = format!("Cue {}", crate::studio::cue::level(cue * 2.));
+    let text = told!("Cue {what}", what = crate::studio::cue::level(cue * 2.));
     let a = Action::Strip(Part::Desk(1));
     let on = focus(Spot::Desk(1));
     line(d, v, a, (x, y, half), &text, Some(cue), on, TEXT);
     let a = Action::Strip(Part::Desk(2));
     let (at, on) = (x + half + 4., focus(Spot::Desk(2)));
-    let text = format!("Mix {:.0}%", mix * 100.);
+    let text = told!("Mix {mix:.0}%", mix = mix * 100.);
     line(d, v, a, (at, y, half), &text, Some(mix), on, TEXT);
     if lines > 2. {
         let a = Action::Strip(Part::Law);
-        let text = format!("Curve: {}", m.law.name());
+        let text = told!("Curve: {law}", law = m.law.name());
         let at = (x, y + line_h(), w);
         line(d, v, a, at, &text, None, focus(Spot::Law), MID);
     }
@@ -879,7 +880,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
             let name = v.devices[usize::from(input)].unwrap_or("Default");
             let a = Action::Strip(Part::Device(input));
             let ly = y + h - below + n as f32 * line_h();
-            let text = format!("{label}: {name}");
+            let text = told!("{label}: {name}", label = known(label), name = known(name));
             line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, MID);
         }
     }
@@ -891,9 +892,9 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
             let a = Action::Strip(Part::Loud);
             let value = match m.loud.integrated {
                 x if x < -99. => "-inf".to_string(),
-                x => format!("{x:.1}"),
+                x => told!("{x:.1}", x),
             };
-            let text = format!("Integrated {value} LUFS");
+            let text = told!("Integrated {value} LUFS", value);
             line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, TEXT);
             let place = (x + 14., y + 50., 146., ly - 2.);
             more_of::tall::draw(d, v, n, &m.master, RED, place)
@@ -903,7 +904,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
             (y + 58., (h - 78. - foot).max(24.))
         }
     };
-    d.text(x + 10., y + 35., 10., &db(gain as f64), TEXT);
+    d.text(x + 10., y + 35., 10., db(gain as f64), TEXT);
     more_of::switch(d, v, x + 98., y + 27.);
     if on && keys {
         let fx = if tall { x + 41. } else { x + 31. };
@@ -920,7 +921,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let (lx, lw) = (x + 98., MASTER - 106.);
     let show = |x: f32| match x {
         x if x < -99. => "-inf".to_string(),
-        x => format!("{x:.1}"),
+        x => told!("{x:.1}", x),
     };
     let l = m.loud;
     let hot = heat(v, a);
@@ -948,7 +949,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
             let (lh, cy) = (each - 1., ly + (each - 1.) / 2.);
             d.bezel(lx, ly, lw, lh, 3., mix(RULE, TEXT, hot * 0.4), WELL);
             d.text(lx + 4., cy, 10., short, DIM);
-            d.right(lx + lw - 4., cy, 10., &show(value), ink);
+            d.right(lx + lw - 4., cy, 10., show(value), ink);
             continue;
         }
         let label = fit(d, label, 10., lw);
@@ -956,7 +957,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
         // As high as the next name leaves room for.
         let box_h = (each - 13.).clamp(13., 20.);
         d.bezel(lx, ly + 12., lw, box_h, 3., mix(RULE, TEXT, hot * 0.4), WELL);
-        d.center(lx + lw / 2., ly + 12. + box_h / 2., 12., &show(value), ink);
+        d.center(lx + lw / 2., ly + 12. + box_h / 2., 12., show(value), ink);
     }
     d.hit(a, lx, fy - 8., lw, each * rows);
 }

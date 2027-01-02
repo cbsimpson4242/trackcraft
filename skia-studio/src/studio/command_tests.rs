@@ -1542,7 +1542,7 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
 pub fn documented(a: &Studio) {
     let Some(sheet) = a.sheet() else { return };
     for t in &a.panel.tools {
-        if matches!(t.label.as_str(), "-" | "—") {
+        if matches!(t.label.as_ref(), "-" | "—") {
             continue;
         }
         let c = controls::find(sheet, t.group, &t.label);
@@ -1708,14 +1708,15 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
         }
         for engine in 1..KNOBS.len() * usize::from(kind == Kind::Drums) {
             // The knobs of a sound are on the page of the pads.
+            let pads = crate::lang::say("Pads");
             for _ in 0..4 {
-                if a.panel.tools[0].value.contains("Pads") {
+                if a.panel.tools[0].value.contains(pads) {
                     break;
                 }
                 a.adjust(0, 1)?;
                 a.refresh_tools(740.);
             }
-            assert!(a.panel.tools[0].value.contains("Pads"));
+            assert!(a.panel.tools[0].value.contains(pads));
             sound(&mut a, engine)?;
             look(&mut a);
         }
@@ -1912,7 +1913,7 @@ fn palette_finds(mut a: Studio) -> Result<usize> {
         let k = a.panel.focus.unwrap();
         a.refresh_tools(740.);
         let t = &a.panel.tools[k];
-        assert_eq!((t.group, t.label.as_str()), (group, label));
+        assert_eq!((t.group, t.label.as_ref()), (group, label));
         assert_eq!(a.sheet(), Some(sheet));
         // Coming from another page only shows it.
         assert_eq!(a.undo.len(), undo, "{} changed the song", c.id);
@@ -2662,7 +2663,7 @@ fn the_palette_leads_to_every_control_of_every_instrument() -> Result<()> {
             a.refresh_tools(740.);
             choose(&mut a, i, "Enter")?;
             let t = &a.panel.tools[a.panel.focus.unwrap()];
-            assert_eq!((t.group, t.label.as_str()), (group, label), "{kind:?}");
+            assert_eq!((t.group, t.label.as_ref()), (group, label), "{kind:?}");
             assert_eq!(a.sheet(), Some(sheet));
             assert_eq!(a.undo.len(), undo, "{} changed the song", c.id);
             left.remove(c.id.as_ref());

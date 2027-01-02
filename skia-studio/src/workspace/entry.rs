@@ -21,9 +21,10 @@ pub(super) fn press(
     x: f32,
     y: f32,
     w: f32,
-    label: &str,
+    label: impl Show,
     on: bool,
 ) {
+    let label = &label.said();
     let a = Action::Overlay(Spot::Choice(n));
     if on {
         d.rect(x - 2., y - 2., w + 4., 30., 5., TEXT);

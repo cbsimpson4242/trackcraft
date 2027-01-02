@@ -73,7 +73,7 @@ impl Studio {
     /// Start the clip that plays once more, at its next launch point or `now`.
     pub(in crate::studio) fn again(&mut self, cursor: bool, now: bool) -> Result<()> {
         if let Some(why) = self.again_refusal(cursor) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let (i, j) = self.again_slot().context(NONE)?;
         let from = match cursor {
@@ -84,7 +84,7 @@ impl Studio {
         let name = self.slot_name(i, j);
         let place = if cursor { " from the cursor" } else { "" };
         let when = if now { "" } else { " at its launch point" };
-        self.live_status(&format!("{name} starts again{place}{when}"));
+        self.live_status(&told!("{name} starts again{place}{when}", name, place, when));
         Ok(())
     }
     /// Whether edits of a clip that plays wait for its next round.

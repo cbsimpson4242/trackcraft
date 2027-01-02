@@ -10,7 +10,7 @@ use super::{
     palette::{Entry, Pick},
     *,
 };
-use anyhow::Context as _;
+use crate::lang::Context as _;
 
 /// What the list offers below the sets.
 const DEEDS: [&str; 6] = [
@@ -56,28 +56,28 @@ impl Studio {
         let map = &self.desk.map;
         let row = |n: usize, name: &str, category: &str, about: String| Entry {
             name: name.into(),
-            category: category.into(),
+            category: known(category).words().into(),
             about,
             keys: String::new(),
             why: None,
             pick: Pick::Listed(Scope::KeySets, n),
         };
         let now = |on: bool, about: String| match on {
-            true => format!("In use now   •   {about}"),
+            true => told!("In use now   •   {about}", about),
             false => about,
         };
         let plain = map.set().is_none() && map.changes() == 0;
-        let first = now(plain, "What every key was at first".into());
-        let mut out = vec![row(0, PROGRAM, "Program", first)];
+        let first = now(plain, say("What every key was at first").into());
+        let mut out = vec![row(0, say(PROGRAM), "Program", first)];
         for (name, n) in map.sets() {
             let on = map.set() == Some(name);
-            let about = format!("{} with other keys", arrange::count(n, "action"));
+            let about = told!("{what} with other keys", what = arrange::count(n, "action"));
             out.push(row(out.len(), name, "Set", now(on, about)));
         }
         for id in DEEDS {
             let i = index(id);
             let c = &registry().list[i];
-            let mut e = row(out.len(), &c.name, c.category, c.about.to_string());
+            let mut e = row(out.len(), &c.name.text(), c.category, c.about.to_string());
             e.why = self.blocked_in(i, &self.layers_below());
             out.push(e);
         }
@@ -106,7 +106,7 @@ impl Studio {
     }
     fn keysets_use(&mut self, name: Option<&str>) -> Result<()> {
         let kept = self.desk.map.use_set(name)?;
-        self.status = format!("Shortcuts: {}{}", self.desk.map.set_name(), kept_as(kept));
+        self.status = said!("Shortcuts: {set_name}{kept_as}", set_name = self.desk.map.set_name(), kept_as = kept_as(kept));
         Ok(())
     }
     fn keysets_copy(&mut self) -> Result<()> {
@@ -114,7 +114,7 @@ impl Studio {
         let like = self.desk.map.set().unwrap_or("Own keys").to_string();
         let name = self.desk.map.free_name(&like);
         self.desk.map.save_set(&name)?;
-        self.status = format!("Shortcuts: {name}   •   Its keys can change without the others");
+        self.status = said!("Shortcuts: {name}   •   Its keys can change without the others", name);
         Ok(())
     }
     fn keysets_ask(&mut self, what: Text) -> Result<()> {
@@ -147,7 +147,7 @@ impl Studio {
             ),
             Text::Read => (
                 "Read shortcuts from this file",
-                panels::folder("Skia").map_or(String::new(), |p| format!("{}/", p.display())),
+                panels::folder("Skia").map_or(String::new(), |p| told!("{what}/", what = p.display())),
                 "Enter checks the file and uses its shortcuts, Esc cancels",
             ),
         };
@@ -163,27 +163,27 @@ impl Studio {
         self.status = match what {
             Text::Save => {
                 map.save_set(text)?;
-                format!("Shortcuts are kept as {}", map.set_name())
+                said!("Shortcuts are kept as {set_name}", set_name = map.set_name())
             }
             Text::Rename => {
                 map.rename_set(text)?;
-                format!("The set is called {} now", map.set_name())
+                said!("The set is called {set_name} now", set_name = map.set_name())
             }
             Text::Write => {
                 let path = keysets_path(text)?;
                 map.write_set(&path)?;
-                format!("Shortcuts written   •   {}", path.display())
+                said!("Shortcuts written   •   {path}", path = path.display())
             }
             Text::Read => {
                 let (set, kept) = map.read_set(&keysets_path(text)?)?;
                 let left = match set.left {
                     0 => String::new(),
-                    n => format!(
-                        "   •   {} that this version does not know left out",
-                        arrange::count(n, "action")
+                    n => told!(
+                        "   •   {what} that this version does not know left out",
+                        what = arrange::count(n, "action")
                     ),
                 };
-                format!("Shortcuts: {}{left}{}", set.name, kept_as(kept))
+                said!("Shortcuts: {name}{left}{kept_as}", name = set.name, left, kept_as = kept_as(kept))
             }
         };
         Ok(())
@@ -192,10 +192,10 @@ impl Studio {
         let name = self.desk.map.set().context(NAMELESS)?.to_string();
         self.ask(Ask {
             matter: Matter::KeySet(name.clone()),
-            title: format!("Delete the shortcuts {name}?"),
+            title: told!("Delete the shortcuts {name}?", name),
             lines: vec![
-                "This cannot be undone. A file that was written of them stays.".into(),
-                "The shortcuts of the program are used from then on.".into(),
+                say("This cannot be undone. A file that was written of them stays.").into(),
+                say("The shortcuts of the program are used from then on.").into(),
             ],
             choices: vec!["Delete", "Cancel"],
             at: 1,
@@ -204,17 +204,17 @@ impl Studio {
     }
     pub(super) fn keysets_answer(&mut self, name: &str, n: usize) -> Result<()> {
         if n != 0 {
-            self.status = "Cancelled".into();
+            self.status = say("Cancelled").into();
             return Ok(());
         }
         ensure!(self.desk.map.set() == Some(name), "Another set is in use now");
         let name = self.desk.map.delete_set()?;
-        self.status = format!("{name} deleted   •   Shortcuts: {PROGRAM}");
+        self.status = said!("{name} deleted   •   Shortcuts: {PROGRAM}", name, PROGRAM);
         Ok(())
     }
 }
 fn kept_as(name: Option<String>) -> String {
-    name.map_or(String::new(), |n| format!("   •   Yours are kept as {n}"))
+    name.map_or(String::new(), |n| told!("   •   Yours are kept as {n}", n))
 }
 fn keysets_path(text: &str) -> Result<PathBuf> {
     ensure!(!text.is_empty(), "Type a file first");

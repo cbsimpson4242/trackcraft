@@ -31,7 +31,7 @@ fn on(on: bool) -> &'static str {
 }
 fn ms(micros: f64) -> String {
     // Without a sign on nothing at all.
-    format!("{:.2} ms", round(micros / 1e3))
+    told!("{what:.2} ms", what = round(micros / 1e3))
 }
 /// Two places, and never a negative nothing.
 fn round(ms: f64) -> f64 {
@@ -40,8 +40,8 @@ fn round(ms: f64) -> f64 {
 /// How far one is from another, with a sign.
 pub(super) fn apart(seconds: f64) -> String {
     match round(seconds * 1e3) {
-        0. => "0.00 ms".into(),
-        ms => format!("{ms:+.2} ms"),
+        0. => say("0.00 ms").into(),
+        ms => told!("{ms:+.2} ms", ms),
     }
 }
 fn step<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
@@ -53,14 +53,14 @@ impl Studio {
     pub(in crate::studio) fn open_sync(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(0)))?;
         (self.sync.open, self.sync.midi) = (true, false);
-        self.status = "Sync   •   F1 returns to Session".into();
+        self.status = say("Sync   •   F1 returns to Session").into();
         Ok(())
     }
     /// The part of it that is about MIDI ports.
     pub(in crate::studio) fn open_sync_midi(&mut self) -> Result<()> {
         self.open_sync()?;
         self.sync.midi = true;
-        self.status = "MIDI clock and time code   •   F1 returns to Session".into();
+        self.status = say("MIDI clock and time code   •   F1 returns to Session").into();
         Ok(())
     }
     pub fn sync_mark(&self) -> Option<Mark> {
@@ -70,12 +70,12 @@ impl Studio {
                 true => Mark {
                     name: "Code",
                     locked: f.locked,
-                    words: format!("Time code: {what}. {}", f.state),
+                    words: told!("Time code: {what}. {state}", what, state = f.state),
                 },
                 false => Mark {
                     name: "Clock",
                     locked: f.locked,
-                    words: format!("MIDI clock: {what}. {}", f.state),
+                    words: told!("MIDI clock: {what}. {state}", what, state = f.state),
                 },
             });
         }
@@ -88,9 +88,9 @@ impl Studio {
                 name: "Session",
                 locked,
                 words: match v.members {
-                    _ if !v.joined() => "Shared session: looking for others".into(),
-                    1 => "Shared session: nobody else is here".into(),
-                    n => format!("Shared session of {n} at {} BPM", v.timeline.bpm),
+                    _ if !v.joined() => say("Shared session: looking for others").into(),
+                    1 => say("Shared session: nobody else is here").into(),
+                    n => told!("Shared session of {n} at {bpm} BPM", n, bpm = v.timeline.bpm),
                 },
             }
         })
@@ -104,11 +104,11 @@ impl Studio {
         if self.sync.meet.on() {
             self.meet_close();
             self.sync.prefs.session = false;
-            self.status = "Left the shared session   •   The tempo stays as it is".into();
+            self.status = say("Left the shared session   •   The tempo stays as it is").into();
         } else {
             self.meet_open()?;
             self.sync.prefs.session = true;
-            self.status = "Looking for a shared session".into();
+            self.status = say("Looking for a shared session").into();
         }
         self.sync_store();
         Ok(())
@@ -173,16 +173,16 @@ impl Studio {
         let many = here && v.members > 1;
         let disputed = here && mapped && v.others_mapped > 0;
         let leads = match () {
-            _ if !here || v.lead.member == 0 => "No map".to_string(),
-            _ if v.leads() => "This song".into(),
-            _ => "Another song".into(),
+            _ if !here || v.lead.member == 0 => say("No map").to_string(),
+            _ if v.leads() => say("This song").into(),
+            _ => say("Another song").into(),
         };
         let network = match (&self.meet_trouble(), p.reach) {
             _ if !meet.on() => none(),
-            (Some(_), _) => "Blocked".into(),
-            (None, Reach::Computer) => "Not used".into(),
-            (None, Reach::Network) if v.heard => "Works".into(),
-            (None, Reach::Network) => "Nobody heard".into(),
+            (Some(_), _) => say("Blocked").into(),
+            (None, Reach::Computer) => say("Not used").into(),
+            (None, Reach::Network) if v.heard => say("Works").into(),
+            (None, Reach::Network) => say("Nobody heard").into(),
         };
         vec![
             tool(PAGE, "Take part", on(meet.on()), meet.on()),
@@ -206,7 +206,7 @@ impl Studio {
             tool(
                 THERE,
                 "Session tempo",
-                some(here, format!("{} BPM", v.timeline.bpm)),
+                some(here, told!("{bpm} BPM", bpm = v.timeline.bpm)),
                 meet.apart,
             ),
             tool(THERE, "Led by", some(here, leads), here && v.leads()),
@@ -214,7 +214,7 @@ impl Studio {
                 THERE,
                 "Song is off by",
                 match meet.off.filter(|_| many) {
-                    _ if meet.apart => "Another tempo".into(),
+                    _ if meet.apart => say("Another tempo").into(),
                     None => none(),
                     Some(s) => apart(s),
                 },
@@ -242,7 +242,7 @@ impl Studio {
         }
         let v = self.sync.meet.view;
         let here = self.sync.meet.joined();
-        match what.context("Control changed")?.as_str() {
+        match &*what.context("Control changed")? {
             "Take part" => return self.session_toggle(),
             "Reach" => return self.reach_step(),
             "Start together" => self.together_toggle(),
@@ -257,46 +257,50 @@ impl Studio {
                 );
                 return self.tempo_nudge(d.signum() as f64);
             }
-            _ if !here => self.status = "Take part in a session first".into(),
+            _ if !here => self.status = say("Take part in a session first").into(),
             "Members" => {
                 self.status = match v.members {
-                    0 | 1 => "Nobody else is in the session".into(),
-                    n => format!("{n} copies are in the session, with this one"),
+                    0 | 1 => say("Nobody else is in the session").into(),
+                    n => said!("{n} copies are in the session, with this one", n),
                 }
             }
             "Led by" => {
                 self.status = match (v.lead.member, v.leads()) {
-                    (0, _) => "Everyone in the session can set the tempo".into(),
-                    (_, true) => "The session follows the tempo map of this song".into(),
-                    _ => "The session follows the tempo map of another song".into(),
+                    (0, _) => say("Everyone in the session can set the tempo").into(),
+                    (_, true) => say("The session follows the tempo map of this song").into(),
+                    _ => say("The session follows the tempo map of another song").into(),
                 }
             }
             "Network" => {
                 self.status = self.meet_trouble().unwrap_or_else(|| {
-                    match (self.sync.prefs.reach, v.heard) {
+                    say(match (self.sync.prefs.reach, v.heard) {
                         (Reach::Computer, _) => "Nothing leaves this computer",
                         (_, true) => "Others are heard over the network or on this computer",
                         _ => "Nobody else is heard. If others are there, this network may not carry packets to a group",
-                    }
+                    })
                     .into()
-                })
+                }).into()
             }
             "Ignored packets" => {
                 let i = v.ignored;
-                self.status = format!(
-                    "{} damaged or foreign, {} too long, {} of another version, {} old, {} not asked for",
-                    i.garbage, i.long, i.version, i.replayed, i.unasked
+                self.status = said!(
+                    "{garbage} damaged or foreign, {long} too long, {version} of another version, {replayed} old, {unasked} not asked for",
+                    garbage = i.garbage,
+                    long = i.long,
+                    version = i.version,
+                    replayed = i.replayed,
+                    unasked = i.unasked
                 )
             }
             "Offset" => {
-                self.status = "How far the clocks of the others are from this one, in the middle".into()
+                self.status = say("How far the clocks of the others are from this one, in the middle").into()
             }
-            "Jitter" => self.status = "How much single measurements of the clocks vary".into(),
+            "Jitter" => self.status = say("How much single measurements of the clocks vary").into(),
             "Round trip" => {
-                self.status = "The quickest way to another member and back".into()
+                self.status = say("The quickest way to another member and back").into()
             }
             _ => {
-                self.status = "How far this song is from the beat of the session. Playing a little faster or slower makes up for it".into()
+                self.status = say("How far this song is from the beat of the session. Playing a little faster or slower makes up for it").into()
             }
         }
         Ok(())

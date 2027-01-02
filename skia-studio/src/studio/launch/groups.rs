@@ -251,8 +251,8 @@ impl Studio {
         }
         let name = self.group_name(id);
         let what = match slot {
-            Some(j) => format!("Launching scene {} of {name}", j + 1),
-            None => format!("Returning the tracks of {name}"),
+            Some(j) => told!("Launching scene {number} of {name}", number = j + 1, name),
+            None => told!("Returning the tracks of {name}", name),
         };
         self.live_status(&what);
         Ok(())
@@ -273,7 +273,7 @@ impl Studio {
         let bus = self.group_bus(id);
         self.player()?.among(ends, bus, None, true)?;
         let name = self.group_name(id);
-        self.live_status(&format!("Stopping the tracks of {name}"));
+        self.live_status(&told!("Stopping the tracks of {name}", name));
         Ok(())
     }
     /// Write what a folder has in a scene into the arrangement of its tracks.
@@ -285,10 +285,10 @@ impl Studio {
         let tracks = self.group_own(id)?;
         ensure!(self.group_filled(id, slot) > 0, NONE);
         let mut end = at;
-        let label = format!(
-            "Scene {} of {} written into the arrangement",
-            slot + 1,
-            self.group_name(id)
+        let label = told!(
+            "Scene {slot} of {group_name} written into the arrangement",
+            slot = slot + 1,
+            group_name = self.group_name(id)
         );
         let bus = self.group_bus(id).map(Rail::Bus);
         self.grid_change(&label, |s| {
@@ -313,7 +313,7 @@ impl Studio {
         let tracks = self.group_own(id)?;
         let n = self.group_filled(id, slot);
         ensure!(n > 0, NONE);
-        let label = format!("{} cleared", arrange::count(n, "slot"));
+        let label = told!("{what} cleared", what = arrange::count(n, "slot"));
         let bus = self.group_bus(id).map(Rail::Bus);
         self.grid_change(&label, |s| {
             for i in tracks.clone() {
@@ -393,8 +393,8 @@ impl Studio {
         let rows = numbers(&self.now.session, Some(id));
         let what = match self.live.state_of(rows, slot) {
             Now::Idle => arrange::count(self.group_filled(id, slot), "clip"),
-            now => format!("{now:?}").to_lowercase(),
+            now => lang::small(&now),
         };
-        format!("{name}, scene {}: {what}", slot + 1)
+        told!("{name}, scene {slot}: {what}", name, slot = slot + 1, what)
     }
 }

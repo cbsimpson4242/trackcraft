@@ -128,13 +128,13 @@ impl Studio {
         };
         if let Err(e) = done {
             self.now.session = old;
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
             return;
         }
         self.status = match (part, hit.len()) {
-            (Some(_), _) => "Part of automation clips to delete".into(),
-            (None, 0) => "Drag over automation clips to delete them".into(),
-            (None, n) => format!("{} to delete", arrange::count(n, "automation clip")),
+            (Some(_), _) => say("Part of automation clips to delete").into(),
+            (None, 0) => say("Drag over automation clips to delete them").into(),
+            (None, n) => said!("{what} to delete", what = arrange::count(n, "automation clip")),
         };
         self.blocks_hear(&old);
         if let Some(h) = &mut self.arrange.strands.held {
@@ -165,7 +165,7 @@ impl Studio {
         let (owner, param) = (place.owner, place.param.clone());
         let made = self.blocks_change(Deed::Make, false, |s| s.make_block(owner, &param, span))?;
         self.blocks_pick(vec![made]);
-        self.status = "Made an automation clip. It sounds as before   •   Ctrl+Z to undo".into();
+        self.status = say("Made an automation clip. It sounds as before   •   Ctrl+Z to undo").into();
         Ok(())
     }
     /// The knife, while it is held: lanes of clips are cut in the project, and
@@ -182,7 +182,7 @@ impl Studio {
         self.now.session = h.base.session.clone();
         for (owner, param, _) in clips {
             if let Err(e) = self.now.session.cut_blocks(owner, &param, at) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
         rest
@@ -201,7 +201,7 @@ impl Studio {
             ensure!(n > 0, "Nothing to split here");
             Ok(n)
         })?;
-        self.status = format!("{}   •   Ctrl+Z to undo", arrange::count(n, "cut"));
+        self.status = said!("{what}   •   Ctrl+Z to undo", what = arrange::count(n, "cut"));
         Ok(())
     }
     /// Marked time in a lane of clips, while none of them is selected.
@@ -301,7 +301,7 @@ impl Studio {
                 let span = mark.or_else(|| here(self).map(|b| (b.at, b.end())));
                 let times = match (span, part) {
                     (Some(span), true) => self.strand_lines(span, at, true),
-                    (None, true) => anyhow::bail!("Mark some time, or put the playhead in a clip"),
+                    (None, true) => bail!("Mark some time, or put the playhead in a clip"),
                     (_, false) => mark.map_or(vec![at], |(a, b)| vec![a, b]),
                 };
                 self.blocks_cut(lanes, &times)?;
@@ -329,7 +329,7 @@ impl Studio {
                     ensure!(some, "Nothing to erase here");
                     Ok(())
                 })?;
-                self.status = "Part of automation clips deleted   •   Ctrl+Z to undo".into();
+                self.status = say("Part of automation clips deleted   •   Ctrl+Z to undo").into();
             }
         }
         Ok(true)

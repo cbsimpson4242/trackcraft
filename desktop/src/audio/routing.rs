@@ -26,7 +26,8 @@ use super::{
 };
 use crate::audio::exact::Exact;
 use crate::session::{Bpm, Rate, Section, Session};
-use anyhow::{ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 pub use master::{Law, Master, Side};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -339,7 +340,7 @@ impl Routing {
     }
     /// Add an empty bus feeding the master. Returns its identifier.
     pub fn add(&mut self, name: &str) -> Result<u16> {
-        ensure!(self.buses.len() < MAX_BUSES, "Up to {MAX_BUSES} buses");
+        ensure!(self.buses.len() < MAX_BUSES, "Up to {MAX_BUSES} buses", MAX_BUSES);
         let ids = self.ids();
         let free = |id: &u16| ids.at(*id).is_none();
         let id = (self.retired.saturating_add(1)..=u16::MAX)

@@ -14,7 +14,7 @@ use crate::session::notefx::{
 use inspector::{spread::Dial, Field};
 
 impl Studio {
-    fn step_rooms(&self, name: &str) -> Vec<Room> {
+    fn step_rooms(&self, name: &'static str) -> Vec<Room> {
         vec![self.page_room(), room(name, Role::List, name)]
     }
     pub(super) fn steps_card(&self, part: rows::Part) -> Option<Card> {
@@ -29,14 +29,14 @@ impl Studio {
                     0 => says(r, own::KEY),
                     _ => says(r, own::PLAYS),
                 };
-                let name = format!("Row {}, {}", r + 1, say::value(&key));
+                let name = told!("Row {number}, {what}", number = r + 1, what = say::value(&key));
                 let mut c = Card::new(Role::ListItem, name, self.step_rooms("Rows"));
                 c.chosen = self.rows_sight().row == r;
                 c
             }
             rows::Part::Mute(r) => {
                 let on = d.get(at(r.into(), own::MUTE)) != 0;
-                let name = format!("Mute row {}", r + 1);
+                let name = told!("Mute row {number}", number = r + 1);
                 Card::new(Role::Toggle, name, vec![self.page_room()]).on(on)
             }
         })
@@ -51,8 +51,8 @@ impl Studio {
         let count = rows::steps(&d, row);
         let chosen = sight.step.min(count.max(1) - 1);
         let name = match strum {
-            true => "Strokes".into(),
-            false => format!("Steps of row {}", row + 1),
+            true => say("Strokes").into(),
+            false => told!("Steps of row {row}", row = row + 1),
         };
         let page = s.rooms(&[self.page_room()]);
         let about = self.about(&help::Place::topic("page.step-rows"));
@@ -75,9 +75,9 @@ impl Studio {
         };
         let rooms = vec![
             room("side", Role::Panel, "Inspector"),
-            room(format!("side {}", r.section), Role::Panel, r.section),
+            room(format!("side {section}", section = r.section), Role::Panel, r.section),
         ];
-        let name = format!("{} of {}", dial.name(), r.label.to_lowercase());
+        let name = told!("{dial} of {label}", dial = dial.name(), label = lang::lower(&r.label));
         let says = self.inspector.spread.says(of, value, dial);
         let mut c = Card::new(Role::Spin, name, rooms).value(&says);
         c.steps = true;

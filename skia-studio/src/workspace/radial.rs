@@ -41,10 +41,10 @@ pub(super) fn ring(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         let face = if on && !off { mix(PANEL, HOT, 0.25) } else { PANEL };
         d.bezel(x, y, pw, ph, 7., edge, face);
         let ink = if off { DIM } else { TEXT };
-        let (size, lines) = halves(item.name, pw - 12., |s, size| d.measure(s, size));
+        let (size, lines) = halves(&item.name, pw - 12., |s, size| d.measure(own(s), size));
         for (n, line) in lines.iter().enumerate() {
             let dy = (n as f32 * 2. - (lines.len() - 1) as f32) * 7.;
-            let line = fit(d, line, size, pw - 12.);
+            let line = fit(d, own(line), size, pw - 12.);
             d.center(px, py + dy, size, &line, ink);
         }
         d.hit(Action::Touch(Part::Ring(n as u8)), x, y, pw, ph);
@@ -146,10 +146,10 @@ mod tests {
         let most = PILL.0 - 12.;
         let mut cut = vec![];
         for c in &commands::registry().list {
-            let (size, lines) = halves(&c.name, most, |s, size| d.measure(s, size));
+            let (size, lines) = halves(&c.name, most, |s, size| d.measure(own(s), size));
             assert_eq!(lines.join(" "), c.name);
             if lines.iter().any(|l| d.measure(l, size) > most) {
-                cut.push((c.id.as_ref(), c.name.as_ref()));
+                cut.push((&*c.id, &*c.name));
             }
         }
         for u in Under::ALL {

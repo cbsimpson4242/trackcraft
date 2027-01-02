@@ -48,7 +48,7 @@ pub(super) fn tuner(
         d.line(a.0, a.1, b.0, b.1, if long { 2. } else { 1. }, ink);
         if long && labels {
             let t = at(c as f32, r + 10.);
-            let text = if c == 0 { "0".into() } else { format!("{c:+}") };
+            let text = if c == 0 { "0".into() } else { told!("{c:+}", c) };
             d.center(t.0, t.1, 9., &text, DIM);
         }
     }
@@ -74,8 +74,8 @@ pub(super) fn tuner(
             let at = cx - wide / 2. + d.measure(name, size) + 2.;
             d.text(at, y + size * 0.25, size * 0.5, &octave, MID);
             if labels {
-                d.text(p.l, p.t + 7., 11., &format!("{:.2} Hz", x.hz), TEXT);
-                let off = format!("{cents:+.1} cents");
+                d.text(p.l, p.t + 7., 11., &told!("{hz:.2} Hz", hz = x.hz), TEXT);
+                let off = told!("{cents:+.1} cents", cents);
                 d.right(p.r - 4., p.t + 7., 11., &off, if good { tone } else { HOT });
                 let word = match cents {
                     _ if good => "In tune",
@@ -101,7 +101,7 @@ pub(super) fn tuner(
         }
     }
     if labels {
-        let text = format!("A4 = {:.1} Hz", q[0]);
+        let text = told!("A4 = {what:.1} Hz", what = q[0]);
         d.text(
             p.l,
             p.t + if heard.is_some() { 22. } else { 7. },
@@ -141,13 +141,13 @@ pub(super) fn follower(d: &mut Draw<'_>, s: &Shown, p: &Plot, labels: bool) {
     let name = |hz: f32| {
         let (key, cents) = crate::audio::sound::pitch::note(hz, 440.);
         let note = NAMES[key.rem_euclid(12) as usize];
-        format!("{note}{} {cents:+.0} c, {hz:.1} Hz", key.div_euclid(12) - 1)
+        told!("{note}{key} {cents:+.0} c, {hz:.1} Hz", note, key = key.div_euclid(12) - 1, cents, hz)
     };
     let [heard, plays] = [s.levels[0], s.levels[1]];
     let text = if heard > 1. {
-        format!("Hears {}", name(heard))
+        told!("Hears {what}", what = name(heard))
     } else {
-        "Hears no pitch".into()
+        say("Hears no pitch").into()
     };
     d.text(
         p.l + 4.,
@@ -161,7 +161,7 @@ pub(super) fn follower(d: &mut Draw<'_>, s: &Shown, p: &Plot, labels: bool) {
             p.l + 4.,
             p.t + 23.,
             11.,
-            &format!("Plays {}", name(plays)),
+            &told!("Plays {what}", what = name(plays)),
             MID,
         );
     }
@@ -192,9 +192,9 @@ pub(super) fn hits(
         d.circle(p.l + 12., middle + 0.5, 3., c);
         d.text(p.l + 22., middle, 11., name, TEXT);
         let text = match count {
-            0 => "Untouched".into(),
-            1 => "1 device".into(),
-            n => format!("{n} devices"),
+            0 => say("Untouched").into(),
+            1 => say("1 device").into(),
+            n => told!("{n} devices", n),
         };
         d.right(p.r - 4., middle, 11., &text, if *count > 0 { MID } else { DIM });
         for (k, name) in ["Low", "Mid", "High"].into_iter().enumerate() {
@@ -251,8 +251,8 @@ pub(super) fn offset(
         d.rect(at, p.t, 1., p.b - p.t, 0., if n == 0 { ZERO } else { GRID });
         if labels {
             let text = match n {
-                0 => "0 ms".into(),
-                n => format!("{:+.0}", n as f32 * step),
+                0 => say("0 ms").into(),
+                n => told!("{what:+.0}", what = n as f32 * step),
             };
             d.center(at, p.b + 9., 9., &text, DIM);
         }
@@ -279,9 +279,9 @@ pub(super) fn offset(
     }
     d.text(p.l + 4., p.t + 8., 10., "In", DIM);
     let words = match moved {
-        m if m.abs() < 0.001 => "Out, on time".into(),
-        m if m < 0. => format!("Out, {:.2} ms early", -m),
-        m => format!("Out, {m:.2} ms late"),
+        m if m.abs() < 0.001 => say("Out, on time").into(),
+        m if m < 0. => told!("Out, {what:.2} ms early", what = -m),
+        m => told!("Out, {m:.2} ms late", m),
     };
     d.text(p.l + 4., p.b - 9., 10., &words, TEXT);
     if (wanted - moved).abs() > 0.01 {
@@ -327,10 +327,10 @@ pub(super) fn points(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, accent
         if chosen {
             let below = y < p.t + 26.;
             let place = match h.x {
-                hz if hz >= 1000. => format!("{:.1}k", hz / 1000.),
-                hz => format!("{hz:.0}"),
+                hz if hz >= 1000. => told!("{hz:.1}k", hz = hz / 1000.),
+                hz => told!("{hz:.0}", hz),
             };
-            let text = format!("{place} {:+.1} dB", h.y);
+            let text = told!("{place} {what:+.1} dB", place, what = h.y);
             let wide = d.measure(&text, 9.) / 2. + 2.;
             let tx = x.clamp(p.l + wide, (p.r - wide).max(p.l + wide));
             d.center(tx, if below { y + 15. } else { y - 15. }, 9., &text, TEXT);

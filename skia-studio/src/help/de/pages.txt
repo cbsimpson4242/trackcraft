@@ -1,0 +1,86 @@
+area: Pages and panels
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 10
+
+# page.transport
+title: Transport
+see: page.arranger, page.recording, page.tempo, page.markers
+Die Leiste unter der Reihe der Projekte. Sie startet, stoppt und nimmt auf und zeigt den Platz des Abspielkopfs, [page.tempo|Tempo und Taktart] dort und den Pegel des Masters.
+<transport.play> spielt ab dem Abspielkopf und macht dort Pause. <transport.stop> hält an und geht zurück an den Anfang des Songs. Wohin der Abspielkopf in beiden Fällen geht, sagt die [page.settings|Seite Einstellungen]. Solange der Loop an ist, wiederholt sich die markierte Zeit, oder der ganze Song, wenn keine Zeit markiert ist.
+- Klick oder zieh auf dem Lineal über den Spuren, um den Abspielkopf zu bewegen. Während der Wiedergabe geht der Klang von dort weiter.
+- Das Metronom ist nur auf dem Audiogerät zu hören und kommt nie in einen Export.
+- „Tempo tippen“ stellt das Tempo unter dem Abspielkopf nach den Schlägen ein, die du tippst.
+! transport.play transport.stop transport.loop transport.click transport.tap
+
+# page.tabs
+title: Offene Projekte
+see: page.project, page.start, page.files, page.browser
+Jedes offene Projekt hat oben im Fenster einen Reiter. Eines davon ist zu sehen und spielt; die anderen behalten ihren Verlauf, ihre Auswahl und ihre Ansicht, brauchen aber keine Rechenzeit.
+Klick auf einen Reiter, um sein Projekt zu zeigen, zieh ihn an einen anderen Platz, oder schließ ihn mit einem Rechtsklick. Ein Projekt mit ungespeicherten Änderungen fragt vor dem Schließen. Tastenkürzel, kopierte Clips und Spuren, Controller und die Bibliothek gehören dem Programm. So kannst du in einem Projekt kopieren und im anderen einfügen.
+Bis zu 16 Projekte können offen sein. Endete das Programm, ohne geschlossen zu werden, bietet der nächste Start die Sicherungen ungespeicherter Arbeit an.
+! project.next project.previous project.close project.reopen project.reopen-all project.move-* project.recent
+
+# page.start
+title: Startseite
+see: page.tabs, page.templates, page.project, page.settings, page.files
+Alle deine Projekte auf einer Seite. Sie ist da, wenn das Programm ohne ein Projekt startet, und <go.start> öffnet sie jederzeit. Das Projekt, das zu sehen war, wartet dahinter.
+Tipp, um zu suchen. Jedes Wort muss im Namen, im Ordner, im Titel, beim Autor oder im Kommentar eines Projekts stehen. <start.up> und <start.down> gehen durch die Liste und weiter zu den Karten darüber, <start.side> geht von einem Teil zum nächsten, und <start.use> öffnet, was gewählt ist. Ein Projekt öffnet sich in einem eigenen Reiter, oder anstelle eines neuen, in dem noch nichts getan wurde. <start.close> leert zuerst die Suche und geht dann zurück.
+## Was in der Liste steht
+- Die Projekte, die zuletzt offen waren, wo immer sie liegen, und jedes Projekt in deinen Projektordnern und den Ordnern darin. Verweisen auf andere Ordner wird nicht gefolgt.
+- Die Ordner sind eine Einstellung: „Projektordner“ auf der [page.settings|Seite Einstellungen] und <start.add-folder> hier fügen einen hinzu; ein Rechtsklick auf die Einstellung oder <focus.lower> nimmt den letzten wieder weg. Hast du nichts gewählt, ist es der Ordner des Programms in deinem Musikordner.
+- Sie werden im Hintergrund gelesen, du kannst also weitermachen. Was gefunden wurde, merkt sich das Programm, und nur geänderte Dateien werden neu gelesen.
+- Datum und Länge, das erste Tempo, die Zahl der Spuren und der Kommentar kommen aus der Datei selbst. „Ab“ vor einem Tempo heißt, dass es sich unterwegs ändert. Eine Datei, die sich nicht öffnen lässt, sagt, warum.
+## Die Liste in Ordnung halten
+<start.pin> hält ein Projekt oben, und <start.sort> sortiert die anderen nach Datum oder Namen. <start.remove> nimmt eines aus der Liste und löscht nie eine Datei; <start.restore> bringt alle zurück, die herausgenommen wurden. <start.folder> zeigt den Ordner, in dem ein Projekt liegt.
+## Wenn ein Projekt verschoben wurde
+Ein Projekt, das nicht mehr an seinem Platz ist, bleibt in der Liste und sagt es. Wähl „Es suchen“ oder drück <start.find>. Liegt in deinen Ordnern eines mit demselben Namen und derselben Größe, fragt das Programm, ob es das ist. Sonst öffnet sich die [page.files|Liste der Dateien]: Wähl die Datei an ihrem neuen Platz, und sie tritt in allen Listen an die Stelle der alten.
+## Etwas Neues beginnen
+Die erste Karte ist ein leeres Projekt. Die anderen sind deine Vorlagen; die Vorlage bleibt, wie sie ist, und „Vorlagen“ öffnet [page.templates|die Seite], auf der du sie pflegst. Darunter liegen Sicherungen, wenn es welche gibt: Arbeit, die nicht gespeichert war, als das Programm zuletzt eine Kopie anlegte, und die seitdem in keiner Projektdatei steht. Öffnest du eine, bekommt sie einen eigenen Reiter, und Speichern unter behält sie.
+! go.start start.*
+
+# page.session
+title: Seite Session
+see: page.start, page.files, page.export, page.engine, page.audio, page.settings, page.project
+Die erste der Seiten: öffnen, speichern und exportieren, die Audiogeräte und der Weg zu allem, was das ganze Programm betrifft.
+Wähl zuerst das Ausgabegerät, dann den Puffer. Den Rest hat die [page.audio|Seite Audio], etwa Namen für Anschlüsse und weitere Lautsprecher. Ein kleiner Puffer reagiert schneller, wenn du Noten spielst; hörst du Knacksen oder zählt „Verspätete Blöcke“ hoch, wähl einen größeren. Mithören lässt dich den Eingang hören, während er aufgenommen wird. Nimm Kopfhörer dafür, sonst nimmt das Mikrofon seinen eigenen Klang auf.
+Speichern schreibt das ganze Projekt in eine Datei, mit all seinem Audio. Die Fassung davor bleibt als Sicherung daneben. Ein Projekt kann bis zu 4096 Spuren haben und bis zu 24 Stunden dauern. Ältere Fassungen des Programms lehnen ein Projekt ab, das für sie zu groß ist, und lassen es, wie es ist.
+! go.session go.engine
+! file.new file.save file.save-as file.save-copy file.open-backup file.rename-project
+
+# page.settings
+title: Seite Einstellungen
+see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays, page.display-system
+Wie das Programm aussieht, speichert und sich verhält. Diese Einstellungen gehören dem Programm und nicht einem Projekt; sie sind in jedem Reiter gleich und bleiben, wenn das Programm endet.
+Größe und Kontrast helfen auf kleinen oder hellen Bildschirmen. „Automatisch“ lässt die Größe dem Display und dem Fenster folgen. Das Thema mit hohem Kontrast hat die klarsten Linien und Texte.
+Unter Audio liegen die Wege zur [page.audio|Seite Audio] und zu ihren [page.audio-monitors|Monitoren]; unter Hilfe die zum Handbuch, zu den Tastenkürzeln und zur Tour, dazu die [guide.help|Sprache] des Programms. Unter Bibliothek steht, was den [page.settings-library|Browser] betrifft, und unter Displays stehen die [page.displays|Fenster des Programms] und das [page.display-system|Displaysystem].
+Automatisches Speichern schreibt Sicherungen ungespeicherter Arbeit in dem Abstand, den du wählst. Die Datei des Projekts selbst überschreibt es nie. „Startseite“ sagt, ob das Programm mit [page.start|all deinen Projekten] oder mit einem neuen beginnt, und „Projektordner“, wo nach ihnen gesucht wird.
+Bittet das System das Programm zu enden, etwa beim Abmelden, wird ungespeicherte Arbeit zuerst gesichert, auch wenn das automatische Speichern aus ist, und beim nächsten Start angeboten.
+! go.settings view.theme
+
+# panel.palette
+title: Befehlspalette
+see: panel.shortcuts, guide.keyboard, guide.help
+Findet jede Aktion an ihrem Namen und führt sie aus. Sie findet auch die Regler jeder Seite, Spuren, Marker und Szenen. So ist sie der kürzeste Weg zu etwas, dessen Taste oder Seite du nicht kennst.
+Tipp ein paar Buchstaben. Die Wörter können in jeder Reihenfolge stehen, und Teile von Wörtern genügen. Namen in der Sprache des Programms gelten ebenso wie die englischen. Solange das Feld leer ist, steht oben, was du zuletzt gewählt hast. Eine Aktion, die gerade nicht geht, sagt, warum, und bleibt in der Liste.
+<list.accept> führt die markierte Zeile aus, und <list.other> senkt einen Regler, statt ihn zu erhöhen. <help.focus> erklärt die markierte Zeile.
+Andere Listen sehen gleich aus und gehen genauso: Spuren, Marker, letzte Projekte, Vorlagen, Schnappschüsse, Tasten und der Verlauf.
+! help.palette
+<list.pin> oder die kleine Nadel am Ende einer Zeile heftet einen Befehl an die [panel.pins|Leiste der angehefteten Befehle] oder nimmt ihn herunter.
+! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.pin list.close
+
+# panel.text
+title: Textfelder
+see: panel.inspector, page.tabs, panel.palette
+Eine Zeile, die nach einem Namen, einem Wert oder einem Ort auf der Festplatte fragt. Solange sie offen ist, gehören Buchstaben und die meisten Tasten dem Text.
+Der vorgeschlagene Text ist markiert: Tippen ersetzt ihn, und die Rücktaste bearbeitet ihn. Ein Wert, der keinen Sinn ergibt, wird mit einem Beispiel abgelehnt, und nichts ändert sich, bevor du bestätigst. Wo nach einer Zahl gefragt wird, versteht das Feld eine Einheit, etwa -6 dB, 20 ms oder 5.2.1 für eine Stelle im Song. Ein Komma vor den Nachkommastellen gilt ebenso wie ein Punkt.
+! text.*
+
+# panel.inspector
+title: Inspektor
+see: page.arranger, page.clips, panel.track-head, panel.text
+Der Bereich links vom Arrangement und vom Mixer. Er zeigt die Eigenschaften dessen, was gewählt ist: Noten, Clips, ein Ordner oder Spuren.
+Ist mehreres gewählt, sagt eine Zeile, ob alle übereinstimmen. Erhöhen oder Senken eines Werts bewegt alle und behält ihre Unterschiede. Ein getippter Wert macht sie gleich.
+Zieh einen Wert auf oder ab, senk ihn mit einem Rechtsklick, oder tipp ihn nach einem Doppelklick. Umschalt macht kleine Schritte. Das Rad scrollt die Liste. Der rechte Rand des Bereichs bestimmt seine Breite.
+Sind zwei oder mehr Noten, Events oder Clips gewählt, zeigen [panel.histograms|Histogramme], wie sich ihre Werte verteilen.
+! view.inspector view.inspect view.side-*
+! inspector.*

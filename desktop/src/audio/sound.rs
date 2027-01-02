@@ -9,6 +9,7 @@
 //! Modulators run from the absolute timeline frame, which makes playback,
 //! looping and offline export agree whatever the block size.
 #![allow(clippy::needless_range_loop)] // Channels index several arrays at once.
+use crate::lang::{decimal, own, say};
 use super::{
     automation::{follow, Line as Curve, Param, Visit, TICK as GRID},
     modulation::{rush, Ear},
@@ -17,7 +18,7 @@ use crate::audio::exact::Exact;
 #[cfg(test)]
 use crate::session::RATE;
 use crate::session::{Bpm, Kept, Rate, Section};
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -182,6 +183,8 @@ pub(super) const fn pick(
         Choice(names),
     )
 }
+/// What steps are counted in, where that is a word.
+const _: [&str; 4] = crate::texts!["smp", "oct", "beat", "key"];
 impl Spec {
     pub(super) const fn fixed(self) -> Self {
         Spec {
@@ -265,33 +268,33 @@ impl Spec {
     }
     pub fn show(&self, v: f32) -> String {
         match self.unit {
-            Unit::Db => format!("{v:.1} dB"),
-            Unit::Hz if v >= 1000. => format!("{:.2} kHz", v / 1000.),
-            Unit::Hz if v < 20. => format!("{v:.2} Hz"),
-            Unit::Hz => format!("{v:.0} Hz"),
-            Unit::Ms => format!("{v:.1} ms"),
-            Unit::Percent => format!("{:.1}%", v * 100.),
-            Unit::Ratio => format!("{v:.1}:1"),
-            Unit::Number => format!("{v:.2}"),
+            Unit::Db => told!("{v:.1} dB", v),
+            Unit::Hz if v >= 1000. => told!("{number:.2} kHz", number = v / 1000.),
+            Unit::Hz if v < 20. => told!("{v:.2} Hz", v),
+            Unit::Hz => told!("{v:.0} Hz", v),
+            Unit::Ms => told!("{v:.1} ms", v),
+            Unit::Percent => told!("{number:.1}%", number = v * 100.),
+            Unit::Ratio => told!("{v:.1}:1", v),
+            Unit::Number => told!("{v:.2}", v),
             Unit::Beats => {
-                let text = format!("{:.3}", fx::division(v));
-                format!("{} beat", text.trim_end_matches('0').trim_end_matches('.'))
+                let text = told!("{what:.3}", what = fx::division(v));
+                told!("{n} beat", n = own(text.trim_end_matches('0').trim_end_matches('.')))
             }
-            Unit::Semitones => format!("{v:+.1} st"),
-            Unit::Switch => if v >= 0.5 { "On" } else { "Off" }.into(),
-            Unit::Seconds => format!("{v:.2} s"),
+            Unit::Semitones => told!("{v:+.1} st", v),
+            Unit::Switch => say(if v >= 0.5 { "On" } else { "Off" }).into(),
+            Unit::Seconds => told!("{v:.2} s", v),
             Unit::Bars => catalog::length(v),
             Unit::Key => catalog::key(v),
             Unit::Steps(g) if *g == KEYS => catalog::key(v.round()),
             Unit::Steps(g) if self.min < 0. && v != 0. => {
-                format!("{v:+.*} {}", g.digits, g.suffix)
+                told!("{number} {unit}", number = decimal(format!("{v:+.*}", g.digits)), unit = g.suffix)
             }
-            Unit::Steps(g) => format!("{v:.*} {}", g.digits, g.suffix),
+            Unit::Steps(g) => told!("{number} {unit}", number = decimal(format!("{v:.*}", g.digits)), unit = g.suffix),
             Unit::Jack => match super::io::Jack::of_code(v) {
                 Some(jack) => jack.label(),
-                None => "None".into(),
+                None => say("None").into(),
             },
-            Unit::Choice(names) => names[(v.round().max(0.) as usize).min(names.len() - 1)].into(),
+            Unit::Choice(names) => say(names[(v.round().max(0.) as usize).min(names.len() - 1)]).into(),
         }
     }
 }
@@ -503,7 +506,7 @@ impl Kind {
             Kind::Highpass => "High-pass",
             Kind::Drive => "Drive",
             Kind::Eq => "EQ",
-            Kind::Compressor => "Comp",
+            Kind::Compressor => crate::lang::twice::arm::COMPRESSOR,
             Kind::Reverb => "Reverb",
             Kind::Limiter => "Limiter",
             Kind::Split => "Split",
@@ -534,7 +537,7 @@ impl Kind {
             Kind::FourTap => "Four-tap",
             Kind::Resonator => "Resonator",
             Kind::Saturator => "Saturator",
-            Kind::Folder => "Folder",
+            Kind::Folder => crate::lang::twice::arm::WAVE_FOLDER,
             Kind::Amp => "Amp",
             Kind::Rotary => "Rotary",
             Kind::Vocoder => "Vocoder",
@@ -544,7 +547,7 @@ impl Kind {
             Kind::LoudSplit => "Loudness",
             Kind::Freeze => "Freeze",
             Kind::PitchPlus => "Pitch+",
-            Kind::Tool => "Tool",
+            Kind::Tool => crate::lang::twice::arm::UTILITY,
             Kind::Tone => "Test tone",
             Kind::Scope => "Scope",
             Kind::Spectrum => "Spectrum",
@@ -1145,7 +1148,7 @@ impl Patch {
         let list = self
             .module_mut(split)
             .and_then(|m| m.room(chain))
-            .ok_or_else(|| anyhow::anyhow!("Select a split module"))?;
+            .ok_or_else(|| anyhow!("Select a split module"))?;
         list.push(m);
         Ok(self.index_of(id).unwrap())
     }

@@ -72,7 +72,7 @@ impl Studio {
             (Rule::Follows, Some(_)) => "goes along with time. There are no clips below it",
             _ => rule.says(),
         };
-        self.status = format!("{name}: {}{whose}. It {says}", rule.name());
+        self.status = said!("{name}: {rule}{whose}. It {says}", name, rule = rule.name(), whose, says);
     }
     pub(super) fn strand_rule(&mut self, place: &Place, rule: Option<Rule>) -> Result<()> {
         ensure!(place.param != Param::Tempo, NO_RULE);
@@ -111,8 +111,8 @@ impl Studio {
         let names: Vec<String> = locked.iter().map(|c| self.strand_name(c.0, &c.1).1).collect();
         ensure!(
             !free.is_empty() || names.is_empty(),
-            "Locked: {}. Its rule for clips and time keeps it as it is",
-            some_names(&names)
+            "Locked: {some_names}. Its rule for clips and time keeps it as it is",
+            some_names = some_names(&names)
         );
         Ok((free, names))
     }
@@ -122,7 +122,7 @@ pub(super) fn some_names(all: &[String]) -> String {
     match all {
         [] => String::new(),
         [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [one, rest @ ..] => format!("{one} and {} more curves", rest.len()),
+        [one, two] => told!("{one} and {two}", one, two),
+        [one, rest @ ..] => told!("{one} and {rest} more curves", one, rest = rest.len()),
     }
 }

@@ -11,12 +11,17 @@
 //!
 //! Settings of the instrument collection are not listed one by one. They come
 //! from the lists the instruments keep themselves, and `SOUND` describes them.
+use crate::lang::say;
 use super::{clip, device, envelope, modulation, nest, patch};
 use crate::{
     audio::instruments::{Kind, Unit, KNOBS},
     bridge::Action,
 };
-use std::{borrow::Cow, sync::OnceLock};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+};
 
 /// One set of controls. Several can share a function key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -217,18 +222,28 @@ impl Control {
         self.about.strip_prefix('@')
     }
     pub fn about(&self) -> &'static str {
-        if self.alias().is_some() {
-            ""
-        } else {
-            self.about
+        match self.about {
+            OF_DEVICES => of_devices(self.label),
+            _ if self.alias().is_some() => "",
+            about => about,
+        }
+    }
+    /// The same for the list of all commands, which is made once.
+    pub fn title(&self) -> crate::lang::Title {
+        match self.about {
+            OF_DEVICES => {
+                let label = self.label;
+                crate::lang::Title::made(move || of_devices(label).into())
+            }
+            _ => self.about().into(),
         }
     }
     /// What the right button does, as a sentence, where that is worth saying.
     pub fn right(&self) -> Option<String> {
         match self.right {
             "=" => None,
-            "" => Some("Right-click lowers it".into()),
-            other => Some(format!("Right-click {other}")),
+            "" => Some(say("Right-click lowers it").into()),
+            other => Some(told!("Right-click {other}", other)),
         }
     }
     /// The right button is an action of its own.
@@ -621,7 +636,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Library", "Keep mappings", "=", "Whether curves, mappings and modulation go on with a device from the browser"),
             ("Audio", "Audio device", "=", "@go.audio"),
             ("Audio", "Monitors", "=", "Where the mix is heard, with levels, dim and mono"),
-            ("Playing", "Space", "goes back one", "Where the playhead goes when Space stops playback"),
+            ("Playing", crate::lang::twice::KEY_SPACE, "goes back one", "Where the playhead goes when Space stops playback"),
             ("Playing", "Stop", "goes back one", "Where the playhead goes with the Stop button and key"),
             ("Playing", "Follow playhead", "goes back one", "Turn the page when the playhead leaves the view, keep it in the middle, or stay"),
             ("Playing", "Solos", "=", "Whether a solo joins the others or ends them. Ctrl+click always joins, Shift+click always ends them"),
@@ -651,7 +666,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Displays", "Meter law", "goes back one", "How high a level stands: even for each decibel, or more room for some"),
             ("Help", "Hints", "goes back one", "How soon a note about the control under the pointer or focus appears"),
             ("Help", "Help panel", "goes back one", "Where the help panel opens: opposite the focus, or always on one side"),
-            ("Help", "Language", "goes back one", "Language of the help. Others are folders of text files beside the settings"),
+            ("Help", "Language", "goes back one", "Language of the program and its help. More can lie in folders beside the settings"),
             ("Help", "Manual", "=", "@help.manual"),
             ("Help", "Shortcuts", "=", "@help.shortcuts"),
             ("Help", "Tour", "=", "@help.tour"),
@@ -1481,7 +1496,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Bus state", "Move", "moves it earlier", "Move this bus later in the list"),
             ("Bus state", "Reset mix", "=", "Set gain, pan, mute and solo back"),
             ("Sidechain", "Apply to", "=", "Switch between the track and the bus"),
-            ("Sidechain", "Key", "goes back one", "Drives the dynamics, and every device here without a source of its own"),
+            ("Sidechain", crate::lang::twice::KEYED_BY, "goes back one", "Drives the dynamics, and every device here without a source of its own"),
             ("Sidechain", "Key tap", "=", "Listen to the key before or after its fader"),
             ("Sidechain", "Mode", "=", "Switch between compressor and gate"),
             ("Response", "Threshold", "", "Level at which the dynamics start to work"),
@@ -1615,10 +1630,10 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Library", "Recent takes", "=", "Browse recorded takes"),
             ("Library", "Recovery", "=", "Browse the automatic recovery copies"),
             ("Library", "Latest copy", "=", "Open the newest readable recovery copy"),
-            ("Key", "Root", "", "Root of the key at the playhead"),
-            ("Key", "Scale", "goes back one", "Scale of the key at the playhead"),
-            ("Key", "From list", "begins the key at the playhead", "Choose root and scale from the list of all keys"),
-            ("Key", "Remove key", "=", "@key.remove"),
+            (crate::lang::twice::TONALITY, "Root", "", "Root of the key at the playhead"),
+            (crate::lang::twice::TONALITY, "Scale", "goes back one", "Scale of the key at the playhead"),
+            (crate::lang::twice::TONALITY, "From list", "begins the key at the playhead", "Choose root and scale from the list of all keys"),
+            (crate::lang::twice::TONALITY, "Remove key", "=", "@key.remove"),
             ("Tempo", "Type tempo", "=", "@tempo.type"),
             ("Tempo", "Beat unit", "goes the other way", "Note value that this meter counts, from whole notes to 32nds"),
             ("Tempo", "To next point", "=", "@tempo.ramp"),
@@ -1809,7 +1824,7 @@ const SOUND: &[(&str, &str, &str)] = &[
     ("Filter character", "Ladder mode", "What the ladder lets through"),
     ("Filter character", "Pole mode", "Which taps of the filter are added up"),
     ("Filter character", "Model", "What passes, and how steeply"),
-    ("Filter character", "Clips", "How the filter gives way when it gets loud"),
+    ("Filter character", crate::lang::twice::WAVE_CLIPS, "How the filter gives way when it gets loud"),
     ("Filter character", "Warmth", "Add soft overtones after the filter"),
     ("Filter character", "Peaks from", "What lies under the sharp peaks"),
     ("Filter character", "Bright", "Move the peaks against the cutoff"),
@@ -2020,6 +2035,29 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         _ => false,
     }
 }
+/// Stands for the names of the devices that have a setting.
+const OF_DEVICES: &str = "\u{1}devices";
+/// Which devices have a setting, in the language of the program. Each one is
+/// made once for a language, and there are few of those.
+fn of_devices(label: &'static str) -> &'static str {
+    type Made = HashMap<(usize, &'static str), &'static str>;
+    static MADE: Mutex<Option<Made>> = Mutex::new(None);
+    let tongue = crate::lang::now().map_or(0, |t| std::ptr::from_ref(t) as usize);
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    let made = made.get_or_insert_default();
+    if made.is_empty() || !made.contains_key(&(tongue, label)) {
+        for (label, kinds, _) in device::settings() {
+            let first: Vec<_> = kinds.iter().take(3).map(|k| say(k.name()).to_string()).collect();
+            let more = match kinds.len().saturating_sub(3) {
+                0 => String::new(),
+                n => told!(" and {n} more", n),
+            };
+            let about = told!("Setting of {first}{more}", first = first.join(", "), more);
+            made.insert((tongue, label), Box::leak(about.into_boxed_str()));
+        }
+    }
+    made.get(&(tongue, label)).copied().unwrap_or("")
+}
 fn table() -> &'static [Control] {
     static ALL: OnceLock<Vec<Control>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -2050,16 +2088,8 @@ fn table() -> &'static [Control] {
             all.push(row(Sheet::Instrument, &(group, label, right, about)));
         }
         // Settings of the sound devices, from the lists they keep themselves.
-        for (label, kinds, right) in device::settings() {
-            let first: Vec<_> = kinds.iter().take(3).map(|k| k.name()).collect();
-            let more = match kinds.len().saturating_sub(3) {
-                0 => String::new(),
-                n => format!(" and {n} more"),
-            };
-            // The table lives as long as the program.
-            let about = format!("Setting of {}{more}", first.join(", "));
-            let about = Box::leak(about.into_boxed_str());
-            all.push(row(Sheet::Sound, &(device::GROUP, label, right, about)));
+        for (label, _, right) in device::settings() {
+            all.push(row(Sheet::Sound, &(device::GROUP, label, right, OF_DEVICES)));
         }
         for (group, label, right) in nest::page::settings() {
             let about = "Setting of an instrument container";

@@ -318,7 +318,7 @@ impl Studio {
             (_, _, true) => "locked   •   Its notes are seen and stay as they are",
             _ => "unlocked",
         };
-        self.status = format!("{} is {what}", self.layer_name(i));
+        self.status = said!("{layer_name} is {what}", layer_name = self.layer_name(i), what);
         Ok(())
     }
     /// The track and the clip in words.
@@ -328,8 +328,8 @@ impl Studio {
         };
         let t = &self.now.session.tracks[l.track];
         match t.lane.clips.get(l.clip).map_or("", |c| c.name()) {
-            "" => format!("{} {}", t.lane.name, l.clip + 1),
-            name => format!("{}, {name}", t.lane.name),
+            "" => told!("{name} {clip}", name = t.lane.name, clip = l.clip + 1),
+            name => told!("{name2}, {name}", name2 = t.lane.name, name = own(name)),
         }
     }
 
@@ -352,11 +352,11 @@ impl Studio {
         if self.midi.sheet.layers.on {
             self.midi.sheet.layers.on = false;
             self.roll_sync();
-            self.status = "One clip at a time".into();
+            self.status = say("One clip at a time").into();
             return Ok(());
         }
         if let Some(why) = self.layers_turn_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.midi.sheet.layers.on = true;
         self.midi.sheet.layers.made = None;
@@ -370,16 +370,16 @@ impl Studio {
         self.action(Tab(Tab::Notes))?;
         self.roll_sync();
         self.layers_show();
-        self.status = self.layers_say();
+        self.status = self.layers_say().into();
         Ok(())
     }
     pub(super) fn layers_say(&self) -> String {
         let n = self.layer_list().len();
         let more = match self.picked().len() > n {
-            true => format!("The first {n} clips together"),
-            false => format!("{n} clips together"),
+            true => told!("The first {n} clips together", n),
+            false => told!("{n} clips together", n),
         };
-        more + "   •   Each note stays in its own clip"
+        more + say("   •   Each note stays in its own clip")
     }
     /// All of the clips in view.
     fn layers_show(&mut self) {
@@ -394,7 +394,7 @@ impl Studio {
     }
     pub(in crate::studio) fn layers_step(&mut self, by: i32) -> Result<()> {
         if let Some(why) = self.sheet_layers_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         let all = self.layer_list();
@@ -403,13 +403,13 @@ impl Studio {
         let next = next.map(|i| i as usize).find(|i| !all[*i].sound);
         let next = next.context("There is no other clip of notes")?;
         self.layer_focus(next);
-        self.status = format!("{} gets new notes", self.layer_name(next));
+        self.status = said!("{layer_name} gets new notes", layer_name = self.layer_name(next));
         Ok(())
     }
     /// A switch of the active layer.
     pub(in crate::studio) fn layers_own(&mut self, eye: bool) -> Result<()> {
         if let Some(why) = self.sheet_layers_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         let own = self.layer_active().context("Choose a layer first")?;
@@ -418,7 +418,7 @@ impl Studio {
     /// Lock all but the active layer, or free them all.
     pub(in crate::studio) fn layers_alone(&mut self) -> Result<()> {
         if let Some(why) = self.sheet_layers_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         let own = self.layer_active().context("Choose a layer first")?;
@@ -437,8 +437,8 @@ impl Studio {
             self.layer_mark(i, false)?;
         }
         self.status = match lock {
-            true => format!("Only {} can be edited", self.layer_name(own)),
-            false => "All layers can be edited".into(),
+            true => said!("Only {layer_name} can be edited", layer_name = self.layer_name(own)),
+            false => say("All layers can be edited").into(),
         };
         Ok(())
     }
@@ -472,7 +472,7 @@ impl Studio {
                     "Audio is shown for reference"
                 );
                 self.layer_focus(i);
-                self.status = format!("{} gets new notes", self.layer_name(i));
+                self.status = said!("{layer_name} gets new notes", layer_name = self.layer_name(i));
                 Ok(())
             }
             Switch::Eye => self.layer_mark(i, true),

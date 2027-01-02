@@ -392,7 +392,7 @@ pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
         d.center(bx + w / 2., y + 17., 13., "+", TEXT);
     } else {
         // The filter in force, which a click takes away.
-        let label = fit(d, &format!("“{}”", v.arrange.filter), 11., HEAD - 118.);
+        let label = fit(d, &told!("“{filter}”", filter = v.arrange.filter), 11., HEAD - 118.);
         let w = d.measure(&label, 11.) + 26.;
         let hot = heat(v, clear);
         d.bezel(x + 8., y + 8., w, 18., 3., HOT, mix(TINT, FAINT, hot * 0.5));
@@ -401,8 +401,8 @@ pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
         d.hit(clear, x + 8., y + 6., w, 22.);
     }
     let count = match rows {
-        0 => "None yet".into(),
-        _ => format!("{} to {last} of {rows}", first + 1),
+        0 => say("None yet").into(),
+        _ => told!("{first} to {last} of {rows}", first = first + 1, last, rows),
     };
     let count = fit(d, &count, 10., HEAD - 74.);
     d.text(x + 12., y + 35., 10., &count, DIM);
@@ -486,7 +486,7 @@ fn keys(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
         let mut x = d.px(axis.at(frame as f64));
         // A marker on the same place comes first.
         if let Some(f) = cues.iter().find(|f| f.frame == frame) {
-            x += d.measure(&fit(d, &f.name, 10., 60.), 10.) + 13.;
+            x += d.measure(fit(d, &f.name, 10., 60.), 10.) + 13.;
         }
         let next = all.get(i + 1).map(|n| n.0);
         let cue = cues.iter().map(|c| c.frame).find(|c| *c > frame);
@@ -497,7 +497,7 @@ fn keys(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
             continue;
         }
         let x = x.max(axis.x);
-        let label = key.map_or("No key".into(), |k| k.label());
+        let label = key.map_or(say("No key").into(), |k| k.told());
         let label = fit(d, &label, 10., (end - x - 14.).min(170.));
         let w = match label.is_empty() {
             true => 7.,
@@ -523,18 +523,20 @@ fn keys(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
 pub(super) fn key_button(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32, room: f32) -> f32 {
     let a = Action::Command(commands::index("key.choose") as u16);
     let here = v.studio.key_here();
-    let label = here.map_or("No key".into(), |k| k.label());
-    let all = d.measure(&label, 11.) + 46.;
+    let label = here.map_or(say("No key").into(), |k| k.told());
+    let name = lang::twice::arm::TONALITY;
+    let left = if lang::now().is_some() { (d.measure(name, 10.) + 15.).ceil() } else { 34. };
+    let all = d.measure(&label, 11.) + left + 12.;
     // Of a long name the end may be missing, but no more.
     if room < all.clamp(60., 84.) {
         return 0.;
     }
     let w = all.min(170.).min(room);
     key(d, x, y, w, h, false, RED, heat(v, a));
-    d.text(x + 9., y + h / 2., 10., "Key", MID);
-    let label = fit(d, &label, 11., w - 44.);
+    d.text(x + 9., y + h / 2., 10., name, MID);
+    let label = fit(d, &label, 11., w - left - 10.);
     d.text(
-        x + 34.,
+        x + left,
         y + h / 2.,
         11.,
         &label,
@@ -715,13 +717,13 @@ fn head(
     );
     let lit = if heat(v, vol) > 0. { TEXT } else { MID };
     if w > 150. && d.whole(q, 11.) {
-        d.text(x + 38., q, 11., &db(gain[0]), lit);
+        d.text(x + 38., q, 11., db(gain[0]), lit);
     }
     d.hit(vol, x + 10., q - 12., if w > 150. { 74. } else { 28. }, 24.);
     let px = right - 84.;
     pan(d, v, i, px, q, 38., c);
     if d.whole(q, 10.) {
-        d.right(right - 9., q, 10., &pan_text(gain[1]), MID);
+        d.right(right - 9., q, 10., pan_text(gain[1]), MID);
     }
 }
 fn folder(
@@ -844,9 +846,9 @@ fn folder(
     if tall && !room::on() {
         let n = v.session.folder_tracks(f.id).len();
         let q = y + (h * 0.71).min((h * 0.29).min(20.) + 24.);
-        let mut text = format!("{n} track{}", if n == 1 { "" } else { "s" });
+        let mut text = counted!(n, "{n} track", "{n} tracks");
         if let Some(s) = strip {
-            text += &format!("   {}", db(s.gain));
+            text += &told!("   {db}", db = db(s.gain));
         }
         let text = fit(d, &text, 10., w - 36.);
         d.text(x + 26., q, 10., &text, MID);

@@ -57,7 +57,7 @@ impl Work {
                         files.push(path.clone());
                         continue;
                     }
-                    false => Err(anyhow::anyhow!("{} is not there", saving::short(path))),
+                    false => Err(anyhow!("{what} is not there", what = saving::short(path))),
                 },
                 Item::Preset(name, content) => Goods::preset(name, content),
                 Item::Piece(piece) => {
@@ -68,7 +68,7 @@ impl Work {
             };
             match ready {
                 Ok(g) => goods.push(g),
-                Err(e) => failed.push(format!("{e:#}")),
+                Err(e) => failed.push(told!("{e:#}", e)),
             }
         }
         progress.begin(goods.iter().map(|g| g.frames() * 2).sum());
@@ -82,7 +82,7 @@ impl Work {
                     marker: if named { &g.name } else { &g.track }.clone(),
                     number: match g.number {
                         0 => String::new(),
-                        n => format!("{n:02}"),
+                        n => told!("{n:02}", n),
                     },
                     ..self.facts.clone()
                 };
@@ -93,7 +93,7 @@ impl Work {
                 match folder.put(g, &called, progress) {
                     Ok(path) => files.push(path),
                     Err(e) if progress.cancelled() => return Err(e),
-                    Err(e) => failed.push(format!("{e:#}")),
+                    Err(e) => failed.push(told!("{e:#}", e)),
                 }
             }
             if let Some(most) = self.limit {
@@ -103,8 +103,8 @@ impl Work {
             }
         }
         match (files.is_empty(), failed.first()) {
-            (true, Some(why)) => anyhow::bail!("{why}"),
-            (true, None) => anyhow::bail!("There is nothing to hand over"),
+            (true, Some(why)) => bail!("{why}", why),
+            (true, None) => bail!("There is nothing to hand over"),
             _ => Ok(Written { files, failed }),
         }
     }
@@ -129,8 +129,8 @@ impl Studio {
             text => text,
         };
         let doing = match freight.items.len() {
-            1 => format!("Writing {}", freight.name),
-            n => format!("Writing {}", count(n, "file")),
+            1 => told!("Writing {name}", name = freight.name),
+            n => told!("Writing {count}", count = count(n, "file")),
         };
         let work = Work {
             shape: self.shape_out(),
@@ -147,7 +147,7 @@ impl Studio {
             .name("files out".into())
             .spawn(move || work.run(&shared))?;
         if !matches!(then, Then::Drag(_)) {
-            self.status.clone_from(&doing);
+            self.status = doing.clone().into();
         }
         self.out.job = Some(Job {
             handle,
@@ -165,7 +165,7 @@ impl Studio {
         if let Then::Drag(_) = job.then {
             self.out.order(Order::Cancel);
         }
-        self.status = "Cancelled. No file was handed over".into();
+        self.status = say("Cancelled. No file was handed over").into();
         Ok(())
     }
     pub(in crate::studio) fn out_tick(&mut self) -> Result<()> {
@@ -173,8 +173,8 @@ impl Studio {
         if let Some(j) = &mut self.out.job {
             if !j.handle.is_finished() {
                 if self.status == j.status {
-                    j.status = format!("{} • {}%", j.doing, j.percent().min(100));
-                    self.status.clone_from(&j.status);
+                    j.status = told!("{doing} • {percent}%", doing = j.doing, percent = j.percent().min(100));
+                    self.status = j.status.clone().into();
                 }
                 return Ok(());
             }
@@ -182,7 +182,7 @@ impl Studio {
         let Some(j) = self.out.job.take() else {
             return Ok(());
         };
-        let gone = |_| Err(anyhow::anyhow!("Writing the files stopped"));
+        let gone = |_| Err(anyhow!("Writing the files stopped"));
         let done = j.handle.join().unwrap_or_else(gone);
         if self.out.page {
             self.out_count(false);
@@ -212,7 +212,7 @@ impl Studio {
             Then::Copy => {
                 self.out.lent[1].clone_from(&w.files);
                 self.out.order(Order::Copy(w.files));
-                self.status = format!("{} ready for the clipboard", count(n, "file"));
+                self.status = said!("{count} ready for the clipboard", count = count(n, "file"));
             }
             Then::Show => {
                 let dir = w.files[0].parent().unwrap_or(Path::new("/"));
@@ -221,7 +221,7 @@ impl Studio {
         }
         if let Some(why) = w.failed.first() {
             let all = count(n + failed, "file");
-            let missing = format!("   •   {failed} of {all} could not be written: {why}");
+            let missing = told!("   •   {failed} of {all} could not be written: {why}", failed, all, why);
             match j.then {
                 // It is said once the display system has the others.
                 Then::Copy => self.out.missing = missing,

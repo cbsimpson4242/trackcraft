@@ -2,6 +2,7 @@
 //! A project as a folder: `project.json` with everything a `.tcs` file says,
 //! the audio as WAV files with readable names, and a description to read.
 //! The audio can be changed in other programs as long as its length stays.
+use crate::lang::{own, say};
 use super::{super::*, frames, zip::inside, Report};
 use crate::audio::exact::Exact;
 use serde_json::Value;
@@ -62,7 +63,7 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
         .enumerate()
         .map(|(i, t)| {
             let name = file_name(&t.lane.name);
-            format!("audio/{:0digits$} {name}.wav", i + 1).replace(" .wav", ".wav")
+            format!("audio/{number:0digits$} {name}.wav", number = i + 1).replace(" .wav", ".wav")
         })
         .collect();
     let samples: Vec<String> = (1..=banked.len())
@@ -127,50 +128,44 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
         format!("{}:{:02}.{:03}", t / 60_000, t / 1000 % 60, t % 1000)
     };
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "{title}\n\nA TrackCraft project as a folder. Open project.json, or drop the folder on"
-    );
-    let _ = writeln!(
-        out,
-        "TrackCraft, to go on with it. All audio is 48 kHz, stereo, 32-bit float."
-    );
-    let _ = writeln!(
-        out,
-        "Files can be edited elsewhere if they keep their length.\n\nTempo and meter"
+    out += &told!(
+        "{title}\n\nA TrackCraft project as a folder. Open project.json, or drop the folder on\n\
+         TrackCraft, to go on with it. All audio is 48 kHz, stereo, 32-bit float.\n\
+         Files can be edited elsewhere if they keep their length.\n\nTempo and meter\n",
+        title = own(title)
     );
     for x in s.sections() {
         let _ = writeln!(out, "  {}  {}", time(x.frame), x.words());
     }
     if !s.tonal.is_default() {
-        let _ = writeln!(out, "\nKey");
+        let _ = writeln!(out, "\n{}", say(crate::lang::twice::arm::TONALITY));
         let start = key::Mark {
             frame: 0,
             key: s.tonal.key,
         };
         for m in [start].iter().chain(&s.tonal.marks) {
-            let label = m.key.map_or("No key".into(), |k| k.label());
+            let label = m.key.map_or(say("No key").into(), |k| k.told());
             let _ = writeln!(out, "  {}  {label}", time(m.frame));
         }
     }
     if !s.cues.is_empty() {
-        let _ = writeln!(out, "\nMarkers");
+        let _ = writeln!(out, "\n{}", say("Markers"));
         for f in &s.cues {
             let _ = writeln!(out, "  {}  {}", time(f.frame), f.name);
         }
     }
     for (what, text) in [("By", &s.info.author), ("Notes", &s.info.comments)] {
         if !text.is_empty() {
-            let _ = writeln!(out, "\n{what}: {text}");
+            let _ = writeln!(out, "\n{}: {text}", say(what));
         }
     }
-    let _ = writeln!(out, "\nTracks");
+    let _ = writeln!(out, "\n{}", say("Tracks"));
     for line in s.outline(true) {
         let deep = "  ".repeat(line.depth.into());
         let i = match line.row {
             folders::Row::Track(i) => i,
             folders::Row::Folder(k) => {
-                let _ = writeln!(out, "{deep}  {} (folder)", s.folders[k].name);
+                let _ = writeln!(out, "{deep}  {}", told!("{name} (folder)", name = s.folders[k].name));
                 continue;
             }
         };
@@ -186,13 +181,13 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
         } else {
             "audio"
         };
-        let _ = writeln!(out, "{deep}  {} ({kind}: {file})", l.name);
+        let _ = writeln!(out, "{deep}  {} ({}: {file})", l.name, say(kind));
         let _ = writeln!(
             out,
-            "{deep}    {db:.1} dB, pan {:.0}{}{}",
-            l.pan * 100.,
-            if l.mute { ", muted" } else { "" },
-            if l.solo { ", solo" } else { "" }
+            "{deep}    {}{}{}",
+            told!("{db:.1} dB, pan {pan:.0}", db, pan = l.pan * 100.),
+            if l.mute { say(", muted") } else { "" },
+            if l.solo { say(", solo") } else { "" }
         );
         for c in l.clips.iter().filter(|c| !c.is_blank()) {
             let name = match c.cue().name.as_str() {
@@ -200,20 +195,19 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
                 n => format!(" \"{n}\""),
             };
             let from = match c.events() {
-                Some(e) => format!("{} events", e.len()),
-                None => format!("from {} in the file", time(c.offset)),
+                Some(e) => told!("{what} events", what = e.len()),
+                None => told!("from {time} in the file", time = time(c.offset)),
             };
             let _ = writeln!(
                 out,
-                "{deep}    {} to {}{name}, {from}{}",
-                time(c.start),
-                time(c.end()),
-                if c.silent { ", silent" } else { "" }
+                "{deep}    {}{name}, {from}{}",
+                told!("{start} to {end}", start = time(c.start), end = time(c.end())),
+                if c.silent { say(", silent") } else { "" }
             );
         }
     }
     if !s.routing.buses.is_empty() {
-        let _ = writeln!(out, "\nBuses");
+        let _ = writeln!(out, "\n{}", say("Buses"));
         for b in &s.routing.buses {
             let _ = writeln!(out, "  {}", b.name);
         }
@@ -267,33 +261,35 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         .chain(folder.tapes.iter().zip(m.tapes.iter().map(|t| t.1)))
     {
         let file = fs::canonicalize(dir.join(inside(name)?))
-            .with_context(|| format!("{name} is missing"))?;
-        ensure!(file.starts_with(&dir), "{name} leads out of the folder");
+            .with_context(|| told!("{name} is missing", name))?;
+        ensure!(file.starts_with(&dir), "{name} leads out of the folder", name);
         let made = decode::decode(&file, Default::default(), progress).context(name.clone())?;
         let media = made.parts[0].media.clone();
         // A plain file of ours has eight bytes for each frame and a head.
         let frames = wave::frames_in(bytes)?;
         ensure!(
             media.frames == frames,
-            "{name} has {} frames instead of {frames}. Its length must stay",
-            media.frames
+            "{name} has {frames2} frames instead of {frames}. Its length must stay",
+            name,
+            frames2 = media.frames,
+            frames
         );
         if made.info.bits < 32 || made.info.rate != RATE {
-            report.rough(format!(
-                "{name} came back with another format and was converted"
-            ));
+            report.rough(told!(
+                "{name} came back with another format and was converted",
+                name));
         }
         known.insert(name, media);
     }
     let mut states = vec![];
     for (name, size) in folder.states.iter().zip(&m.states) {
         let file = fs::canonicalize(dir.join(inside(name)?))
-            .with_context(|| format!("{name} is missing"))?;
-        ensure!(file.starts_with(&dir), "{name} leads out of the folder");
+            .with_context(|| told!("{name} is missing", name))?;
+        ensure!(file.starts_with(&dir), "{name} leads out of the folder", name);
         ensure!(
             file.is_file() && file.metadata()?.len() == *size,
-            "{name} is not the state that was exported"
-        );
+            "{name} is not the state that was exported",
+            name);
         states.push(file);
     }
     let find = |name: &String| known.get(name).context("Missing audio");

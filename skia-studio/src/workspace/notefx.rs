@@ -110,9 +110,9 @@ fn axis(d: &mut Draw<'_>, (x, y, w, h): Area, ms: f32) {
         let at = d.px(x + w * t / ms);
         d.rect(at, y, 1., h - 14., 0., RULE);
         let text = if step >= 1000. {
-            format!("{} s", t / 1000.)
+            told!("{number} s", number = t / 1000.)
         } else {
-            format!("{t}")
+            told!("{t}", t)
         };
         // The first one stays inside, the last one may not fit.
         let half = d.measure(&text, 9.) / 2.;
@@ -144,7 +144,7 @@ fn bend(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
         .collect();
     d.path(&points, 2., accent);
     d.right(x + w, mid - 8., 9., "Played pitch", DIM);
-    let from = format!("{:+.2} st", s.from as f32 / 100.);
+    let from = told!("{what:+.2} st", what = s.from as f32 / 100.);
     // Beside the start, on the side that the line leaves free.
     let ty = place(s.from as f32) + if s.from >= 0 { -2. } else { 2. };
     d.text(x + w * 0.16, ty, 10., &from, TEXT);
@@ -180,8 +180,8 @@ fn strikes(d: &mut Draw<'_>, n: &NoteDevice<'_>, list: &[Hit], (x, y, w, h): Are
     // Where a held note is struck, the first strike is one of them.
     let own = usize::from(n.device.kind == Kind::Repeats);
     let count = list.len() - 1 + own;
-    let many = if count == 1 { "" } else { "s" };
-    let text = format!("{count} strike{many}, {:.0} ms", ms_of(whole, n.bpm));
+    let time = told!("{ms:.0} ms", ms = ms_of(whole, n.bpm));
+    let text = counted!(count, "{n} strike, {time}", "{n} strikes, {time}", time);
     d.right(x + w, y + 4., 10., &text, MID);
 }
 
@@ -264,9 +264,9 @@ fn grid(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
     d.text(x, low + 16., 9., "Heard", DIM);
     let wait = crate::session::notefx::Chain(vec![n.device.clone()]).wait_ms(n.bpm);
     let text = if wait > 0. {
-        format!("Live keys wait {wait:.0} ms")
+        told!("Live keys wait {wait:.0} ms", wait)
     } else {
-        "Live keys never wait".into()
+        say("Live keys never wait").into()
     };
     d.right(x + w, low + 16., 10., &text, MID);
 }
@@ -397,13 +397,13 @@ fn tuning(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32)
             };
             let text = match cents.round() {
                 0. => "0".into(),
-                c => format!("{c:+}"),
+                c => told!("{c:+}", c),
             };
             d.center(x + each * (i as f32 + 0.5), ty, 9., &text, TEXT);
         }
     }
     if let Some(s) = n.scale.as_ref().filter(|_| n.get(0) == 7) {
-        let text = format!("{} notes", s.steps.len());
+        let text = told!("{steps} notes", steps = s.steps.len());
         d.right(x + w, y + 2., 10., &text, MID);
     }
 }

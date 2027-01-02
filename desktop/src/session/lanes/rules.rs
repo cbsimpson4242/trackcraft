@@ -20,6 +20,7 @@
 //! - A change of tempo leaves every lane on its beats, a locked one, too.
 //! - Drawing, recording and erasing in the lane itself is no edit of clips. It
 //!   works in every lane.
+use crate::lang::say;
 use super::*;
 use crate::audio::automation::Point;
 
@@ -148,7 +149,7 @@ impl Session {
     /// Remember that a lane is locked and would have been changed.
     pub(in crate::session) fn kept_locked(&mut self, owner: Owner, param: &Param) {
         let name = auto::info(self, owner, param).map(|i| i.label());
-        let name = name.unwrap_or_else(|| "A setting".into());
+        let name = name.unwrap_or_else(|| say("A setting").into());
         if !self.strands.kept.contains(&name) {
             self.strands.kept.push(name);
         }

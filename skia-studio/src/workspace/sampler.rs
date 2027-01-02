@@ -31,13 +31,16 @@ fn black(key: u8) -> bool {
 pub(super) fn map(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c: u32) {
     let p = s.patch;
     let note = match p.zones.get(s.zone) {
-        None => "Drop samples or a folder here".to_string(),
+        None => say("Drop samples or a folder here").to_string(),
         Some(z) => {
-            let keys = format!("{} to {}", key_name(z.low), key_name(z.high));
+            let keys = told!("{key_name} to {key_name2}", key_name = key_name(z.low), key_name2 = key_name(z.high));
             let root = key_name(z.root);
-            format!(
-                "{keys}  •  Root {root}  •  Velocity {} to {}",
-                z.soft, z.loud
+            told!(
+                "{keys}  •  Root {root}  •  Velocity {soft} to {loud}",
+                keys,
+                root,
+                soft = z.soft,
+                loud = z.loud
             )
         }
     };
@@ -58,7 +61,7 @@ pub(super) fn map(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c: 
             mx - 5.,
             vy.clamp(my + 5., my + mh - 4.),
             9.,
-            &velocity.to_string(),
+            velocity.to_string(),
             DIM,
         );
     }
@@ -93,7 +96,7 @@ pub(super) fn map(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c: 
     }
     for key in (0..128u8).step_by(12).filter(|_| kw * 12. > 30.) {
         let kx = mx + key as f32 * kw;
-        d.text(kx + 2., ky + keys - 6., 9., &key_name(key), INK_KEY);
+        d.text(kx + 2., ky + keys - 6., 9., key_name(key), INK_KEY);
     }
     d.hit(act(Part::Keys), mx, ky, mw, keys);
     if let Some(z) = chosen {
@@ -229,7 +232,7 @@ pub(super) fn wave(
     let (from, len) = if handles { s.sight.view } else { (0, all) };
     let shown = len as f64 / RATE as f64;
     let note = match handles {
-        true => format!("{}  •  {shown:.3} s on show", z.name),
+        true => told!("{name}  •  {shown:.3} s on show", name = z.name, shown),
         false => z.name.clone(),
     };
     let (x, mut y, w, mut h) = frame(d, area, "Sample", &note);
@@ -327,9 +330,9 @@ pub(super) fn wave(
         let off = cents as i32 - root as i32 * 100;
         let long = match off {
             0 => key_name(root as u8),
-            n => format!("{} {n:+}", key_name(root as u8)),
+            n => told!("{key_name} {n:+}", key_name = key_name(root as u8), n),
         };
-        let fits = |t: &str| d.measure(t, 9.) + 6. <= r - l;
+        let fits = |t: &String| d.measure(t, 9.) + 6. <= r - l;
         let text = [long, key_name(root as u8)].into_iter().find(|t| fits(t));
         if let Some(text) = text.filter(|_| l >= free) {
             let wide = d.measure(&text, 9.);
@@ -473,7 +476,7 @@ pub(super) fn motion_of(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, c: u32) {
 pub(super) fn cloud(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, c: u32) {
     let get = |id: &str| s.patch.get(id).unwrap_or(0.);
     let over = get("grains.size") * get("grains.density") / 1_000.;
-    let note = format!("{over:.1} at once");
+    let note = told!("{over:.1} at once", over);
     let (x, y, w, h) = frame(d, area, "Grains", &note);
     let z = s.patch.zones.get(s.zone);
     let media = z.and_then(|z| s.bank.get(z.sample as usize));
@@ -526,7 +529,7 @@ pub(super) fn window(d: &mut Draw<'_>, p: &Patch, area: Area, c: u32) {
 pub(super) fn hit(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, c: u32) {
     let decay = s.patch.get("hit.decay").unwrap_or(0.);
     let name = crate::audio::instruments::percussion::NAMES[s.patch.alone()];
-    let (x, y, w, h) = frame(d, area, name, &format!("{decay:.0} ms"));
+    let (x, y, w, h) = frame(d, area, name, &told!("{decay:.0} ms", decay));
     let hit = s.sight.hit;
     let top = hit.iter().fold(0.05f32, |a, b| a.max(*b));
     let n = w.max(1.) as usize;
@@ -569,7 +572,7 @@ pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c
         d.bezel(cx, sy, cw, sh, 3., rim, PANEL);
         let a = part(Fader::Name);
         let ink = if name.is_some() { TEXT } else { DIM };
-        let label = fit(d, name.as_deref().unwrap_or("-"), 9., cw - 6.);
+        let label = fit(d, own(name.as_deref().unwrap_or("-")), 9., cw - 6.);
         d.center(cx + cw / 2., sy + 9., 9., &label, mix(ink, HOT, heat(v, a)));
         d.hit(a, cx, sy, cw, 17.);
         if chained {
@@ -610,7 +613,7 @@ pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c
         let text = if gain <= -60. {
             "-inf".into()
         } else {
-            format!("{gain:.1}")
+            told!("{gain:.1}", gain)
         };
         d.center(cx + cw / 2., sy + sh - 31., 9., &text, MID);
         let bw = (cw - 9.) / 2.;
@@ -639,10 +642,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         z.map_or(String::new(), |z| z.name.clone())
     };
     match part {
-        Part::Map => "Zones over keys and velocities. Arrows move the chosen one".into(),
-        Part::Zone(i) => format!(
-            "{}: click to hear, drag to move, Ctrl-click chooses several",
-            zone(i)
+        Part::Map => say("Zones over keys and velocities. Arrows move the chosen one").into(),
+        Part::Zone(i) => told!(
+            "{zone}: click to hear, drag to move, Ctrl-click chooses several",
+            zone = zone(i)
         ),
         Part::Edge(i, side) => {
             let what = match side {
@@ -651,29 +654,29 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 Side::Soft => "softest velocity",
                 Side::Loud => "loudest velocity",
             };
-            format!("Drag the {what} of {}", zone(i))
+            told!("Drag the {what} of {zone}", what, zone = zone(i))
         }
-        Part::Root(_) => "Drag the root key, which plays the sample at its own pitch".into(),
-        Part::Keys => "Click to hear a key".into(),
-        Part::Wave => "Click to place the cursor. The wheel zooms, with Shift it scrolls".into(),
-        Part::Mark(Mark::Slice(i)) => format!("Drag cut {}, right-click removes it", i + 2),
-        Part::Mark(Mark::Start) => "Drag where the zone starts to play".into(),
-        Part::Mark(Mark::End) => "Drag where the zone ends".into(),
-        Part::Mark(Mark::Fade) => "Drag where the end of the loop starts to blend".into(),
-        Part::Mark(_) => "Drag the loop, right-click removes it".into(),
-        Part::Whole => "Click or drag to look elsewhere in the sample".into(),
-        Part::Cut(i) => format!(
-            "Slice {}: drag up or down to set the value that is shown",
-            i + 1
+        Part::Root(_) => say("Drag the root key, which plays the sample at its own pitch").into(),
+        Part::Keys => say("Click to hear a key").into(),
+        Part::Wave => say("Click to place the cursor. The wheel zooms, with Shift it scrolls").into(),
+        Part::Mark(Mark::Slice(i)) => told!("Drag cut {number}, right-click removes it", number = i + 2),
+        Part::Mark(Mark::Start) => say("Drag where the zone starts to play").into(),
+        Part::Mark(Mark::End) => say("Drag where the zone ends").into(),
+        Part::Mark(Mark::Fade) => say("Drag where the end of the loop starts to blend").into(),
+        Part::Mark(_) => say("Drag the loop, right-click removes it").into(),
+        Part::Whole => say("Click or drag to look elsewhere in the sample").into(),
+        Part::Cut(i) => told!(
+            "Slice {number}: drag up or down to set the value that is shown",
+            number = i + 1
         ),
-        Part::Worth(i, which) => format!(
-            "Value {} of slice {}: drag across, right-click sets 0",
-            which + 1,
-            i + 1
+        Part::Worth(i, which) => told!(
+            "Value {which} of slice {number}: drag across, right-click sets 0",
+            which = which + 1,
+            number = i + 1
         ),
         Part::Strip(pad, fader) => {
             let name = s.patch.pad_name(pad as usize);
-            let name = name.unwrap_or(format!("Pad {}", pad + 1));
+            let name = name.unwrap_or(told!("Pad {pad}", pad = pad + 1));
             let what = match fader {
                 Fader::Name => "click to hear",
                 Fader::Level => "drag the level, right-click sets 0 dB",
@@ -681,7 +684,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 Fader::Mute => "mute",
                 Fader::Solo => "solo",
             };
-            format!("{name}: {what}")
+            told!("{name}: {what}", name, what)
         }
     }
 }

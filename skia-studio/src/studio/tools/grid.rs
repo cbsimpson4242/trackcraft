@@ -75,23 +75,23 @@ impl Snap {
     }
     pub fn name(self) -> String {
         match self.value {
-            v @ 0..2 => VALUES[v].1.into(),
-            v => format!("{}{}", VALUES[v].1, DIVISIONS[self.division].2),
+            v @ 0..2 => say(VALUES[v].1).into(),
+            v => told!("{what}{with}", what = VALUES[v].1, with = DIVISIONS[self.division].2),
         }
     }
 }
 /// The name of a step that was worked out from the zoom.
 pub fn step_name(step: Step) -> String {
     let Step::Beats(b) = step else {
-        return "Bar".into();
+        return say("Bar").into();
     };
     let ticks = (b * session::PPQ as f64).round() as u32;
     let all = VALUES[2..].iter().flat_map(|v| {
-        let of = |d: &(u32, u32, &str, &str)| (v.0 * d.0 / d.1, format!("{}{}", v.1, d.2));
+        let of = |d: &(u32, u32, &str, &str)| (v.0 * d.0 / d.1, told!("{what}{with}", what = known(v.1), with = known(d.2)));
         DIVISIONS.iter().map(of)
     });
     let found = all.into_iter().find(|x| x.0 == ticks);
-    found.map_or_else(|| format!("{b:.2} beats"), |x| x.1)
+    found.map_or_else(|| told!("{b:.2} beats", b), |x| x.1)
 }
 
 /// Something that a key or a button changes.
@@ -128,7 +128,7 @@ impl Studio {
     }
     pub fn snap_name(&self) -> String {
         match self.hands.snap.value {
-            0 => format!("Auto {}", step_name(self.snap_step())),
+            0 => told!("Auto {step_name}", step_name = step_name(self.snap_step())),
             _ => self.hands.snap.name(),
         }
     }
@@ -307,14 +307,14 @@ impl Studio {
         self.status = match turn {
             Turn::Value(_) | Turn::Division(_) => {
                 self.snap = true;
-                format!("Grid {} in all editors", self.snap_name())
+                said!("Grid {snap_name} in all editors", snap_name = self.snap_name())
             }
-            Turn::Relative if snap.relative => "Moves keep their distance from the grid".into(),
-            Turn::Relative => "Moves end on the grid".into(),
-            Turn::Edges if snap.edges => "Edges of clips and events hold what comes near".into(),
-            Turn::Edges => "Edges hold nothing".into(),
-            Turn::Marks if snap.marks => "Markers and the playhead hold what comes near".into(),
-            Turn::Marks => "Markers hold nothing".into(),
+            Turn::Relative if snap.relative => say("Moves keep their distance from the grid").into(),
+            Turn::Relative => say("Moves end on the grid").into(),
+            Turn::Edges if snap.edges => say("Edges of clips and events hold what comes near").into(),
+            Turn::Edges => say("Edges hold nothing").into(),
+            Turn::Marks if snap.marks => say("Markers and the playhead hold what comes near").into(),
+            Turn::Marks => say("Markers hold nothing").into(),
         };
         self.snap_share(true);
         Ok(())

@@ -200,9 +200,9 @@ fn value_at(lane: Lane, h: f32) -> f32 {
 }
 pub fn decibels(x: f32) -> String {
     if x < 1e-4 {
-        "-inf dB".into()
+        say("-inf dB").into()
     } else {
-        format!("{:+.1} dB", 20. * x.log10())
+        told!("{level:+.1} dB", level = 20. * x.log10())
     }
 }
 
@@ -399,7 +399,7 @@ impl Wave {
     pub fn grid_name(&self) -> String {
         match self.step {
             Some(b) => super::tools::grid::step_name(session::ranges::Step::Beats(b)),
-            None => GRIDS[self.grid].1.into(),
+            None => say(GRIDS[self.grid].1).into(),
         }
     }
     pub fn grid_beats(&self) -> f64 {
@@ -803,7 +803,7 @@ impl Studio {
         let result = r
             .handle
             .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("Clip edit stopped")));
+            .unwrap_or_else(|_| Err(anyhow!("Clip edit stopped")));
         let apply = match result {
             _ if stopped => return self.wave_next(),
             Ok(apply) => apply,
@@ -856,7 +856,7 @@ impl Studio {
         }
         self.commit(base);
         self.rebuild()?;
-        self.status = r.done;
+        self.status = r.done.into();
         self.wave_next()
     }
     /// Drop work that has not been committed yet. True if there was any.
@@ -890,7 +890,7 @@ impl Studio {
                 }))
             }),
             doing: FITTING,
-            done: format!("{bpm:.2} BPM   •   Audio fitted   •   Ctrl+Z to undo"),
+            done: told!("{bpm:.2} BPM   •   Audio fitted   •   Ctrl+Z to undo", bpm),
             shown: None,
             tempo: Some(draft),
         })
@@ -1188,7 +1188,7 @@ impl Studio {
         let fine = self.midi.roll.mods.shift;
         let result = self.wave_drag(grab, &base, (x, y), dy, hit, fine);
         if let Err(e) = result {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     fn wave_drag(
@@ -1295,7 +1295,7 @@ impl Studio {
             (at.round().max(0.) as u64).clamp(low, high.max(low))
         };
         match self.wave.lane {
-            Lane::Warp => anyhow::bail!("Choose the gain or pitch envelope first"),
+            Lane::Warp => bail!("Choose the gain or pitch envelope first"),
             Lane::Gain => {
                 let v = v.clamp(0., MAX_POINT);
                 // Close to unity means unity.
@@ -1370,12 +1370,12 @@ impl Studio {
                 let db = ((now + steps * 0.5) * 10.).round() / 10.;
                 let gain = if db <= -72. { 0. } else { 10f32.xpowf(db / 20.) };
                 self.wave_edit(|c| c.level.gain = gain.min(MAX_GAIN));
-                self.status = format!("Clip gain {}", decibels(gain.min(MAX_GAIN)));
+                self.status = said!("Clip gain {decibels}", decibels = decibels(gain.min(MAX_GAIN)));
             }
             Knob::Pan => {
                 let pan = ((base.level.pan * 100. + steps * 2.).round() / 100.).clamp(-1., 1.);
                 self.wave_edit(|c| c.level.pan = pan);
-                self.status = format!("Clip pan {}", pan_name(pan));
+                self.status = said!("Clip pan {pan_name}", pan_name = pan_name(pan));
             }
             Knob::Pitch => {
                 let w = self.wave.settled(base)?;
@@ -1385,7 +1385,7 @@ impl Studio {
                 let edit = Edit::Pitch(cents);
                 let new = w.preview(&edit, base.start, &self.now.session)?;
                 self.wave.draft = Some((new, edit));
-                self.status = format!("Pitch {:+.2} semitones", cents as f32 / 100.);
+                self.status = said!("Pitch {what:+.2} semitones", what = cents as f32 / 100.);
             }
             Knob::Sense => {
                 let w = self.wave.settled(base)?;
@@ -1394,12 +1394,12 @@ impl Studio {
                 let new = w.preview(&edit, base.start, &self.now.session)?;
                 let n = self.wave.onsets(&new).len();
                 self.wave.draft = Some((new, edit));
-                self.status = format!("Sensitivity {sense}%   •   {n} onsets");
+                self.status = said!("Sensitivity {sense}%   •   {n} onsets", sense, n);
             }
             Knob::Strength => {
                 let now = self.wave.before as i32 + steps.round() as i32;
                 self.wave.strength = now.clamp(0, 100) as u8;
-                self.status = format!("Quantize strength {}%", self.wave.strength);
+                self.status = said!("Quantize strength {strength}%", strength = self.wave.strength);
             }
         }
         Ok(())
@@ -1422,7 +1422,7 @@ impl Studio {
                 Edit::Pitch(_) => ("Tuning", "Pitch changed"),
                 _ => ("Stretching", "Sensitivity changed"),
             };
-            return self.wave_warp(edit, doing, format!("{done}   •   Ctrl+Z to undo"));
+            return self.wave_warp(edit, doing, told!("{done}   •   Ctrl+Z to undo", done));
         }
         if d.changed {
             let clip = |r: &Revision| r.session.tracks[r.track].lane.clips[r.clip].clone();
@@ -1674,7 +1674,7 @@ impl Studio {
     fn wave_commit(&mut self, base: Revision, done: &str) -> Result<()> {
         self.commit(base);
         self.rebuild()?;
-        self.status = format!("{done}   •   Ctrl+Z to undo");
+        self.status = said!("{done}   •   Ctrl+Z to undo", done = known(done));
         Ok(())
     }
     /// The range that consolidating covers: the clips selected together, the
@@ -1714,7 +1714,7 @@ impl Studio {
                 }))
             }),
             doing: "Slicing",
-            done: "Sliced into clips   •   Ctrl+Z to undo".into(),
+            done: say("Sliced into clips   •   Ctrl+Z to undo").into(),
             shown: None,
             tempo: None,
         })
@@ -1804,7 +1804,7 @@ impl Studio {
                 }))
             }),
             doing,
-            done: "Synth with a wavetable of this clip added   •   Ctrl+Z to undo".into(),
+            done: say("Synth with a wavetable of this clip added   •   Ctrl+Z to undo").into(),
             shown: None,
             tempo: None,
         })
@@ -1836,9 +1836,9 @@ impl Studio {
             }),
             doing: "Measuring",
             done: if loudness {
-                format!("Clip gain set for {TARGET} LUFS   •   Ctrl+Z to undo")
+                told!("Clip gain set for {TARGET} LUFS   •   Ctrl+Z to undo", TARGET)
             } else {
-                "Clip gain set for a 0 dB peak   •   Ctrl+Z to undo".into()
+                say("Clip gain set for a 0 dB peak   •   Ctrl+Z to undo").into()
             },
             shown: None,
             tempo: None,
@@ -1862,7 +1862,7 @@ impl Studio {
                 }))
             }),
             doing: "Consolidating",
-            done: "Consolidated into one clip   •   Ctrl+Z to undo".into(),
+            done: say("Consolidated into one clip   •   Ctrl+Z to undo").into(),
             shown: None,
             tempo: None,
         })
@@ -1883,7 +1883,7 @@ impl Studio {
         self.wave.extent = Some((i, from, to));
         let inside = |c: &&Audio| c.start < to && c.end() > from;
         let n = t.lane.clips.iter().filter(inside).count();
-        self.status = format!("{n} clips selected   •   X consolidates them into one");
+        self.status = said!("{n} clips selected   •   X consolidates them into one", n);
     }
 
     /// Add the following clip to the selection.
@@ -1923,7 +1923,7 @@ impl Studio {
                 }))
             }),
             doing: "Stretching",
-            done: "Anchor moved   •   Ctrl+Z to undo".into(),
+            done: say("Anchor moved   •   Ctrl+Z to undo").into(),
             shown: None,
             tempo: None,
         })
@@ -2103,20 +2103,20 @@ impl Studio {
                 self.now = d.base;
                 self.wave.draft = None;
                 self.wave.grab = None;
-                self.status = "Cancelled. Nothing changed".into();
+                self.status = say("Cancelled. Nothing changed").into();
                 return Ok(());
             }
             self.drag = Some(d);
             return Ok(());
         }
         if self.wave_cancel() {
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
         } else if self.wave.help {
             self.wave.help = false;
         } else if self.wave.extent.take().is_some() {
-            self.status = "One clip selected".into();
+            self.status = say("One clip selected").into();
         } else if self.wave.marker.take().is_some() || self.wave.point.take().is_some() {
-            self.status = "Nothing selected".into();
+            self.status = say("Nothing selected").into();
         } else {
             self.wave_clear_region()?;
         }
@@ -2148,12 +2148,12 @@ impl Studio {
                 self.wave.reveal(to, s.limits);
                 if k == Key::Cursor(d) {
                     self.wave.anchor = None;
-                    self.status = self.wave_says(s);
+                    self.status = self.wave_says(s).into();
                 } else {
                     let anchor = *self.wave.anchor.get_or_insert(from);
                     self.wave_region(&s.c, anchor, to);
                     let len = (to - anchor).abs() / RATE as f64;
-                    self.status = format!("Region {len:.3} s");
+                    self.status = said!("Region {len:.3} s", len);
                 }
             }
             Key::Edge(end) => {
@@ -2179,14 +2179,14 @@ impl Studio {
                     let i = step(all.len(), now);
                     self.wave.marker = Some(all[i].0);
                     self.wave.cursor = all[i].1 as f64;
-                    self.status = format!("Marker {} of {}", i + 1, all.len());
+                    self.status = said!("Marker {number} of {all}", number = i + 1, all = all.len());
                 } else {
                     let all = self.wave.points(&s.c, &s.w);
                     ensure!(!all.is_empty(), "No points. Enter adds one");
                     let i = step(all.len(), self.wave.point.filter(|i| *i < all.len()));
                     self.wave.point = Some(i);
                     self.wave.cursor = all[i].0.clamp(0., len);
-                    self.status = format!("Point {} of {}", i + 1, all.len());
+                    self.status = said!("Point {number} of {all}", number = i + 1, all = all.len());
                 }
                 self.wave.reveal(self.wave.cursor, s.limits);
             }
@@ -2208,7 +2208,7 @@ impl Studio {
                 self.wave.cursor = all[i].clamp(0., len);
                 self.wave.anchor = None;
                 self.wave.reveal(all[i], s.limits);
-                self.status = format!("Onset {} of {}", i + 1, all.len());
+                self.status = said!("Onset {number} of {all}", number = i + 1, all = all.len());
             }
             Key::Add => {
                 let t = self.wave.cursor;
@@ -2254,7 +2254,7 @@ impl Studio {
                     let new = s.w.preview(&edit, s.c.start, &self.now.session)?;
                     self.wave.draft = Some((new, edit));
                     self.wave.cursor = at;
-                    self.status = format!("Marker at {:.3} s", at / RATE as f64);
+                    self.status = said!("Marker at {at:.3} s", at = at / RATE as f64);
                 } else {
                     let i = self.wave.point.context("Tab selects a point first")?;
                     let points = self.wave.points(&s.c, &s.w);
@@ -2280,9 +2280,9 @@ impl Studio {
                 };
                 self.wave_point(s, Some(i), p.0, v)?;
                 self.status = if self.wave.lane == Lane::Gain {
-                    format!("Point {}", decibels(v))
+                    said!("Point {decibels}", decibels = decibels(v))
                 } else {
-                    format!("Point {:+.2} semitones", v / 100.)
+                    said!("Point {number:+.2} semitones", number = v / 100.)
                 };
             }
             Key::Knob(knob, d, fine) => {
@@ -2293,7 +2293,7 @@ impl Studio {
                         let edit = Edit::Pitch(cents.clamp(-MAX_CENTS, MAX_CENTS));
                         let new = s.w.preview(&edit, s.c.start, &self.now.session)?;
                         self.wave.draft = Some((new, edit));
-                        self.status = format!("Pitch {:+.2} semitones", cents as f32 / 100.);
+                        self.status = said!("Pitch {what:+.2} semitones", what = cents as f32 / 100.);
                     }
                     Knob::Sense => {
                         let by = d as i32 * if fine { 1 } else { 5 };
@@ -2302,12 +2302,12 @@ impl Studio {
                         let new = s.w.preview(&edit, s.c.start, &self.now.session)?;
                         let n = self.wave.onsets(&new).len();
                         self.wave.draft = Some((new, edit));
-                        self.status = format!("Sensitivity {sense}%   •   {n} onsets");
+                        self.status = said!("Sensitivity {sense}%   •   {n} onsets", sense, n);
                     }
                     Knob::Strength => {
                         let by = d as i32 * if fine { 1 } else { 10 };
                         self.wave.strength = (self.wave.strength as i32 + by).clamp(0, 100) as u8;
-                        self.status = format!("Quantize strength {}%", self.wave.strength);
+                        self.status = said!("Quantize strength {strength}%", strength = self.wave.strength);
                     }
                     Knob::Gain => {
                         self.wave_knob(knob, &now, d as f32 * if fine { 0.2 } else { 2. })?
@@ -2339,7 +2339,7 @@ impl Studio {
             }
             Key::Mode(d) => {
                 let mode = s.w.style().mode.step(d as i32);
-                let says = format!("{}   •   {}", mode.name(), mode.about());
+                let says = told!("{mode}   •   {about}", mode = mode.name(), about = mode.about());
                 self.wave_warp(Edit::Mode(mode), "Stretching", says)?;
             }
             Key::Option(d) => {
@@ -2349,27 +2349,28 @@ impl Studio {
             Key::Grid(d) => {
                 self.wave.grid_step(i32::from(d));
                 self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
-                self.status = format!("Grid {}", self.wave.grid_name());
+                self.status = said!("Grid {grid_name}", grid_name = self.wave.grid_name());
             }
             Key::Quantize => {
                 let (grid, strength) = (self.wave.grid_beats(), self.wave.strength);
                 self.wave_warp(
                     Edit::Quantize { grid, strength },
                     "Quantizing",
-                    format!(
-                        "Onsets moved {strength}% of the way to {}   •   Ctrl+Z to undo",
-                        self.wave.grid_name()
+                    told!(
+                        "Onsets moved {strength}% of the way to {grid_name}   •   Ctrl+Z to undo",
+                        strength,
+                        grid_name = self.wave.grid_name()
                     ),
                 )?;
             }
             Key::Follow => {
-                let bpm = self.wave.tempo().map(|t| format!(" from {:.1} BPM", t.bpm));
+                let bpm = self.wave.tempo().map(|t| told!(" from {bpm:.1} BPM", bpm = t.bpm));
                 self.wave_warp(
                     Edit::Follow,
                     "Following the tempo",
-                    format!(
-                        "Fitted to the project tempo{}   •   Ctrl+Z to undo",
-                        bpm.unwrap_or_default()
+                    told!(
+                        "Fitted to the project tempo{bpm}   •   Ctrl+Z to undo",
+                        bpm = bpm.unwrap_or_default()
                     ),
                 )?;
             }
@@ -2382,7 +2383,7 @@ impl Studio {
                         s.quarters(from, from + len as u64).round().max(1.)
                     }
                 };
-                let says = format!("{beats:.2} beats at the project tempo   •   Ctrl+Z to undo");
+                let says = told!("{beats:.2} beats at the project tempo   •   Ctrl+Z to undo", beats);
                 self.wave_warp(Edit::Fit(beats), "Fitting", says)?;
             }
             Key::Slice(how) => self.wave_slice(how)?,
@@ -2421,7 +2422,7 @@ impl Studio {
                 if playing {
                     self.start_playing()?;
                 }
-                self.status = "Playhead at the cursor".into();
+                self.status = say("Playhead at the cursor").into();
             }
             Key::Consolidate => self.wave_consolidate()?,
             Key::Crop => {
@@ -2462,18 +2463,18 @@ impl Studio {
     }
     fn wave_says(&self, s: &Scene) -> String {
         let t = self.wave.cursor;
-        format!(
-            "{:.3} s in the clip   •   {:.3} s in the source",
-            t / RATE as f64,
-            s.w.media_frame(s.w.source_at(t)) / RATE as f64
+        told!(
+            "{number:.3} s in the clip   •   {what:.3} s in the source",
+            number = t / RATE as f64,
+            what = s.w.media_frame(s.w.source_at(t)) / RATE as f64
         )
     }
 }
 pub fn pan_name(p: f32) -> String {
     match (p * 100.).round() as i32 {
         0 => "C".into(),
-        n if n < 0 => format!("{} L", -n),
-        n => format!("{n} R"),
+        n if n < 0 => told!("{what} L", what = -n),
+        n => told!("{n} R", n),
     }
 }
 

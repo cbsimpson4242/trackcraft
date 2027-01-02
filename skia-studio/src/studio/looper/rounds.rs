@@ -78,11 +78,11 @@ impl Round {
     /// What the status line says as it begins.
     pub fn says(&self, open: bool) -> String {
         let how = match (open, self.set.count()) {
-            (true, _) => "press the slot to end the first round, and again to end the last".into(),
-            (_, None) => "press the slot again to end with the round that runs".into(),
-            (_, Some(_)) => format!("{}, each a take", self.set.name()),
+            (true, _) => say("press the slot to end the first round, and again to end the last").into(),
+            (_, None) => say("press the slot again to end with the round that runs").into(),
+            (_, Some(_)) => told!("{set}, each a take", set = self.set.name()),
         };
-        format!("Recording from the next launch point • {how}")
+        told!("Recording from the next launch point • {how}", how)
     }
 }
 
@@ -98,8 +98,8 @@ impl Studio {
         let most = have.min().unwrap_or(1);
         ensure!(
             most > 0,
-            "A clip keeps up to {} takes. Remove some first",
-            session::takes::MAX_TAKES
+            "A clip keeps up to {what} takes. Remove some first",
+            what = session::takes::MAX_TAKES
         );
         Ok(Round {
             set: s.launcher.rounds,
@@ -126,7 +126,7 @@ impl Studio {
     /// in the chosen slot. Past the best mark there is none again.
     pub(in crate::studio) fn take_mark(&mut self, d: i32) -> Result<()> {
         if let Some(why) = self.mark_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let turn = |m: u8| (m as i32 + d).rem_euclid(MARKS as i32 + 1) as u8;
         let now = self.live.now;
@@ -137,7 +137,7 @@ impl Studio {
             }
             let m = &mut take.round.marks[k];
             *m = turn(*m);
-            self.status = format!("Round {}: {}", k + 1, marks_text(*m));
+            self.status = said!("Round {number}: {marks_text}", number = k + 1, marks_text = marks_text(*m));
             return Ok(());
         }
         let (i, j) = (self.now.track, self.live.slot);
@@ -155,13 +155,13 @@ impl Studio {
     ) -> Result<()> {
         let t = self.now.session.takes(i, p)?;
         let name = t.takes.get(k).context("Choose one of the takes")?.name.clone();
-        let text = format!("{name}: {}", marks_text(mark));
+        let text = told!("{name}: {marks_text}", name, marks_text = marks_text(mark));
         let change = |s: &mut Session| s.mark_take(i, p, k, mark);
         match p {
             Place::Slot(_) => self.grid_change(&text, change),
             Place::Clip(_) => {
                 self.arrange_change("Mark a take", change)?;
-                self.status = text;
+                self.status = text.into();
                 Ok(())
             }
         }
@@ -174,7 +174,7 @@ impl Studio {
         let k = t.best().context("No take of this slot has a mark yet")?;
         ensure!(t.whole() != Some(k), "The best take is playing already");
         let name = t.takes[k].name.clone();
-        self.grid_change(&format!("{name} plays in this slot"), |s| {
+        self.grid_change(&told!("{name} plays in this slot", name), |s| {
             s.edit_takes(i, Place::Slot(j), |t| {
                 t.choose(0, t.len, Some(k))?;
                 Ok(vec![(0, t.len)])
@@ -185,16 +185,16 @@ impl Studio {
 /// A mark in words.
 pub(in crate::studio) fn marks_text(n: u8) -> String {
     match n {
-        0 => "no mark".into(),
-        1 => "1 mark".into(),
-        n => format!("{n} marks"),
+        0 => say("no mark").into(),
+        1 => say("1 mark").into(),
+        n => told!("{n} marks", n),
     }
 }
 /// The same on a key: a dot for each.
 pub(in crate::studio) fn marks_short(n: u8) -> String {
     match n {
-        0 => "None".into(),
-        n => format!("{n} of {MARKS}"),
+        0 => say("None").into(),
+        n => told!("{n} of {MARKS}", n, MARKS),
     }
 }
 impl Round {

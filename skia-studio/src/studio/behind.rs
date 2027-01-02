@@ -85,7 +85,7 @@ impl Behind {
     pub fn track_name(&self) -> String {
         match &self.track {
             Some(s) => s.name.clone(),
-            None => "This track".into(),
+            None => say("This track").into(),
         }
     }
 }
@@ -202,7 +202,7 @@ impl Shelf {
             for (w, page) in all.unwrap_or_default() {
                 // Nothing is tried again and again.
                 let page = page.unwrap_or_else(|e| {
-                    trouble = Some(format!("The spectrum behind the notes is missing: {e:#}"));
+                    trouble = Some(told!("The spectrum behind the notes is missing: {e:#}", e));
                     vec![[0; 128]; MOMENTS as usize]
                 });
                 let kept = Kept {
@@ -465,7 +465,7 @@ impl Studio {
     pub(super) fn behind_tick(&mut self) {
         let trouble = self.midi.behind.shelf.borrow_mut().tick();
         if let Some(e) = trouble {
-            self.status = e;
+            self.status = e.into();
         }
         // A track that gets another name is still the one that was chosen.
         let tracks = &self.now.session.tracks;
@@ -508,7 +508,7 @@ impl Studio {
         let name = self.note_look().behind.track_name();
         match self.behind_track() {
             Some(_) => name,
-            None => format!("{name} (not here)"),
+            None => told!("{name} (not here)", name),
         }
     }
     fn behind_tell(&mut self) {
@@ -516,9 +516,9 @@ impl Studio {
         let has = self.behind_track().map(|i| self.behind_has(&self.now.session.tracks[i]));
         let name = self.behind_name();
         self.status = match (look.kind, has) {
-            (Kind::Nothing, _) => "Nothing behind the notes".into(),
-            (k, Some(true)) => format!("{} behind the notes   •   {name}", k.name()),
-            (k, _) => format!("{} behind the notes   •   No audio clips: {name}", k.name()),
+            (Kind::Nothing, _) => say("Nothing behind the notes").into(),
+            (k, Some(true)) => said!("{what} behind the notes   •   {name}", what = k.name(), name),
+            (k, _) => said!("{what} behind the notes   •   No audio clips: {name}", what = k.name(), name),
         };
     }
     /// Nothing, the wave or the spectrum.
@@ -549,16 +549,16 @@ impl Studio {
         let entry = |(n, c): (usize, Option<usize>)| {
             let on = now.map_or(c.is_none(), |now| c.is_some() && c == now);
             let (name, category) = match c {
-                None => ("This track".into(), "The track of the notes".into()),
+                None => (say("This track").into(), say("The track of the notes").into()),
                 Some(i) => {
                     let name = self.now.session.tracks[i].lane.name.clone();
-                    (name, format!("Track {}", i + 1))
+                    (name, told!("Track {number}", number = i + 1))
                 }
             };
             Entry {
-                name: format!("{}{name}", if on { "✓ " } else { "" }),
+                name: told!("{what}{name}", what = if on { "✓ " } else { "" }, name),
                 category,
-                about: if on { "Shown behind" } else { "Not shown" }.into(),
+                about: say(if on { "Shown behind" } else { "Not shown" }).into(),
                 keys: String::new(),
                 why,
                 pick: Pick::Listed(Scope::Behind, n),

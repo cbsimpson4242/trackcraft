@@ -20,11 +20,11 @@ pub(super) struct Room {
     pub role: Role,
     pub name: String,
 }
-pub(super) fn room(key: impl Into<String>, role: Role, name: impl Into<String>) -> Room {
+pub(super) fn room(key: impl Into<String>, role: Role, name: impl Into<crate::lang::Said>) -> Room {
     Room {
         key: key.into(),
         role,
-        name: name.into(),
+        name: name.into().into(),
     }
 }
 /// What is known about a control.
@@ -47,10 +47,10 @@ pub(super) struct Card {
     pub about: String,
 }
 impl Card {
-    pub fn new(role: Role, name: impl Into<String>, rooms: Vec<Room>) -> Self {
+    pub fn new(role: Role, name: impl Into<crate::lang::Said>, rooms: Vec<Room>) -> Self {
         Self {
             role,
-            name: name.into(),
+            name: name.into().into(),
             value: String::new(),
             number: None,
             on: None,
@@ -84,7 +84,7 @@ pub(super) const QUIET: f64 = -60.;
 /// off as well.
 pub(super) fn sort(value: &str, lowers: bool, smooth: bool) -> Role {
     match value {
-        "On" | "Off" if !smooth && !lowers => Role::Toggle,
+        v if !smooth && !lowers && (v == say("On") || v == say("Off")) => Role::Toggle,
         "" if !smooth && !lowers => Role::Button,
         _ if smooth => Role::Slider,
         _ if lowers => Role::Spin,
@@ -264,17 +264,17 @@ impl Studio {
     fn strip_gauge(&self, a: Action, c: Card) -> Card {
         let mut c = self.gauged(a, c);
         if let Some(told) = self.strip_told(a) {
-            c.value = format!("{}, {told}", c.value);
+            c.value = told!("{value}, {told}", value = c.value, told);
         }
         c
     }
     /// The master fader, which has no curve.
-    fn master_card(&self, name: &str, rooms: Vec<Room>) -> Card {
+    fn master_card(&self, name: &'static str, rooms: Vec<Room>) -> Card {
         let level = f64::from(self.now.session.master);
         let db = 20. * level.max(1e-5).log10();
         let mut c = Card::new(Role::Slider, name, rooms).value(&match level > 1e-4 {
-            true => format!("{db:.1} dB"),
-            false => "-inf dB".into(),
+            true => told!("{db:.1} dB", db),
+            false => say("-inf dB").into(),
         });
         c.steps = true;
         c.number = Some(Number {
@@ -292,21 +292,21 @@ impl Studio {
     }
     pub(super) fn page_title(&self) -> String {
         if self.start_shown() {
-            return "Start page".into();
+            return say("Start page").into();
         }
         if self.stock_shown() {
-            return "Page of templates".into();
+            return say("Page of templates").into();
         }
         if let Some(sheet) = self.sheet() {
-            return sheet.name().into();
+            return say(sheet.name()).into();
         }
         match self.tab {
-            Tab::Devices => "Devices page".into(),
-            Tab::Mixer => "Mixer".into(),
-            Tab::Notes if self.events_shown() => "Audio events".into(),
-            Tab::Notes if self.wave_clip().is_some() => "Audio clip editor".into(),
-            Tab::Notes => "Piano roll".into(),
-            Tab::Tools(n) => format!("{} page", PAGES.get(n).unwrap_or(&"Tool")),
+            Tab::Devices => say("Devices page").into(),
+            Tab::Mixer => say("Mixer").into(),
+            Tab::Notes if self.events_shown() => say("Audio events").into(),
+            Tab::Notes if self.wave_clip().is_some() => say("Audio clip editor").into(),
+            Tab::Notes => say("Piano roll").into(),
+            Tab::Tools(n) => told!("{name} page", name = PAGES.get(n).unwrap_or(&"Tool")),
         }
     }
     pub(super) fn page_room(&self) -> Room {
@@ -319,7 +319,7 @@ impl Studio {
             false => room("browser", Role::Panel, "Browser"),
         }
     }
-    fn group(&self, name: &str) -> Vec<Room> {
+    fn group(&self, name: &'static str) -> Vec<Room> {
         let group = room(format!("page {name}"), Role::Panel, name);
         vec![self.page_room(), group]
     }
@@ -337,15 +337,15 @@ impl Studio {
         let name = match self.mixer.strips.get(n) {
             Some(s) => match s.lane {
                 mixer::Lane::Track(_) => s.name.clone(),
-                mixer::Lane::Folder(..) => format!("{}, folder", s.name),
-                mixer::Lane::Bus(_) => format!("{}, bus", s.name),
-                mixer::Lane::Stem(_) => format!("{}, stem type", s.name),
+                mixer::Lane::Folder(..) => told!("{name}, folder", name = s.name),
+                mixer::Lane::Bus(_) => told!("{name}, bus", name = s.name),
+                mixer::Lane::Stem(_) => told!("{name}, stem type", name = s.name),
                 mixer::Lane::Layer(i, _) => {
-                    format!("{}, layer of {}", s.name, self.track_name(i))
+                    told!("{name}, layer of {track_name}", name = s.name, track_name = self.track_name(i))
                 }
-                mixer::Lane::Pad(i, ..) => format!("{}, pad of {}", s.name, self.track_name(i)),
+                mixer::Lane::Pad(i, ..) => told!("{name}, pad of {track_name}", name = s.name, track_name = self.track_name(i)),
             },
-            None => "Master".into(),
+            None => say("Master").into(),
         };
         vec![
             room("mixer", Role::Panel, "Mixer"),
@@ -368,7 +368,7 @@ impl Studio {
     pub(super) fn card(&self, v: &View<'_>, a: Action) -> Option<Card> {
         let bar = || vec![room("bar", Role::Panel, "Transport")];
         let page = || vec![self.page_room()];
-        let plain = |name: &str| Card::new(Role::Button, name, bar());
+        let plain = |name: &'static str| Card::new(Role::Button, name, bar());
         let titled = |rooms: Vec<Room>| {
             let name = self.titled(a)?;
             Some(Card::new(Role::Button, name, rooms))
@@ -419,12 +419,12 @@ impl Studio {
                     pins::Part::Button(i) => {
                         let c = &commands::registry().list[usize::from(i)];
                         let why = self.command_blocked(i.into());
-                        let why = why.map_or(String::new(), |w| format!("not now, {w}"));
-                        say::list([&*c.name, &why])
+                        let why = why.map_or(String::new(), |w| told!("not now, {w}", w));
+                        say::list([&*c.name.text(), &why])
                     }
-                    pins::Part::Add => "Pin a command".into(),
-                    pins::Part::More(true) => "Buttons after these".into(),
-                    pins::Part::More(false) => "Buttons before these".into(),
+                    pins::Part::Add => say("Pin a command").into(),
+                    pins::Part::More(true) => say("Buttons after these").into(),
+                    pins::Part::More(false) => say("Buttons before these").into(),
                     pins::Part::Ground => return None,
                 };
                 Card::new(Role::Button, name, rooms)
@@ -463,10 +463,10 @@ impl Studio {
                     }
                     Amount(_) => {
                         let long = self.name_of(a).unwrap_or_default();
-                        long.rsplit(" • ").next().unwrap_or("Amount").to_string()
+                        long.rsplit(" • ").next().unwrap_or(say("Amount")).to_string()
                     }
-                    Feedback(_) => "Feedback".into(),
-                    _ => "Mix".into(),
+                    Feedback(_) => say("Feedback").into(),
+                    _ => say("Mix").into(),
                 };
                 self.gauged(a, Card::new(Role::Slider, label, rooms))
             }
@@ -481,25 +481,25 @@ impl Studio {
             Device(part) => {
                 let name = |i: usize| {
                     let s = self.viewer.module(i);
-                    s.map(|s| s.module.kind.name().to_string())
+                    s.map(|s| say(s.module.kind.name()).to_string())
                 };
                 match part {
                     device::Part::Handle(i) => {
                         let mut c = Card::new(Role::Slider, spoken(), self.group("Graph"));
                         if let Some((owner, p)) = self.device_param(part) {
                             let info = auto::info(&self.now.session, owner, &p)?;
-                            c.name = format!("Point {}, {}", i + 1, info.name);
+                            c.name = told!("Point {number}, {name}", number = i + 1, name = info.name);
                             c = self.gauged(a, c);
                         }
                         c
                     }
                     device::Part::Open(i) => {
-                        let name = format!("Open {}", name(i)?);
+                        let name = told!("Open {what}", what = name(i)?);
                         Card::new(Role::Button, name, self.group("Devices"))
                     }
                     device::Part::Power(i) => {
                         let on = self.viewer.module(i)?.module.on;
-                        let name = format!("{} power", name(i)?);
+                        let name = told!("{what} power", what = name(i)?);
                         Card::new(Role::Toggle, name, self.group("Devices")).on(on)
                     }
                     device::Part::Scroll(_) => {
@@ -518,7 +518,7 @@ impl Studio {
                             .value(&text);
                     c.steps = true;
                     if c.role == Role::Toggle {
-                        c.on = Some(text == "On");
+                        c.on = Some(text == say("On"));
                     }
                     c
                 }
@@ -556,7 +556,7 @@ impl Studio {
                 sampler::Part::Strip(pad, fader) => {
                     let s = self.inst()?;
                     let name = s.patch.pad_name(pad as usize);
-                    let name = name.unwrap_or(format!("Pad {}", pad + 1));
+                    let name = name.unwrap_or(told!("Pad {pad}", pad = pad + 1));
                     let mut rooms = page();
                     rooms.push(room(format!("pad {pad}"), Role::Panel, name));
                     let label = match fader {
@@ -615,7 +615,7 @@ impl Studio {
             Action::Event(part) => match part {
                 events::Part::Knob(_) => {
                     let text = spoken();
-                    let name = text.split(':').next().unwrap_or_default();
+                    let name = lang::own(text.split(':').next().unwrap_or_default());
                     Card::new(Role::Button, name, self.group("Events"))
                 }
                 events::Part::Do(_) => return titled(self.group("Events")),
@@ -632,21 +632,21 @@ impl Studio {
                     let s = &self.now.session;
                     let bpm = s.section(self.cursor).bpm.f64();
                     let mut c = Card::new(Role::Button, "Tempo", bar());
-                    c.value = say::value(&format!("{bpm:.2} BPM"));
+                    c.value = say::value(&told!("{bpm:.2} BPM", bpm));
                     c = self.gauged(a, c);
-                    c.value = say::value(&format!("{bpm:.2} BPM"));
+                    c.value = say::value(&told!("{bpm:.2} BPM", bpm));
                     c
                 }
                 pace::Part::Signature => {
                     let s = self.now.session.section(self.cursor);
                     let name = format!("{}/{}", s.meter, s.under);
-                    Card::new(Role::Button, format!("Meter {name}"), bar())
+                    Card::new(Role::Button, told!("Meter {name}", name), bar())
                 }
                 pace::Part::Meter(k) => {
                     let (at, name) = self.tempo_lane().meters.get(k as usize)?;
                     let at = say::frame(&self.now.session, *at);
                     let rooms = vec![room("tempo", Role::Panel, "Tempo lane")];
-                    Card::new(Role::Button, format!("Meter {name} at {at}"), rooms)
+                    Card::new(Role::Button, told!("Meter {name} at {at}", name, at), rooms)
                 }
                 pace::Part::Head => {
                     let rooms = vec![room("tempo", Role::Panel, "Tempo lane")];
@@ -663,7 +663,8 @@ impl Studio {
                     Card::new(Role::Button, name, rooms)
                 }
                 windows::Part::Latch(k) => {
-                    let name = ["Right click", "Shift", "Control"].get(k as usize)?;
+                    let names = ["Right click", crate::lang::twice::arm::KEY_SHIFT, "Control"];
+                    let name = names.get(k as usize)?;
                     let rooms = vec![room("touch", Role::Panel, "Touch keys")];
                     let on = *self.latched().get(k as usize)?;
                     Card::new(Role::Toggle, *name, rooms).on(on)
@@ -746,7 +747,7 @@ impl Studio {
                 browser::Part::Look(n) => {
                     let found = self.browser.found.as_ref()?;
                     let item = found.item(self.browser.top + n as usize)?;
-                    let name = format!("Look inside {}", item.about.name);
+                    let name = told!("Look inside {name}", name = item.called());
                     Card::new(Role::Button, name, vec![self.browser_room()])
                 }
                 browser::Part::Do(_) => {
@@ -776,9 +777,9 @@ impl Studio {
         use roll::{tools::desk, Key as K};
         let r = &self.midi.roll;
         let name = self.titled(a);
-        let own = |name: &str| Card::new(Role::Button, name, self.group("Note editing"));
-        let value = |name: &str, text: &str| {
-            let mut c = own(name).value(text);
+        let own = |name: &str| Card::new(Role::Button, lang::own(name), self.group("Note editing"));
+        let value = |name: &'static str, text: &'static str| {
+            let mut c = own(say(name)).value(say(text));
             (c.role, c.steps) = (Role::Spin, true);
             c
         };
@@ -790,7 +791,7 @@ impl Studio {
                 let c = Card::new(Role::Button, item.label, self.group("Note tools"));
                 match item.look {
                     desk::Look::Do => c,
-                    desk::Look::Switch => c.on(r.desk_value(act) == "On"),
+                    desk::Look::Switch => c.on(r.desk_value(act) == say("On")),
                     desk::Look::Value => {
                         let mut c = c.value(&r.desk_value(act));
                         (c.role, c.steps) = (Role::Spin, true);
@@ -803,8 +804,8 @@ impl Studio {
                 let grid = midi::GRIDS.iter().find(|g| g.0 == r.grid);
                 value("Note grid", grid.map_or("", |g| g.1))
             }
-            K::Audition => own("Preview").on(r.audition),
-            K::Help => own("List of keys").on(r.help),
+            K::Audition => own(say("Preview")).on(r.audition),
+            K::Help => own(say("List of keys")).on(r.help),
             _ => own(&name?),
         })
     }
@@ -840,10 +841,10 @@ impl Studio {
             projects::Part::Tab(i) => {
                 let t = tabs.get(i)?;
                 let unsaved = if t.dirty { ", not saved" } else { "" };
-                Card::new(Role::Tab, format!("{}{unsaved}", t.title), rooms).chosen(t.shown)
+                Card::new(Role::Tab, told!("{title}{unsaved}", title = t.title, unsaved), rooms).chosen(t.shown)
             }
             projects::Part::Close(i) => {
-                let name = format!("Close {}", tabs.get(i)?.title);
+                let name = told!("Close {title}", title = tabs.get(i)?.title);
                 Card::new(
                     Role::Button,
                     name,
@@ -877,23 +878,23 @@ impl Studio {
         let turns = gauge.as_ref().map_or(back, |g| !two(g));
         let mut c = Card::new(
             sort(&t.value, turns, smooth),
-            t.label.clone(),
+            t.label.show().into_owned(),
             self.group(t.group),
         );
         match c.role {
-            Role::Toggle => c.on = Some(t.value == "On"),
+            Role::Toggle => c.on = Some(t.value == say("On")),
             // What a button says about itself is a part of its name.
             Role::Button if t.value.contains(char::is_alphanumeric) => {
                 // "+ / Detail" is a picture and a word.
                 let value = t.value.trim_start_matches(|c: char| "+−/ ".contains(c));
-                c.name = format!("{}: {}", t.label, say::value(value));
+                c.name = told!("{label}: {what}", label = t.label, what = say::value(value));
             }
             Role::Button => {}
             _ => c.value = say::value(&t.value),
         }
-        if matches!(t.label.as_str(), "-" | "—") {
+        if matches!(&*t.label, "-" | "—") {
             // Keeps its place among the settings of a device that has fewer.
-            c.name = "No setting here".into();
+            c.name = say("No setting here").into();
         }
         c.steps = matches!(c.role, Role::Slider | Role::Spin) || lowers;
         c.number = gauge.map(|g| g.0);
@@ -904,22 +905,22 @@ impl Studio {
         let r = self.inspector.rows.get(at)?;
         let rooms = vec![
             room("side", Role::Panel, "Inspector"),
-            room(format!("side {}", r.section), Role::Panel, r.section),
+            room(format!("side {section}", section = r.section), Role::Panel, r.section),
         ];
         let a = Inspect(inspector::Part::Row(at));
         let text = match r.mixed {
-            true => "Several values",
+            true => say("Several values"),
             false => r.value.as_str(),
         };
         use inspector::Field;
         if matches!(r.field, Field::Name | Field::ClipName | Field::Comment) {
-            return Some(Card::new(Role::Button, &*r.label, rooms).value(text));
+            return Some(Card::new(Role::Button, r.label.show().into_owned(), rooms).value(text));
         }
         let role = if r.switch() { Role::Toggle } else { Role::Spin };
-        let mut c = Card::new(role, &*r.label, rooms).value(text);
+        let mut c = Card::new(role, r.label.show().into_owned(), rooms).value(text);
         c.steps = true;
         if r.switch() {
-            c.on = Some(text == "On");
+            c.on = Some(text == say("On"));
             return Some(c);
         }
         Some(self.gauged(a, c))
@@ -927,23 +928,23 @@ impl Studio {
     fn strip_card(&self, v: &View<'_>, a: Action, part: mixer::Part) -> Option<Card> {
         use mixer::Part as M;
         let strips = &self.mixer.strips;
-        let own = |n: u16| Some((strips.get(n as usize)?, self.strip_room(n as usize)));
+        let mine = |n: u16| Some((strips.get(n as usize)?, self.strip_room(n as usize)));
         let master = || self.strip_room(strips.len());
         let said = || say::name(&crate::workspace::said(v, a));
         Some(match part {
-            M::Select(n) => Card::new(Role::Button, "Select this strip", own(n)?.1),
-            M::Volume(n) => self.strip_gauge(a, Card::new(Role::Slider, "Volume", own(n)?.1)),
-            M::Pan(n) => self.strip_gauge(a, Card::new(Role::Slider, "Pan", own(n)?.1)),
+            M::Select(n) => Card::new(Role::Button, "Select this strip", mine(n)?.1),
+            M::Volume(n) => self.strip_gauge(a, Card::new(Role::Slider, "Volume", mine(n)?.1)),
+            M::Pan(n) => self.strip_gauge(a, Card::new(Role::Slider, "Pan", mine(n)?.1)),
             M::Mute(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 Card::new(Role::Toggle, "Mute", r).on(s.mute)
             }
             M::Solo(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 Card::new(Role::Toggle, "Solo", r).on(s.solo)
             }
             M::Arm(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let on = match s.lane {
                     mixer::Lane::Track(i) => self.live.armed(i),
                     _ => false,
@@ -951,13 +952,13 @@ impl Studio {
                 Card::new(Role::Toggle, "Arm", r).on(on)
             }
             M::Cue(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 Card::new(Role::Toggle, "Cue", r).on(s.cue)
             }
             M::Side(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let mut c = Card::new(Role::Spin, "Crossfader side", r);
-                c.value = s.side.map_or("Both", |s| s.name()).into();
+                c.value = say(s.side.map_or("Both", |s| s.name())).into();
                 c.steps = true;
                 c
             }
@@ -967,59 +968,59 @@ impl Studio {
             }
             M::Law => {
                 let mut c = Card::new(Role::Spin, "Crossfader curve", master());
-                c.value = self.now.session.routing.master.law.name().into();
+                c.value = say(self.now.session.routing.master.law.name()).into();
                 c.steps = true;
                 c
             }
             M::Output(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let mut c = Card::new(Role::Spin, "Output", r).value(&s.output);
                 c.steps = true;
                 c
             }
             M::Group(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let mut c = Card::new(Role::Spin, "Group", r).value(&s.group);
                 c.steps = true;
                 c
             }
             M::Send(n, k) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let (_, name, _, early) = s.sends.get(k as usize)?;
                 let early = if *early { ", before the fader" } else { "" };
                 self.strip_gauge(
                     a,
-                    Card::new(Role::Slider, format!("Send to {name}{early}"), r),
+                    Card::new(Role::Slider, told!("Send to {name}{early}", name, early), r),
                 )
             }
             M::Knob(n, k) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let knob = self.strip_knob(s.lane, k.into())?;
                 self.strip_gauge(a, Card::new(Role::Slider, knob.name, r))
             }
             M::Page(n, leaf) => {
                 use strips::knobs::Leaf as L;
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let h = self.knobs_head(s.lane)?;
                 match leaf {
                     L::Back => Card::new(Role::Button, "Previous page of remote controls", r),
                     L::On => Card::new(Role::Button, "Next page of remote controls", r),
                     L::Name => {
-                        let name = format!("Remote controls: {}, {}", h.of, h.name);
+                        let name = told!("Remote controls: {of}, {name}", of = h.of, name = h.name);
                         let mut c = Card::new(Role::Spin, name, r);
-                        c.value = format!("{} of {}", h.at + 1, h.count);
+                        c.value = told!("{at} of {count}", at = h.at + 1, count = h.count);
                         c.steps = true;
                         c
                     }
                     L::Rest(k) => {
-                        let name = format!("Show the remote controls from {} on", k + 1);
+                        let name = told!("Show the remote controls from {number} on", number = k + 1);
                         Card::new(Role::Button, name, r)
                     }
                 }
             }
-            M::AddSend(n) => Card::new(Role::Button, "Add a send", own(n)?.1),
+            M::AddSend(n) => Card::new(Role::Button, "Add a send", mine(n)?.1),
             M::Insert(n, k) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let i = s.inserts.get(k as usize)?;
                 let state = match (i.off, i.on) {
                     (true, _) => ", deactivated",
@@ -1029,9 +1030,9 @@ impl Studio {
                 let place = say::count(s.inserts.len(), "insert");
                 let key = match i.key.as_str() {
                     "" => String::new(),
-                    key => format!(", listens to {key}"),
+                    key => told!(", listens to {key}", key = known(key)),
                 };
-                let name = format!("{}{state}{key}, {} of {place}", i.name, k + 1);
+                let name = told!("{name}{state}{key}, {number} of {place}", name = i.name, state, key, number = k + 1, place);
                 let mut c = Card::new(Role::Button, name, r);
                 // What its picture is about, if that is a number.
                 let which = i.pic.and_then(|p| self.strip_device(n.into(), p));
@@ -1040,25 +1041,25 @@ impl Studio {
                     i.on && device::pool::reports(s.shown.module.kind).is_some()
                 };
                 if let Some(s) = seen.filter(told) {
-                    c.value = format!("{:.1} decibels turned down", s.cut());
+                    c.value = told!("{cut:.1} decibels turned down", cut = s.cut());
                 }
                 c
             }
             M::Power(n, k) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let i = s.inserts.get(k as usize)?;
-                Card::new(Role::Toggle, format!("{} power", i.name), r).on(i.on)
+                Card::new(Role::Toggle, told!("{name} power", name = i.name), r).on(i.on)
             }
             M::More(n, sends, k) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let all = match sends {
                     true => say::count(s.sends.len(), "send"),
                     false => say::count(s.inserts.len(), "insert"),
                 };
-                Card::new(Role::Button, format!("Show those from {} on, of {all}", k + 1), r)
+                Card::new(Role::Button, told!("Show those from {number} on, of {all}", number = k + 1, all), r)
             }
             M::Fold(n) => {
-                let (s, r) = own(n)?;
+                let (s, r) = mine(n)?;
                 let what = match s.lane {
                     mixer::Lane::Stem(_) => "Strips of this stem type",
                     mixer::Lane::Folder(..) => "Fold this folder",
@@ -1081,13 +1082,13 @@ impl Studio {
                     .on(self.mixer.stems.on)
             }
             M::Auto(n, piece) => {
-                let room = own(n)?.1;
+                let room = mine(n)?.1;
                 let owner = self.strip_owner(n as usize)?;
                 let mode = self.strand_own_mode(owner);
                 match piece {
                     strips::Piece::Mode => {
                         let mut c = Card::new(Role::Spin, "Write mode", room);
-                        c.value = if mode == 0 { "Off" } else { envelope::MODES[mode] }.into();
+                        c.value = say(if mode == 0 { "Off" } else { envelope::MODES[mode] }).into();
                         c.steps = true;
                         c
                     }
@@ -1115,7 +1116,7 @@ impl Studio {
                     }
                     W::Row(of) => {
                         let on = of.is(&self.mixer.own.row.0);
-                        let name = format!("Lanes: {}", of.name());
+                        let name = told!("Lanes: {of}", of = of.name());
                         Card::new(Role::Toggle, name, rooms).on(on)
                     }
                     _ => return None,
@@ -1128,7 +1129,7 @@ impl Studio {
         use launch::Part as G;
         let said = || say::name(&crate::workspace::said(v, a));
         let head = |i: usize| {
-            let name = format!("{}, launcher", self.track_name(i));
+            let name = told!("{track_name}, launcher", track_name = self.track_name(i));
             vec![
                 self.page_room(),
                 room(format!("column {i}"), Role::Panel, name),
@@ -1140,18 +1141,18 @@ impl Studio {
                     return self.rail_card(v, part);
                 }
                 let name = self.track_name(i);
-                let list = room(format!("slots {i}"), Role::List, format!("Slots of {name}"));
+                let list = room(format!("slots {i}"), Role::List, told!("Slots of {name}", name));
                 let own = self.slot_name(i, j);
                 let text = match self.now.session.tracks.get(i)?.lane.slot(j) {
                     Some(c) => {
                         let kind = super::things::holds(&self.now.session.tracks[i].lane, c);
-                        say::list([&*format!("Scene {}", j + 1), &own, kind])
+                        say::list([&*told!("Scene {number}", number = j + 1), &own, kind])
                     }
-                    None => format!("Scene {}, empty", j + 1),
+                    None => told!("Scene {number}, empty", number = j + 1),
                 };
                 let state = match self.live.state(i, j) {
                     launch::Now::Idle => String::new(),
-                    now => format!("{now:?}").to_lowercase(),
+                    now => lang::small(&now),
                 };
                 let here = (self.now.track, self.live.slot) == (i, j) && !self.live.head;
                 let name = say::list([text.as_str(), state.as_str()]);
@@ -1160,13 +1161,13 @@ impl Studio {
                 card.chosen(here)
             }
             G::Play(i, j) => {
-                let name = format!("Launch scene {} here", j + 1);
+                let name = told!("Launch scene {number} here", number = j + 1);
                 Card::new(Role::Button, name, head(i))
             }
             G::Scene(j) => {
                 let list = room("scenes", Role::List, "Scenes");
                 let own = self.now.session.scene(j).name;
-                let text = format!("Scene {}", j + 1);
+                let text = told!("Scene {number}", number = j + 1);
                 let name = say::list([text.as_str(), &own]);
                 let here = self.live.whole() && self.live.slot == j;
                 let mut card = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
@@ -1187,12 +1188,12 @@ impl Studio {
                 )
                 .value(&c.value);
                 if card.role == Role::Toggle {
-                    card.on = Some(c.value == "On");
+                    card.on = Some(c.value == say("On"));
                 }
                 card.steps = true;
                 // It says its name and its value first.
                 let all = crate::workspace::said(v, a);
-                let own = all.strip_prefix(&format!("{}: {}. ", c.label, c.value));
+                let own = all.strip_prefix(&told!("{label}: {value}. ", label = c.label, value = c.value));
                 card.about = own.unwrap_or_default().into();
                 card
             }
@@ -1218,7 +1219,7 @@ impl Studio {
                     }
                     takes::Part::Alone(..) => {
                         let on = self.live.lanes.alone == Some((i, j, k));
-                        let name = format!("Hear take {} alone", k + 1);
+                        let name = told!("Hear take {number} alone", number = k + 1);
                         Card::new(Role::Toggle, name, vec![self.page_room(), beside(t, k)?]).on(on)
                     }
                     _ => {
@@ -1236,7 +1237,7 @@ impl Studio {
         use modulation::Part as S;
         let said = say::name(&crate::workspace::said(v, a));
         let row = || {
-            let name = format!("Modulators of {}", self.sway_name());
+            let name = told!("Modulators of {sway_name}", sway_name = self.sway_name());
             vec![self.page_room(), room("modulators", Role::List, name)]
         };
         let line = |id: u16| self.sway_lines().into_iter().find(|l| l.id == id);
@@ -1251,11 +1252,11 @@ impl Studio {
             S::Chip(id) => {
                 let c = self.sway_chips().into_iter().find(|c| c.id == id)?;
                 let off = if c.on { "" } else { ", off" };
-                Card::new(Role::ListItem, format!("{}{off}", c.title), row()).chosen(c.chosen)
+                Card::new(Role::ListItem, told!("{title}{off}", title = c.title, off), row()).chosen(c.chosen)
             }
             S::Handle(id) => {
                 let c = self.sway_chips().into_iter().find(|c| c.id == id)?;
-                strip(format!("Assign {}", c.title)).on(c.assigning)
+                strip(told!("Assign {title}", title = c.title)).on(c.assigning)
             }
             S::Home | S::Scroll(_) | S::Add | S::Kind | S::Open => strip(said),
             S::Line(id) => Card::new(Role::Button, "Choose this route", route(id)),
@@ -1291,7 +1292,7 @@ impl Studio {
                 };
                 let deep = match r.depth {
                     0 => String::new(),
-                    n => format!("level {}", n + 1),
+                    n => told!("level {number}", number = n + 1),
                 };
                 let name = say::list([r.name.as_str(), &r.note, state, &deep]);
                 let mut c = Card::new(Role::TreeItem, name, list());
@@ -1342,9 +1343,9 @@ impl Studio {
                     C::Shape => p.shape.clone(),
                     C::Bend => p.bend.clone(),
                     C::Value => p.value.clone(),
-                    C::Mode => envelope::MODES[p.mode].to_string(),
+                    C::Mode => say(envelope::MODES[p.mode]).to_string(),
                     C::Learn => p.learn.clone(),
-                    C::Kind => p.kind.map_or(String::new(), |k| k.name().into()),
+                    C::Kind => p.kind.map_or(String::new(), |k| say(k.name()).into()),
                     C::Range => p.random.clone(),
                     C::Add | C::Remove | C::Scale | C::Flatten | C::Dice | C::Graph => String::new(),
                 };
@@ -1379,7 +1380,7 @@ impl Studio {
             A::Flag(i) => {
                 let f = s.cues.get(i)?;
                 let list = room("markers", Role::List, "Markers");
-                let name = format!("{}, {}", f.name, say::frame(s, f.frame));
+                let name = told!("{name}, {what}", name = f.name, what = say::frame(s, f.frame));
                 Card::new(Role::ListItem, name, vec![list])
                     .chosen(self.arrange.flag == Some(f.frame))
             }
@@ -1391,7 +1392,7 @@ impl Studio {
                 };
                 let f = s.folders.get(k)?;
                 let rooms = vec![room("tracks", Role::List, "Tracks")];
-                let mut c = Card::new(Role::ListItem, format!("{}, folder", f.name), rooms);
+                let mut c = Card::new(Role::ListItem, told!("{name}, folder", name = f.name), rooms);
                 c.folded = Some(f.folded);
                 c.chosen(self.arrange.folder == Some(f.id))
             }
@@ -1415,7 +1416,7 @@ impl Studio {
                 takes::Part::Alone(i, j, k) => {
                     let t = s.tracks.get(i)?.lane.clips.get(j)?.takes.as_ref()?;
                     let on = self.arrange.lanes_of.alone == Some((i, j, k));
-                    let name = format!("Hear take {} alone", k + 1);
+                    let name = told!("Hear take {number} alone", number = k + 1);
                     Card::new(Role::Toggle, name, vec![beside(t, k)?]).on(on)
                 }
             },
@@ -1428,19 +1429,19 @@ impl Studio {
         use strands::Part as P;
         let l = &self.arrange.strands;
         let of = |o: Owner| {
-            let name = format!("Automation lanes of {}", self.strand_owner(o));
+            let name = told!("Automation lanes of {strand_owner}", strand_owner = self.strand_owner(o));
             vec![room(format!("lanes {o:?}"), Role::Panel, name)]
         };
         let lane = |n: u16| {
             let p = &l.seen.get(n as usize)?.place;
             let (group, name) = self.strand_name(p.owner, &p.param);
             let mut rooms = of(p.owner);
-            let key = format!("lane {:?} {:?}", p.owner, p.param);
-            let name = format!("{group}, {name}, automation lane");
+            let key = format!("lane {owner:?} {param:?}", owner = p.owner, param = p.param);
+            let name = told!("{group}, {name}, automation lane", group, name);
             rooms.push(room(key, Role::Panel, name));
             Some(rooms)
         };
-        let own = |name: &str, rooms: Vec<Room>| Card::new(Role::Button, name, rooms);
+        let own = |name: &'static str, rooms: Vec<Room>| Card::new(Role::Button, name, rooms);
         Some(match part {
             P::Open(o) => own("Automation lanes", of(o)),
             P::Add(o) => own("Find a setting", of(o)),
@@ -1458,14 +1459,14 @@ impl Studio {
             P::Rule(n) => {
                 let p = &l.seen.get(n as usize)?.place;
                 let rule = self.strand_rule_name(p.owner, &p.param).0;
-                own(&format!("When clips move: {rule}"), lane(n)?)
+                Card::new(Role::Button, told!("When clips move: {rule}", rule), lane(n)?)
             }
             P::Tool(t) => {
                 let rooms = vec![room("lane tools", Role::Panel, "Lane tools")];
                 own(t.name(), rooms).on(self.strand_hand_tool() == t)
             }
             P::Do(_) | P::Turn(_) | P::Used | P::Last | P::Every => {
-                own(&said, vec![room("lane tools", Role::Panel, "Lane tools")])
+                Card::new(Role::Button, &said, vec![room("lane tools", Role::Panel, "Lane tools")])
             }
             // The list of settings is told as a whole.
             P::Pick(_) | P::List => return None,
@@ -1508,14 +1509,14 @@ fn help_key(k: help::Key) -> Option<&'static str> {
 /// Where the marks and the key of a take are, so that its lane is one item of
 /// the list and not three.
 fn beside(t: &session::takes::Takes, k: usize) -> Option<Room> {
-    let name = format!("Controls of {}", t.takes.get(k)?.name);
+    let name = told!("Controls of {name}", name = t.takes.get(k)?.name);
     Some(room(format!("take head {k}"), Role::Panel, name))
 }
 /// The marks of a take, as a value that goes up and down.
 fn mark_card(t: &session::takes::Takes, k: usize, rooms: Vec<Room>) -> Option<Card> {
     let take = t.takes.get(k)?;
     let text = looper::rounds::marks_text(take.mark);
-    let mut c = Card::new(Role::Spin, format!("Marks of {}", take.name), rooms);
+    let mut c = Card::new(Role::Spin, told!("Marks of {name}", name = take.name), rooms);
     c = c.value(&text);
     c.steps = true;
     Some(c)

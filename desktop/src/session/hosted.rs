@@ -301,7 +301,7 @@ impl Session {
                 let at = self.routing.index(id).context(GONE)?;
                 &mut self.routing.buses[at].effects
             }
-            Owner::Slot(..) => anyhow::bail!(GONE),
+            Owner::Slot(..) => bail!(GONE),
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let l = self.tracks[i].lane.within_mut(seat.way.path());
                 let l = l.context(GONE)?;
@@ -532,13 +532,13 @@ pub fn insert(
         Owner::Bus(id) => {
             ensure!(
                 role == Role::Effect,
-                "A bus takes effects only. Put {} on a track with notes",
-                plugin.name()
+                "A bus takes effects only. Put {plugin} on a track with notes",
+                plugin = plugin.name()
             );
             let at = s.routing.index(id).context("Choose a bus")?;
             &mut s.routing.buses[at].effects
         }
-        Owner::Slot(..) => anyhow::bail!("Choose a track"),
+        Owner::Slot(..) => bail!("Choose a track"),
         Owner::Track(i) | Owner::Clip(i, _) => {
             let t = s.tracks.get_mut(i).context("Choose a track")?;
             let midi = t.sequence().is_ok();
@@ -555,8 +555,8 @@ pub fn insert(
                 }
                 ensure!(
                     l.players.len() < MAX_PLAYERS,
-                    "Up to {MAX_PLAYERS} note effects in front of an instrument"
-                );
+                    "Up to {MAX_PLAYERS} note effects in front of an instrument",
+                    MAX_PLAYERS);
                 l.players.push(Player {
                     plugin,
                     on: true,

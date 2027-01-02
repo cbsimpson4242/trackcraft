@@ -25,6 +25,15 @@ const FIELD: [Spec; FIELDS] = [
     percent("chance", (0, 100), 100),
 ];
 
+// What the parts of a step, a stroke and a row are called.
+const _: [&str; 11] = crate::texts![
+    "way", "strings", "speed", "velocity", "gate", "pitch", "chance", "skipped", "on", "repeats", "tie",
+];
+const _: [&str; 10] = crate::texts![
+    "Row {n} mute", "Row {n} plays", "Row {n} key", "Row {n} moved by", "Row {n} steps", "Row {n} rate",
+    "Row {n} direction", "Row {n} swing", "Row {n} seed", "Row {n} channel",
+];
+
 /// What moves in a device: one of its settings, a part of a step of its
 /// pattern, or a setting of a module of its patch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,14 +92,14 @@ impl Device {
     pub fn setting_name(&self, param: u16) -> Option<String> {
         let (spec, step) = self.setting(param)?;
         if let Some((row, step, _)) = rows::named(param) {
-            return Some(format!("Row {} step {} {}", row + 1, step + 1, spec.name));
+            return Some(told!("Row {row} step {step} {name}", row = row + 1, step = step + 1, name = spec.name));
         }
         if let Some((stroke, _)) = strokes::named(param) {
-            return Some(format!("Stroke {} {}", stroke + 1, spec.name));
+            return Some(told!("Stroke {stroke} {name}", stroke = stroke + 1, name = spec.name));
         }
         Some(match step {
-            Some(n) => format!("Step {} {}", n + 1, spec.name),
-            None => spec.name.into(),
+            Some(n) => told!("Step {number} {name}", number = n + 1, name = spec.name),
+            None => say(spec.name).into(),
         })
     }
     /// Every address, in order.

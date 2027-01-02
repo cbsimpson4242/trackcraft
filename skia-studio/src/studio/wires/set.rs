@@ -13,12 +13,12 @@ const STEP: i64 = 100;
 const DEFAULT: &str = "default";
 
 fn millis(ms: f64) -> String {
-    format!("{ms:.1} ms")
+    told!("{ms:.1} ms", ms)
 }
-fn title(device: &str) -> &str {
+fn title(device: &str) -> lang::Name<'_> {
     match device {
-        DEFAULT => "Default",
-        name => name,
+        DEFAULT => lang::Name::Word("Default"),
+        name => lang::Name::Own(name),
     }
 }
 
@@ -28,12 +28,12 @@ impl Studio {
         self.panel.io.system == Kind::Joint
     }
     /// What the device is called where there is room for one name.
-    pub(in crate::studio) fn device_title(&self, input: bool) -> &str {
+    pub(in crate::studio) fn device_title(&self, input: bool) -> lang::Name<'_> {
         let io = &self.panel.io;
         let name = if input { &io.input } else { &io.output };
         match io.system {
-            Kind::Joint => "Several devices",
-            _ => name.as_deref().unwrap_or("Default"),
+            Kind::Joint => lang::Name::Word("Several devices"),
+            _ => lang::Name::or(name.as_deref().unwrap_or_default(), "Default"),
         }
     }
     fn set_at(&self) -> usize {
@@ -55,13 +55,13 @@ impl Studio {
             Some(_) => "Closed",
         };
         let way = match (p.outs, p.ins) {
-            (o, 0) => format!("{o} out"),
-            (0, i) => format!("{i} in"),
-            (o, i) => format!("{o} out, {i} in"),
+            (o, 0) => told!("{o} out", o),
+            (0, i) => told!("{i} in", i),
+            (o, i) => told!("{o} out, {i} in", o, i),
         };
         match runs {
             "" => way,
-            runs => format!("{runs} • {way}"),
+            runs => told!("{runs} • {way}", runs, way),
         }
     }
     /// Why a control is not on the page, for the command palette.
@@ -77,7 +77,7 @@ impl Studio {
         let g = "The set";
         let used = self.set_used();
         all.push(tool(g, "Use it", on(used), used));
-        let count = format!("{} of {}", io.parts.len(), joint::MOST);
+        let count = told!("{parts} of {what}", parts = io.parts.len(), what = joint::MOST);
         all.push(tool(g, "Add a device", count, false));
         if io.parts.is_empty() {
             all.push(tool(LIST, "None", "–", false));
@@ -111,15 +111,15 @@ impl Studio {
         all.push(tool(g, "Latency out", late(out), false));
         all.push(tool(g, "Latency in", late(inn), false));
         let ways = || out.into_iter().chain(inn);
-        let drift = out.or(inn).map(|w| format!("{:+.0} ppm", w.drift));
+        let drift = out.or(inn).map(|w| told!("{drift:+.0} ppm", drift = w.drift));
         all.push(tool(g, "Its clock", drift.unwrap_or_else(none), false));
         let follows = told.filter(|t| !t.leads && t.lost.is_none());
         let off = follows.filter(|_| ways().next().is_some()).map(|_| {
             let most = |f: fn(&joint::Way) -> f64| ways().map(|w| f(&w).abs()).fold(0., f64::max);
-            format!(
-                "{:.2} ms • most {:.2}",
-                most(|w| w.off),
-                most(|w| w.worst)
+            told!(
+                "{most:.2} ms • most {most2:.2}",
+                most = most(|w| w.off),
+                most2 = most(|w| w.worst)
             )
         });
         all.push(tool(g, "Off the clock", off.unwrap_or_else(none), false));
@@ -137,8 +137,8 @@ impl Studio {
         joint::sane(&mut parts);
         ensure!(
             parts.len() == count,
-            "A set has at most {} channels each way, and a device needs at least one",
-            audio::io::ports::MOST
+            "A set has at most {what} channels each way, and a device needs at least one",
+            what = audio::io::ports::MOST
         );
         self.panel.io.parts = parts;
         if self.set_used() {
@@ -166,7 +166,7 @@ impl Studio {
         let mut all = vec![DEFAULT.to_string()];
         let (outs, ins) = (self.wires.shelf.names(false), self.wires.shelf.names(true));
         if let (Err(e), Err(_)) = (&outs, &ins) {
-            anyhow::bail!("The devices cannot be listed: {e:#}");
+            bail!("The devices cannot be listed: {e:#}", e);
         }
         for name in outs.into_iter().chain(ins).flatten() {
             if !all.contains(&name) {
@@ -203,8 +203,8 @@ impl Studio {
         self.set_begin()
     }
     pub(super) fn set_said(&self) -> String {
-        let names: Vec<&str> = self.panel.io.parts.iter().map(|p| title(&p.device)).collect();
-        format!("Used as one device: {}", names.join(", "))
+        let names: Vec<&str> = self.panel.io.parts.iter().map(|p| title(&p.device).text()).collect();
+        told!("Used as one device: {names}", names = names.join(", "))
     }
     pub(super) fn set_tool(&mut self, group: &str, label: &str, d: i32) -> Result<()> {
         let at = self.set_at();
@@ -221,27 +221,27 @@ impl Studio {
                     return self.set_out();
                 }
                 self.wires.card = k;
-                self.status = format!("{label} chosen   •   What it does is on the right");
+                self.status = said!("{label} chosen   •   What it does is on the right", label = known(label));
             }
             (_, "Use it") => {
                 self.idle()?;
                 if self.set_used() {
                     self.panel.io.system = Kind::Direct;
                     self.device_changed();
-                    self.status = "One device again   •   The set is kept".into();
+                    self.status = say("One device again   •   The set is kept").into();
                 } else {
                     self.set_begin()?;
                     self.panel.io.system = Kind::Joint;
                     self.device_changed();
-                    self.status = self.set_said();
+                    self.status = self.set_said().into();
                 }
             }
             (_, "Add a device") => {
                 let have = &self.panel.io.parts;
                 ensure!(
                     have.len() < joint::MOST,
-                    "A set has at most {} devices",
-                    joint::MOST
+                    "A set has at most {what} devices",
+                    what = joint::MOST
                 );
                 let mut all = self.set_shelf()?;
                 all.retain(|n| !have.iter().any(|p| p.device == *n));
@@ -249,13 +249,13 @@ impl Studio {
                 let next = all.iter().find(|n| *n != DEFAULT).or(all.first());
                 let next = next.context("Every device is in the set already")?;
                 let part = self.set_part(next);
-                let said = format!("{} added   •   Which one chooses another", title(next));
+                let said = told!("{what} added   •   Which one chooses another", what = title(next));
                 self.set_change(|all| {
                     all.push(part);
                     Ok(())
                 })?;
                 self.wires.card = self.panel.io.parts.len() - 1;
-                self.status = said;
+                self.status = said.into();
             }
             (_, "Which one") => {
                 let mut all = self.set_shelf()?;
@@ -275,7 +275,7 @@ impl Studio {
                     Ok(())
                 })?;
                 let p = &self.panel.io.parts[at];
-                self.status = format!("{}   •   {}", title(&p.device), self.set_state(p));
+                self.status = said!("{what}   •   {set_state}", what = title(&p.device), set_state = self.set_state(p));
             }
             (_, "Gives the clock") => {
                 let p = self.panel.io.parts.get(at);
@@ -285,9 +285,9 @@ impl Studio {
                     all.iter_mut().enumerate().for_each(|(i, p)| p.clock = i == at);
                     Ok(())
                 })?;
-                self.status = format!(
-                    "{} gives the clock, and the others follow it",
-                    title(&name)
+                self.status = said!(
+                    "{what} gives the clock, and the others follow it",
+                    what = title(&name)
                 );
             }
             (_, "Its outputs" | "Its inputs") => {
@@ -304,7 +304,7 @@ impl Studio {
                 })?;
                 let p = &self.panel.io.parts[at];
                 let n = if input { p.ins } else { p.outs };
-                self.status = format!("{}   •   {label}: {n} of {most}", title(&name));
+                self.status = said!("{what}   •   {label}: {n} of {most}", what = title(&name), label = known(label), n, most);
             }
             (_, "Added delay") => {
                 self.set_change(|all| {
@@ -314,28 +314,28 @@ impl Studio {
                     Ok(())
                 })?;
                 let extra = self.panel.io.parts[at].extra;
-                self.status = format!(
-                    "{}   •   Its inputs are taken {} earlier",
-                    title(&name),
-                    millis(extra as f64 * 1e-3)
+                self.status = said!(
+                    "{what}   •   Its inputs are taken {millis} earlier",
+                    what = title(&name),
+                    millis = millis(extra as f64 * 1e-3)
                 );
             }
             (_, "Take it out") => return self.set_out(),
             (_, "Its state") => {
                 let told = self.set_told(&name);
                 self.status = match told.map(|t| (&t.lost, t.leads)) {
-                    None => "Switch the set on to see how it runs".into(),
+                    None => say("Switch the set on to see how it runs").into(),
                     Some((Some(why), _)) => {
-                        format!("{} is not there: {why}. It is looked for", title(&name))
+                        said!("{what} is not there: {why}. It is looked for", what = title(&name), why)
                     }
-                    Some((None, true)) => format!("{} gives the clock", title(&name)),
-                    Some((None, false)) => format!("{} follows the clock", title(&name)),
+                    Some((None, true)) => said!("{what} gives the clock", what = title(&name)),
+                    Some((None, false)) => said!("{what} follows the clock", what = title(&name)),
                 };
             }
             _ => {
                 let mut all = self.panel.tools.iter();
                 let t = all.find(|t| t.group == group && t.label == label);
-                self.status = t.map_or(String::new(), |t| format!("{label}   •   {}", t.value));
+                self.status = t.map_or(String::new(), |t| told!("{label}   •   {value}", label = t.label, value = t.value)).into();
             }
         }
         Ok(())
@@ -349,7 +349,7 @@ impl Studio {
             Ok(())
         })?;
         self.wires.card = at.min(self.panel.io.parts.len().saturating_sub(1));
-        self.status = format!("{name} is in the set no longer");
+        self.status = said!("{name} is in the set no longer", name);
         Ok(())
     }
     /// The device whose input the test signal came back on makes up for what it
@@ -370,10 +370,10 @@ impl Studio {
             Ok(())
         })?;
         let p = &self.panel.io.parts[n];
-        self.status = format!(
-            "{}: {} are made up for from now on",
-            title(&p.device),
-            millis(p.extra as f64 * 1e-3)
+        self.status = said!(
+            "{what}: {millis} are made up for from now on",
+            what = title(&p.device),
+            millis = millis(p.extra as f64 * 1e-3)
         );
         Ok(())
     }

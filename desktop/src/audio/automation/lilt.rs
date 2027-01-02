@@ -5,6 +5,7 @@
 //! Nothing reads these curves while it sounds. Whoever works out notes asks
 //! where a setting is at a frame of the song, without the soft steps that a
 //! level gets, because a step in the middle of a bar means the note there.
+use crate::lang::say;
 use super::*;
 use crate::session::notefx::Groove;
 
@@ -60,8 +61,8 @@ impl Beat {
             Self::Phase => "Accent phase",
         };
         Info {
-            group: "Groove".into(),
-            name: name.into(),
+            group: say("Groove").into(),
+            name: say(name).into(),
             scale: self.scale(),
         }
     }

@@ -211,7 +211,7 @@ pub struct Page {
 impl Page {
     pub fn show(&self, norm: f32) -> String {
         self.scale
-            .map_or_else(|| format!("{:.0}%", norm * 100.), |s| s.show(norm))
+            .map_or_else(|| told!("{norm:.0}%", norm = norm * 100.), |s| s.show(norm))
     }
 }
 
@@ -571,7 +571,7 @@ impl Studio {
             .context("This control has no parameter to automate")?
             .label();
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         if self.tab != Tab::Tools(10) {
             self.action(Action::Tab(Tab::Tools(10)))?;
@@ -603,7 +603,7 @@ impl Studio {
             self.curve_lane(|s| auto::store(s, owner, &param, vec![]))?;
         }
         self.curve_select(param);
-        self.status = format!("{name}   •   Click the graph or press N to add a point");
+        self.status = said!("{name}   •   Click the graph or press N to add a point", name);
         Ok(())
     }
     /// The parameter of the control with the focus, or of the point of a graph
@@ -980,13 +980,13 @@ impl Studio {
             Some(Grab::Hand) => self.let_go(),
             _ if d.changed && self.on_tempo() => match self.tempo_drop() {
                 Ok(()) => self.curve_says(),
-                Err(e) => self.status = format!("{e:#}"),
+                Err(e) => self.status = said!("{e:#}", e),
             },
             _ if d.changed => {
                 self.curve_commit(d.base);
                 match self.curve_settle() {
                     Ok(()) => self.curve_says(),
-                    Err(e) => self.status = format!("{e:#}"),
+                    Err(e) => self.status = said!("{e:#}", e),
                 }
             }
             _ => self.curve_says(),
@@ -1001,20 +1001,20 @@ impl Studio {
         self.status = match (picked.next(), chosen.len()) {
             (Some(p), 1) => {
                 let i = points.iter().position(|q| q.at == p.at).unwrap_or(0);
-                format!(
-                    "Point {} of {}   •   {}{}   •   {:.3} s",
-                    i + 1,
-                    points.len(),
-                    show(p.value),
-                    match p.spread() {
+                said!(
+                    "Point {number} of {points}   •   {show}{what}   •   {with:.3} s",
+                    number = i + 1,
+                    points = points.len(),
+                    show = show(p.value),
+                    what = match p.spread() {
                         0. => String::new(),
-                        s => format!(" {}", super::dice::show(s)),
+                        s => told!(" {what}", what = super::dice::show(s)),
                     },
-                    p.at as f64 / RATE as f64
+                    with = p.at as f64 / RATE as f64
                 )
             }
-            (Some(_), n) => format!("{n} of {} points selected", points.len()),
-            _ => format!("{} points", points.len()),
+            (Some(_), n) => said!("{n} of {points} points selected", n, points = points.len()),
+            _ => said!("{points} points", points = points.len()),
         };
     }
 
@@ -1134,7 +1134,7 @@ impl Studio {
                     ..*p
                 });
                 self.curve_edit(Some(k), all)?;
-                self.status = format!("Values spread by {:.0}%", by * 100.);
+                self.status = said!("Values spread by {by:.0}%", by = by * 100.);
             }
             Key::Stretch(d) => {
                 let by = if d > 0 { 1.1 } else { 1. / 1.1 };
@@ -1152,7 +1152,7 @@ impl Studio {
                 });
                 self.curve_edit(Some(k), all)?;
                 self.curve_pick(times);
-                self.status = format!("Times stretched by {:.0}%", by * 100.);
+                self.status = said!("Times stretched by {by:.0}%", by = by * 100.);
             }
             Key::Bend(d) => return self.curve_bend(Some(k), d as f32 * 0.05),
             Key::Range(d) => return self.curve_range_step(d),
@@ -1195,7 +1195,7 @@ impl Studio {
                 all.retain(|p| !chosen.contains(&p.at));
                 self.curve_edit(None, all)?;
                 self.envelope.selected.clear();
-                self.status = format!("{} points removed", chosen.len());
+                self.status = said!("{chosen} points removed", chosen = chosen.len());
             }
             Key::All => {
                 self.envelope.selected = self.curve_points().iter().map(|p| p.at).collect();
@@ -1215,9 +1215,9 @@ impl Studio {
                 if k == Key::Cut {
                     self.curve_key(Key::Delete, false)?;
                 }
-                self.status = format!(
-                    "{} points copied   •   Ctrl+V pastes at the playhead",
-                    chosen.len()
+                self.status = said!(
+                    "{chosen} points copied   •   Ctrl+V pastes at the playhead",
+                    chosen = chosen.len()
                 );
             }
             Key::Paste => {
@@ -1254,10 +1254,10 @@ impl Studio {
             Key::Escape => {
                 self.envelope.selected.clear();
                 self.envelope.focus = None;
-                self.status = "Nothing selected".into();
+                self.status = say("Nothing selected").into();
             }
             Key::Choose => self.finder_open(),
-            Key::Scroll(_) if self.curve_slot().is_some() => anyhow::bail!(WHOLE),
+            Key::Scroll(_) if self.curve_slot().is_some() => bail!(WHOLE),
             Key::Scroll(d) => {
                 let action = if d > 0 { Next } else { Previous };
                 return self.action(action);
@@ -1442,7 +1442,7 @@ impl Studio {
             }
         }
         self.curve_edit(key, all)?;
-        self.status = format!("Curve {:+.0}%", amount * 100.);
+        self.status = said!("Curve {amount:+.0}%", amount = amount * 100.);
         Ok(())
     }
 
@@ -1500,14 +1500,14 @@ impl Studio {
                     all.truncate(1);
                     self.curve_edit(None, all)?;
                     self.envelope.selected.clear();
-                    self.status = "One tempo from start to end   •   Ctrl+Z to undo".into();
+                    self.status = say("One tempo from start to end   •   Ctrl+Z to undo").into();
                     return Ok(());
                 }
                 if auto::points(&self.now.session, owner, &param).is_some_and(|p| p.is_empty())
                     && param.envelope()
                     && matches!(owner, Owner::Track(_))
                 {
-                    anyhow::bail!("This curve is always there. It has no points");
+                    bail!("This curve is always there. It has no points");
                 }
                 let lanes = self.curve_lanes();
                 let at = lanes.iter().position(|p| *p == param).unwrap_or(0);
@@ -1519,7 +1519,7 @@ impl Studio {
                     self.curve_select(lanes[at.saturating_sub(1)].clone());
                 }
                 self.envelope.selected.clear();
-                self.status = "Curve removed   •   Ctrl+Z to undo".into();
+                self.status = say("Curve removed   •   Ctrl+Z to undo").into();
             }
             Control::Shape => {
                 let steps = self.curve_scale().is_some_and(|s| s.steps() > 0);
@@ -1632,7 +1632,7 @@ impl Studio {
             at: 0,
         });
         self.status =
-            "Type to filter   •   Up and Down choose   •   Enter adds   •   Esc closes".into();
+            say("Type to filter   •   Up and Down choose   •   Enter adds   •   Esc closes").into();
     }
     /// Parameters of the shown track or bus that fit the filter.
     fn finder_list(&self, filter: &str) -> Vec<(Param, auto::Info)> {
@@ -1653,7 +1653,7 @@ impl Studio {
             // Nothing of the whole project is in a clip.
             .filter(|p| !(p.project() && matches!(owner, Owner::Slot(..))))
             .filter_map(|p| Some((auto::info(s, owner, &p)?, p)))
-            .filter(|(i, _)| matches(filter, &format!("{} {}", i.group, i.name)))
+            .filter(|(i, _)| matches(filter, &told!("{group} {name}", group = i.group, name = i.name)))
             .map(|(i, p)| (p, i))
             .collect()
     }
@@ -1683,7 +1683,7 @@ impl Studio {
         match k {
             Key::Escape => {
                 self.envelope.finder = None;
-                self.status = "Nothing added".into();
+                self.status = say("Nothing added").into();
                 return Ok(());
             }
             Key::Adjust(_) => {
@@ -1790,26 +1790,26 @@ impl Studio {
         page.bus = matches!(owner, Owner::Bus(_) | Owner::Slot(Rail::Bus(_), _));
         page.whole = self.curve_whole();
         page.owner = match owner {
-            Owner::Track(i) => format!("Track {}   {}", i + 1, s.tracks[i].lane.name),
+            Owner::Track(i) => told!("Track {number}   {name}", number = i + 1, name = s.tracks[i].lane.name),
             Owner::Clip(i, j) => {
                 let l = &s.tracks[i].lane;
                 if let Some(c) = l.clips.get(j) {
                     page.clip = Some((c.start, c.end()));
                 }
-                format!("Clip {} of {}   {}", j + 1, l.clips.len(), l.name)
+                told!("Clip {number} of {clips}   {name}", number = j + 1, clips = l.clips.len(), name = l.name)
             }
-            Owner::Slot(rail, j) => format!("Slot {}   {}", j + 1, self.rail_name(rail)),
-            Owner::PROJECT if self.on_tempo() => "Song".into(),
+            Owner::Slot(rail, j) => told!("Slot {number}   {rail_name}", number = j + 1, rail_name = self.rail_name(rail)),
+            Owner::PROJECT if self.on_tempo() => say("Song").into(),
             Owner::PROJECT if matches!(self.curve_param(), Some(Param::Global(_))) => {
-                "Project knobs".into()
+                say("Project knobs").into()
             }
             Owner::PROJECT if matches!(self.curve_param(), Some(Param::Groove(_))) => {
-                "Groove of the song".into()
+                say("Groove of the song").into()
             }
-            Owner::PROJECT => "Master   crossfader and cue".into(),
+            Owner::PROJECT => say("Master   crossfader and cue").into(),
             Owner::Bus(id) => {
-                let name = s.routing.bus(id).map_or("", |b| b.name.as_str());
-                format!("Bus   {name}")
+                let name = s.routing.bus(id).map_or(String::new(), |b| b.name.clone());
+                told!("Bus   {name}", name)
             }
         };
         let lanes = self.curve_lanes();
@@ -1826,7 +1826,7 @@ impl Studio {
             page.rows.push(Row {
                 value: info
                     .as_ref()
-                    .map_or("Missing".into(), |i| i.scale.show(value)),
+                    .map_or(say("Missing").into(), |i| i.scale.show(value)),
                 points: match stored {
                     Some(c) => c.points.len(),
                     None => auto::points(s, owner, p).map_or(0, |p| p.len()),
@@ -1869,7 +1869,7 @@ impl Studio {
             Shape::Smooth(..) => "S-shape",
         }
         .into();
-        page.bend = format!("{:+.0}%", shape.amount() * 100. + 0.);
+        page.bend = told!("{shape:+.0}%", shape = shape.amount() * 100. + 0.);
         if let Some(p) = &shown {
             page.scale = self.curve_scale();
             page.kind = p.layer();
@@ -1897,7 +1897,7 @@ impl Studio {
                 .into_iter()
                 .map(|(p, i)| Item {
                     value: match auto::fixed(s, owner, &p) {
-                        Some(_) => "Cannot move".into(),
+                        Some(_) => say("Cannot move").into(),
                         None => i.scale.show(self.curve_at(owner, &p, at)),
                     },
                     fixed: auto::fixed(s, owner, &p).is_some(),

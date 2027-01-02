@@ -62,7 +62,7 @@ fn notes(l: &Lane) -> Vec<Spot> {
 }
 fn title(name: &str, at: usize) -> String {
     match name {
-        "" => format!("Layer {}", at + 1),
+        "" => told!("Layer {at}", at = at + 1),
         name => name.into(),
     }
 }

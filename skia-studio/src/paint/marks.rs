@@ -53,12 +53,10 @@ pub fn fill(canvas: &Canvas, r: Rect) {
         Mark::Fill(on)
     });
 }
-#[track_caller]
-pub fn text(canvas: &Canvas, font: &Font, at: (f32, f32), text: &str) {
+pub fn text(canvas: &Canvas, font: &Font, at: (f32, f32), text: &str, from: From) {
     if text.trim().is_empty() {
         return;
     }
-    let from = std::panic::Location::caller();
     put(|| {
         let ink = font.measure_str(text, None).1.with_offset(at);
         Mark::Text {

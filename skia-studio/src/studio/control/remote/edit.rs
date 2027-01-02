@@ -59,7 +59,7 @@ fn change(
 }
 fn named(n: usize) -> Page {
     Page {
-        name: format!("Page {n}"),
+        name: told!("Page {n}", n),
         ..Page::default()
     }
 }
@@ -101,29 +101,29 @@ impl Studio {
         let place = self.remote_place().map(|p| p.0);
         match (self.view_level(), place) {
             (Level::Device, Some(p)) => match self.device_pages(self.now.track, p).1 {
-                Source::Own => "This device's own".into(),
+                Source::Own => say("This device's own").into(),
                 Source::Kind => {
                     let kind = self.kind_of(self.now.track, p);
-                    kind.map_or("Its kind's".into(), |k| format!("For every {}", k.name))
+                    kind.map_or(say("Its kind's").into(), |k| told!("For every {name}", name = k.name))
                 }
-                Source::Declared => "The plug-in's".into(),
-                Source::Made => "Automatic".into(),
+                Source::Declared => say("The plug-in's").into(),
+                Source::Made => say("Automatic").into(),
             },
-            (Level::Device, None) => "None".into(),
+            (Level::Device, None) => say("None").into(),
             (Level::Kind, Some(p)) => match self.kind_known(self.now.track, p) {
-                true => "Your settings".into(),
-                false => "None yet".into(),
+                true => say("Your settings").into(),
+                false => say("None yet").into(),
             },
-            (Level::Kind, None) => "None yet".into(),
+            (Level::Kind, None) => say("None yet").into(),
             (level, _) => {
                 let strip = match level {
                     Level::Project => Strip::Project,
                     _ => self.remote_strip(),
                 };
                 match self.now.session.strip_pages(strip) {
-                    [] if strip == Strip::Project => "Automatic".into(),
-                    [] => "None yet".into(),
-                    _ => "This project".into(),
+                    [] if strip == Strip::Project => say("Automatic").into(),
+                    [] => say("None yet").into(),
+                    _ => say("This project").into(),
                 }
             }
         }
@@ -153,18 +153,18 @@ impl Studio {
         }
         self.control.focus.level = level;
         let title = self.level_title(level);
-        self.status = match (self.level_pages(level).len(), level) {
+        self.status = Said::from(match (self.level_pages(level).len(), level) {
             (0, Level::Kind) => {
-                format!(
-                    "{title}   •   No pages yet. The first change starts from those of this device"
-                )
+                told!(
+                    "{title}   •   No pages yet. The first change starts from those of this device",
+                    title)
             }
-            (0, _) => format!("{title}   •   No pages yet. Add page makes the first"),
+            (0, _) => told!("{title}   •   No pages yet. Add page makes the first", title),
             (_, Level::Kind) => {
-                format!("{title}   •   Kept with your settings. Undo does not reach these pages")
+                told!("{title}   •   Kept with your settings. Undo does not reach these pages", title)
             }
-            (n, _) => format!("{title}   •   {}", arrange::count(n, "page")),
-        };
+            (n, _) => told!("{title}   •   {what}", title, what = arrange::count(n, "page")),
+        });
         Ok(())
     }
     /// Another track, folder or bus for the third level.
@@ -252,9 +252,9 @@ impl Studio {
                     .map(|lost| {
                         if lost > 0 {
                             let lost = arrange::count(lost, "place");
-                            done += &format!(
-                                "   •   {lost} left empty: only this device has the setting"
-                            );
+                            done += &told!(
+                                "   •   {lost} left empty: only this device has the setting",
+                                lost);
                         }
                     })
             }
@@ -272,7 +272,7 @@ impl Studio {
         if let Some(base) = base {
             self.commit(base);
         }
-        self.status = done;
+        self.status = done.into();
         Ok(())
     }
     /// Put a parameter on the chosen place.
@@ -287,7 +287,7 @@ impl Studio {
             let own = own && params(&self.now.session, track, place).contains(&param);
             ensure!(own, FAR);
         }
-        self.remote_edit(&format!("Remote control set to {label}"), |s, all, f| {
+        self.remote_edit(&told!("Remote control set to {label}", label), |s, all, f| {
             let slot = match target {
                 Target::Strip(strip) => s.slot_for(strip, owner, &param)?,
                 _ => Slot::new(param),
@@ -471,8 +471,8 @@ impl Studio {
     pub(in crate::studio) fn remote_tag(&mut self, text: &str) -> Result<()> {
         let tags = tags::parse(text);
         let done = match tags.is_empty() {
-            true => "The page has no tags now".to_string(),
-            false => format!("Tags of the page: {}", tags.join(", ")),
+            true => say("The page has no tags now").to_string(),
+            false => told!("Tags of the page: {tags}", tags = tags.join(", ")),
         };
         self.remote_edit(&done, |_, all, f| {
             all.get_mut(f.page).context(NO_PAGES)?.tags = tags;
@@ -490,7 +490,7 @@ impl Studio {
     /// chosen place. The same again calls it off.
     pub(in crate::studio) fn remote_catch(&mut self) -> Result<()> {
         if self.control.catch.take().is_some() {
-            self.status = "Nothing waits for a control now".into();
+            self.status = say("Nothing waits for a control now").into();
             return Ok(());
         }
         ensure!(!self.live.running, commands::LIVE);
@@ -504,11 +504,11 @@ impl Studio {
             track: self.track_here(),
             touched: self.hosted_touched(),
         });
-        self.status = format!(
-            "Knob {}   •   Click any control on any page, or press {} on it   •   {} calls it off",
-            slot + 1,
-            self.key_text("remote.take"),
-            self.key_text("remote.touch")
+        self.status = said!(
+            "Knob {slot}   •   Click any control on any page, or press {key_text} on it   •   {key_text2} calls it off",
+            slot = slot + 1,
+            key_text = self.key_text("remote.take"),
+            key_text2 = self.key_text("remote.touch")
         );
         Ok(())
     }
@@ -539,7 +539,7 @@ impl Studio {
         }
         if let Some((owner, param)) = now {
             if let Err(e) = self.remote_caught(owner, param) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
     }
@@ -556,9 +556,9 @@ impl Studio {
             }
             _ => ensure!(
                 self.track_here() == c.track,
-                "These pages are for {}. Click one of its controls, or press {} to stop",
-                c.track.1,
-                self.key_text("remote.touch")
+                "These pages are for {track}. Click one of its controls, or press {key_text} to stop",
+                track = c.track.1,
+                key_text = self.key_text("remote.touch")
             ),
         }
         self.control.focus = Focus { slot, ..focus };

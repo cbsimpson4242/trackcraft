@@ -121,11 +121,11 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     );
     let (title, side) = match column {
         Some(k) => (
-            Facet::ALL[k].name().to_string(),
-            "Enter chooses".to_string(),
+            say(Facet::ALL[k].name()).to_string(),
+            say("Enter chooses").to_string(),
         ),
-        None if b.filter.count() == 0 => ("Results".into(), "Filters: arrows".into()),
-        None => ("Results".into(), count(b.filter.count(), "filter")),
+        None if b.filter.count() == 0 => (say("Results").into(), say("Filters: arrows").into()),
+        None => (say("Results").into(), count(b.filter.count(), "filter")),
     };
     d.bezel(left + 28., cy, width - 56., 22., 4., EDGE, WELL);
     d.text(left + 37., cy + 11., 11., &title, TEXT);
@@ -185,14 +185,14 @@ pub(super) fn carried(d: &mut Draw<'_>, v: &View<'_>) {
             d.rect(h.x, h.y, 2., h.h, 0., RED);
             d.rect(h.x + h.w - 2., h.y, 2., h.h, 0., RED);
         }
-        let name = fit(d, &c.item.about.name, 11., 200.);
+        let name = fit(d, c.item.called(), 11., 200.);
         let nw = d.measure(&name, 11.) + 20.;
         let (x, y) = (d.px(c.at.0 + 12.), d.py(c.at.1 + 10.));
         d.bezel(x, y, nw, 22., 4., EDGE, RAISED);
         d.text(x + 10., y + 11., 11., &name, TEXT);
     }
 }
-fn count(n: usize, one: &str) -> String {
+fn count(n: usize, one: &'static str) -> String {
     arrange::count(n, one)
 }
 fn cover(d: &mut Draw<'_>, w: f32, h: f32) {
@@ -205,30 +205,33 @@ fn window(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.hit(Action::Library(Part::Panel), x, y, w, h);
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &str, on: bool) {
+pub(super) fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: impl Show, empty: &str, on: bool) {
+    let said = text.said();
+    let text: &str = &said;
     d.bezel(x, y, w, h, 4., if on { MID } else { EDGE }, WELL);
     let cy = y + h / 2.;
     let left = x + 10.;
     let room = w - 20.;
     // The end that is typed stays in view.
     let mut shown: &str = text;
-    while d.measure(shown, 12.) > room && !shown.is_empty() {
+    while d.measure(own(shown), 12.) > room && !shown.is_empty() {
         let next = shown.char_indices().nth(1).map_or(shown.len(), |c| c.0);
         shown = &shown[next..];
     }
     if text.is_empty() {
-        let empty = fit(d, empty, 12., room - 4.);
+        let empty = fit(d, known(empty), 12., room - 4.);
         d.text(left + 4., cy, 12., &empty, DIM);
     } else {
-        d.text(left, cy, 12., shown, TEXT);
+        d.text(left, cy, 12., own(shown), TEXT);
     }
     if on {
-        let end = d.px(left + d.measure(shown, 12.) + 1.);
+        let end = d.px(left + d.measure(own(shown), 12.) + 1.);
         d.caret(end, cy - 8., 16.);
     }
 }
 #[allow(clippy::too_many_arguments)]
-fn small(d: &mut Draw<'_>, v: &View<'_>, k: Key, x: f32, y: f32, w: f32, label: &str, lit: bool) {
+fn small(d: &mut Draw<'_>, v: &View<'_>, k: Key, x: f32, y: f32, w: f32, label: impl Show, lit: bool) {
+    let label = &label.said();
     let a = Action::Library(Part::Do(k));
     key(d, x, y, w, 19., lit, LIT, heat(v, a));
     d.center(
@@ -276,12 +279,12 @@ fn summary(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     let mut text = b.total();
     if b.busy() {
         let files = b.found.as_ref().map_or(0, |f| f.from.files);
-        text = format!("{text}, reading {}", count(files, "file"));
+        text = told!("{text}, reading {count}", text, count = count(files, "file"));
     }
     if !b.marked.is_empty() {
-        text = format!("{} marked", b.marked.len());
+        text = told!("{marked} marked", marked = b.marked.len());
     }
-    let label = format!("Sort: {}", b.order.name());
+    let label = told!("Sort: {order}", order = b.order.name());
     let widest = Order::ALL.iter().map(|o| d.measure(o.name(), 10.));
     let kw = widest.fold(0., f32::max) + d.measure("Sort: ", 10.) + 16.;
     let text = fit(d, &text, 11., w - kw - 10.);
@@ -340,7 +343,7 @@ fn values(
         let cy = ry + (line - 1.) / 2.;
         let number = count.to_string();
         d.right(x + room - 4., cy, 9., &number, DIM);
-        let name = fit(d, name, size, room - 16. - d.measure(&number, 9.));
+        let name = fit(d, lang::known(name), size, room - 16. - d.measure(&number, 9.));
         let ink = match (on, *count) {
             (true, _) => TEXT,
             (_, 0) => DIM,
@@ -351,7 +354,7 @@ fn values(
     }
     if all.is_empty() {
         // Beside the help, the columns are narrow.
-        let fits = |t: &&str| d.measure(t, 10.) <= w - 11.;
+        let fits = |t: &&'static str| d.measure(t, 10.) <= w - 11.;
         let word = ["Nothing yet", "None"].into_iter().find(fits);
         d.text(x + 7., y + line / 2., 10., word.unwrap_or("-"), DIM);
     }
@@ -397,24 +400,26 @@ fn hue_of(what: What) -> u32 {
 }
 fn round(x: f64) -> String {
     let x = (x * 100.).round() / 100.;
-    format!("{x}")
+    told!("{x}", x)
 }
 /// What matters about a result of this kind.
 pub fn facts(i: &Item) -> String {
-    let mut out = vec![i.what.name().to_string()];
+    let mut out = vec![say(i.what.name()).to_string()];
     let a = &i.about;
     if !a.category.is_empty() {
-        out.push(a.category.clone());
+        out.push(lang::known(&a.category).words().into());
     }
     let f = &i.facts;
     if i.what == What::Sample && f.seconds > 0. {
-        out.push(format!("{:.2} s", f.seconds));
+        out.push(told!("{seconds:.2} s", seconds = f.seconds));
     }
     if f.beats > 0. {
         let beats = round(f.beats);
-        out.push(format!(
-            "{beats} beat{}",
-            if beats == "1" { "" } else { "s" }
+        out.push(counted!(
+            lang::whole(f.beats),
+            "{beats} beat",
+            "{beats} beats",
+            beats
         ));
     }
     if f.notes > 0 {
@@ -424,18 +429,18 @@ pub fn facts(i: &Item) -> String {
         out.push(count(f.samples as usize, "sample"));
     }
     if a.tempo > 0. {
-        out.push(format!("{} BPM", round(a.tempo as f64)));
+        out.push(told!("{what} BPM", what = round(a.tempo as f64)));
     }
     if !a.key.is_empty() {
         out.push(a.key.clone());
     }
     if let Some(s) = &i.sound {
         out.push(match s.channels {
-            1 => "Mono".into(),
-            2 => "Stereo".into(),
-            n => format!("{n} channels"),
+            1 => say("Mono").into(),
+            2 => say("Stereo").into(),
+            n => told!("{n} channels", n),
         });
-        out.push(format!("{} kHz", round(s.rate as f64 / 1000.)));
+        out.push(told!("{what} kHz", what = round(s.rate as f64 / 1000.)));
     }
     let named = |d: &&String| **d != a.name;
     out.extend(i.devices.iter().filter(named).take(2).cloned());
@@ -515,11 +520,11 @@ fn results(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), shown: us
             d.hit(l, bx, ry, kw, 22.);
             stars += kw + 6.;
         }
-        let name = fit(d, &i.about.name, 12., room - 52. - stars);
+        let name = fit(d, i.called(), 12., room - 52. - stars);
         d.text(x + 23., ry + 11., 12., &name, ink);
         // Words as well as a colour say that it cannot be used.
         let (text, ink) = match &i.trouble {
-            Some(why) => (why.clone(), HOT),
+            Some(why) => (lang::known(why).words().into(), HOT),
             None => (facts(i), MID),
         };
         let text = fit(d, &text, 10., room - 32.);
@@ -538,18 +543,19 @@ fn results(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), shown: us
     thumb(d, (x + w - 4., y, tall), b.top, shown, all, true);
 }
 /// Lines of text that fit into a width.
-fn wrap(d: &Draw<'_>, text: &str, size: f32, w: f32, most: usize) -> Vec<String> {
+fn wrap(d: &Draw<'_>, text: impl Show, size: f32, w: f32, most: usize) -> Vec<String> {
+    let text = text.show();
     let mut out: Vec<String> = vec![];
     for word in text.split_whitespace() {
-        let longer = out.last().map(|l| format!("{l} {word}"));
+        let longer = out.last().map(|l| told!("{l} {word}", l = own(l), word = own(word)));
         match longer.filter(|l| d.measure(l, size) <= w) {
             Some(l) => *out.last_mut().unwrap() = l,
             None if out.len() == most => {
                 let last = out.last_mut().unwrap();
-                *last = fit(d, &format!("{last} {word}"), size, w);
+                *last = fit(d, format!("{last} {word}"), size, w);
                 break;
             }
-            None => out.push(fit(d, word, size, w)),
+            None => out.push(fit(d, own(word), size, w)),
         }
     }
     out
@@ -565,7 +571,7 @@ fn about(
     let end = y + h - 26.;
     let mut ty = y + 7.;
     let title = if tight { 12. } else { 15. };
-    let name = fit_bold(d, &i.about.name, title, w - 4.);
+    let name = fit_bold(d, i.called(), title, w - 4.);
     d.bold(x, ty, title, &name, TEXT);
     ty += if tight { 16. } else { 23. };
     let a = &i.about;
@@ -579,12 +585,12 @@ fn about(
     }
     let mut lines: Vec<(String, u32)> = vec![];
     if let Some(why) = &i.trouble {
-        lines.push((why.clone(), HOT));
+        lines.push((lang::known(why).words().into(), HOT));
     }
     lines.push((facts(i), MID));
     let mut made = vec![];
     if !a.creator.is_empty() {
-        made.push(format!("By {}", a.creator));
+        made.push(told!("By {creator}", creator = a.creator));
     }
     if !a.date.is_empty() {
         made.push(a.date.clone());
@@ -593,12 +599,12 @@ fn about(
         made.push(count(a.rating as usize, "star"));
     }
     if i.uses > 0 {
-        made.push(format!(
-            "Used {}",
-            if i.uses == 1 {
-                "once".into()
+        made.push(told!(
+            "Used {what}",
+            what = if i.uses == 1 {
+                say("once").into()
             } else {
-                format!("{} times", i.uses)
+                told!("{uses} times", uses = i.uses)
             }
         ));
     }
@@ -606,16 +612,16 @@ fn about(
         lines.push((made.join("  •  "), MID));
     }
     if !a.tags.is_empty() {
-        lines.push((format!("Tags: {}", a.tags.join(", ")), MID));
+        lines.push((told!("Tags: {tags}", tags = a.tags.join(", ")), MID));
     }
     if !a.comment.is_empty() {
         lines.push((a.comment.clone(), TEXT));
     }
     if !tight {
         if i.devices.len() > 2 {
-            lines.push((format!("With {}", i.devices.join(", ")), MID));
+            lines.push((told!("With {devices}", devices = i.devices.join(", ")), MID));
         }
-        lines.push((format!("From {}", i.place()), DIM));
+        lines.push((told!("From {place}", place = known(i.place())), DIM));
     }
     let (size, step) = if tight { (10., 14.) } else { (11., 17.) };
     'all: for (text, ink) in &lines {
@@ -649,7 +655,7 @@ fn about(
     if bx + 74. < x + w {
         // The level of what is heard here, which the song has no part in.
         let level = v.settings.browser.level;
-        let text = format!("{level}%");
+        let text = told!("{level}%", level);
         let lx = x + w - 74.;
         small(d, v, Key::Level(-1), lx, end + 4., 18., "-", false);
         d.center(lx + 37., end + 14., 10., &text, MID);
@@ -665,8 +671,8 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
     window(d, x, y, pw, ph);
     let (left, width) = (x + 14., pw - 28.);
     let title = match &b.goal {
-        Some(g) => format!("Replace {} on {}", g.name, g.place),
-        None => "Browser".into(),
+        Some(g) => told!("Replace {name} on {place}", name = g.name, place = g.place),
+        None => say("Browser").into(),
     };
     let set = &v.settings.browser;
     let mut right = left + width;
@@ -716,7 +722,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
         let name = fit_bold(d, f.name(), 10., cw - 26.);
         d.bold(cx + 7., top + 10.5, 10., &name, ink);
         if chosen > 0 {
-            d.right(cx + cw - 7., top + 10.5, 10., &chosen.to_string(), HOT);
+            d.right(cx + cw - 7., top + 10.5, 10., chosen.to_string(), HOT);
         }
         d.hit(a, cx, top, cw, 20.);
         values(d, v, k, (cx + 2., top + 20., cw - 4.), VALUE, VALUES, keyed);
@@ -738,7 +744,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
     let help = "Tab: filters   •   Ctrl+Space: hear   •   Enter: use   •   Esc: cancel";
     let hw = d.measure(help, 10.);
     d.right(left + width, fy + 18., 10., help, MID);
-    let status = fit(d, v.status, 11., width - hw - 20.);
+    let status = fit(d, own(v.status), 11., width - hw - 20.);
     d.text(left, fy + 18., 11., &status, TEXT);
 }
 
@@ -751,7 +757,9 @@ fn fields(d: &mut Draw<'_>, v: &View<'_>, f: &Form, (from, w): (f32, f32), h: f3
     let title = fit_bold(d, &f.title, 14., width);
     d.bold(left, y + 22., 14., &title, TEXT);
     let lines = wrap(d, &f.note, 11., width, 1);
-    d.text(left, y + 44., 11., lines.first().map_or("", |l| l), MID);
+    if let Some(l) = lines.first() {
+        d.text(left, y + 44., 11., l, MID);
+    }
     let top = y + 60.;
     for (k, one) in f.fields.iter().enumerate() {
         let fy = top + k as f32 * FIELD;
@@ -802,7 +810,7 @@ fn fields(d: &mut Draw<'_>, v: &View<'_>, f: &Form, (from, w): (f32, f32), h: f3
         d.hit(a, right, by, kw, 26.);
         right -= 8.;
     }
-    let status = fit(d, v.status, 10., right - left);
+    let status = fit(d, own(v.status), 10., right - left);
     d.text(left, by + 13., 10., &status, MID);
 }
 /// What a part does, for the status line.
@@ -837,5 +845,5 @@ pub(super) fn describe(p: Part) -> String {
             _ => "Use this control",
         },
     };
-    fixed.into()
+    say(fixed).into()
 }

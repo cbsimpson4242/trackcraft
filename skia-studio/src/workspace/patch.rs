@@ -226,12 +226,8 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
         curves::opener(d, v, right, y + 1.);
         at = right + 5.;
     }
-    let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-    let text = format!(
-        "{}, {}",
-        plural(p.nodes.len(), "node"),
-        plural(p.cables.len(), "cable")
-    );
+    let (nodes, cables) = (lang::count(p.nodes.len(), "node"), lang::count(p.cables.len(), "cable"));
+    let text = format!("{nodes}, {cables}");
     if x + w - at > d.measure(&text, 11.) + 16. {
         d.right(x + w, y + 10., 11., &text, DIM);
     }
@@ -259,7 +255,7 @@ fn side(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32, h: f3
             x + w - 14.,
             cy,
             11.,
-            &setting(p, k),
+            setting(p, k),
             if lit { HOT } else { MID },
         );
         d.hit(a, x + 6., ry, w - 12., line - 1.);
@@ -324,7 +320,7 @@ fn side(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32, h: f3
         let name = fit(d, n.title(), 11., room);
         d.text(cx + 36., cy + 11., 11., &name, TEXT);
         if columns == 1 {
-            d.text(cx + 36., cy + 24., 10., &knob_text(n, 0), MID);
+            d.text(cx + 36., cy + 24., 10., knob_text(n, 0), MID);
         }
         d.hit(a, cx, cy, cw - 2., 34.);
     }
@@ -422,7 +418,7 @@ fn canvas(
         }
         wire(d, &line, here.z * 1.3, k.amount, mix(ink, LIFT, 0.25));
         let m = along(&line, 0.5);
-        tag(d, m.0, m.1, &format!("{:+.2}", k.amount), picked);
+        tag(d, m.0, m.1, &told!("{amount:+.2}", amount = k.amount), picked);
     }
     // The value in full, over the setting that is turned or pointed at.
     let told = match (c.grab(), c.hover) {
@@ -458,7 +454,7 @@ fn canvas(
                 let at = here.at((all[i][0] as f32 * GRID + x, all[i][1] as f32 * GRID + y));
                 let text = match part {
                     // Three settings share one point.
-                    At::Param(_) => format!("{} {}", n.kind.info().params[k].name, value(v, n, k)),
+                    At::Param(_) => told!("{name} {value}", name = n.kind.info().params[k].name, value = value(v, n, k)),
                     _ => value(v, n, k),
                 };
                 let drop = if matches!(part, At::Knob(_)) {
@@ -572,7 +568,8 @@ fn wire(d: &mut Draw<'_>, line: &[(f32, f32); 4], z: f32, amount: f32, c: u32) {
     let wide = 1. + 1.4 * amount.abs().min(1.5);
     d.path(&points, (wide * z).max(1.), c);
 }
-fn tag(d: &mut Draw<'_>, x: f32, y: f32, text: &str, on: bool) {
+fn tag(d: &mut Draw<'_>, x: f32, y: f32, text: impl Show, on: bool) {
+    let text = &text.said();
     let w = d.measure(text, 10.) + 10.;
     let rim = if on { TEXT } else { FAINT };
     d.bezel(x - w / 2., y - 8., w, 16., 4., rim, WELL);
@@ -687,7 +684,7 @@ fn node(
     let title = if n.on {
         n.title().to_string()
     } else {
-        format!("{} (off)", n.title())
+        told!("{n} (off)", n = n.title())
     };
     let size = print(11., z);
     let room = b.w - 12. * z - if voiced { 16. * z } else { 0. };
@@ -845,12 +842,12 @@ fn recording(d: &mut Draw<'_>, n: &Node, (x, y, w, h): (f32, f32, f32, f32), z: 
 fn value(v: &View<'_>, n: &Node, k: usize) -> String {
     if given(n, k) {
         // Short, as the keys are narrow.
-        return "Key".into();
+        return say("Key").into();
     }
     if n.kind == Kind::Sidechain && k == 0 && n.params[0] > 0. {
         let mut all = v.session.tracks.iter();
         let heard = all.find(|t| t.lane.routing.id as f32 == n.params[0]);
-        return heard.map_or("Gone".into(), |t| t.lane.name.clone());
+        return heard.map_or(say("Gone").into(), |t| t.lane.name.clone());
     }
     knob_text(n, k)
 }
@@ -918,7 +915,7 @@ fn knob(
             face,
         );
         if z >= READ {
-            let text = fit(d, &self::value(v, n, k), print(9., z), w - 5. * z);
+            let text = fit(d, self::value(v, n, k), print(9., z), w - 5. * z);
             d.center(cx, cy, print(9., z), &text, TEXT);
         }
         let area = (x + 1.5 * z, cy - 8. * z, w - 3. * z, 16. * z);
@@ -1040,9 +1037,9 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
     put(d, Part::Popup, a.x, a.y, a.w, a.h);
     d.bold(a.x + 12., a.y + 13., 11., p.title, TEXT);
     let found = match p.rows.len() {
-        0 => "Nothing found".into(),
-        1 => "1 match".into(),
-        n => format!("{n} matches"),
+        0 => say("Nothing found").into(),
+        1 => say("1 match").into(),
+        n => told!("{n} matches", n),
     };
     d.right(a.x + a.w - 12., a.y + 13., 10., &found, DIM);
     d.bezel(a.x + 8., a.y + 25., a.w - 16., 24., 4., FAINT, WELL);
@@ -1145,20 +1142,20 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let p = c.shown(shown_of(t, c.home));
     match part {
         Part::Setting(k) => match SETTINGS.get(k) {
-            Some(name) => format!("{name}: {}", setting(p, k)),
+            Some(name) => told!("{name}: {setting}", name, setting = setting(p, k)),
             None => String::new(),
         },
         Part::Macro(k) => macros(p).nth(k).map_or(String::new(), |n| {
             let state = || if lit(c, p, n) { "on" } else { "off" };
             match n.kind {
-                Kind::ToggleIn => format!("{}: {} • click to turn it over", n.title(), state()),
-                Kind::ToggleOut => format!("{}: {}", n.title(), state()),
-                _ => format!("{}: {} • drag up or down", n.title(), knob_text(n, 0)),
+                Kind::ToggleIn => told!("{n}: {state} • click to turn it over", n = n.title(), state = state()),
+                Kind::ToggleOut => told!("{n}: {state}", n = n.title(), state = state()),
+                _ => told!("{n}: {knob_text} • drag up or down", n = n.title(), knob_text = knob_text(n, 0)),
             }
         }),
         Part::Popup => match c.popup.as_ref().and_then(|p| p.about()) {
             Some(text) => text.into(),
-            None => "Enter takes the marked line, Esc closes the list".into(),
+            None => say("Enter takes the marked line, Esc closes the list").into(),
         },
         // Registered actions, which say it better.
         Part::Do(_) => String::new(),
@@ -1174,26 +1171,26 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 Some(Spot::Point(id, k)) => {
                     let from = p.node(id).and_then(|n| n.kind.drawn()).unwrap_or(0);
                     let at = At::Param((from + 2 + k as usize * POINT) as u8);
-                    format!("{} • drag to move, right-click removes", spot(id, at))
+                    told!("{spot} • drag to move, right-click removes", spot = spot(id, at))
                 }
-                Some(Spot::Curve(_)) => "Double-click adds a point to the curve".into(),
-                Some(Spot::Pad(_)) => "Drag to set both values".into(),
-                Some(Spot::Text(i)) => format!(
-                    "{} • drag to move, double-click to edit",
-                    mark_text(p, Mark::Text(i))
+                Some(Spot::Curve(_)) => say("Double-click adds a point to the curve").into(),
+                Some(Spot::Pad(_)) => say("Drag to set both values").into(),
+                Some(Spot::Text(i)) => told!(
+                    "{mark_text} • drag to move, double-click to edit",
+                    mark_text = mark_text(p, Mark::Text(i))
                 ),
-                Some(Spot::Frame(i)) => format!(
-                    "{} • drag moves all in it, double-click names it",
-                    mark_text(p, Mark::Frame(i))
+                Some(Spot::Frame(i)) => told!(
+                    "{mark_text} • drag moves all in it, double-click names it",
+                    mark_text = mark_text(p, Mark::Frame(i))
                 ),
-                Some(Spot::Corner(_)) => "Drag to size the frame".into(),
+                Some(Spot::Corner(_)) => say("Drag to size the frame").into(),
                 Some(Spot::Cable(k)) => {
-                    format!(
-                        "{} • drag to change, right-click removes",
-                        c.cable_text(p, &k)
+                    told!(
+                        "{cable_text} • drag to change, right-click removes",
+                        cable_text = c.cable_text(p, &k)
                     )
                 }
-                _ => "Drag to choose nodes • double-click adds a module".into(),
+                _ => say("Drag to choose nodes • double-click adds a module").into(),
             }
         }
     }

@@ -559,7 +559,7 @@ impl Vst3 {
                 let code = unsafe { (u.v().program)(u.0, list.id, i, name.as_mut_ptr()) };
                 match wide(&name) {
                     text if code == OK && !text.is_empty() => text,
-                    _ => format!("Program {}", i + 1),
+                    _ => told!("Program {what}", what = i + 1),
                 }
             });
             let names: Vec<_> = names.collect();

@@ -343,10 +343,11 @@ impl Studio {
             // Whatever was said before we came does not start anything.
             self.sync.meet.heard = Some((view.session, view.transport.stamp));
             self.status = match view.members {
-                0 | 1 => "Shared session   •   Nobody else is here yet".into(),
-                n => format!(
-                    "Joined a shared session of {n} at {} BPM",
-                    view.timeline.bpm
+                0 | 1 => say("Shared session   •   Nobody else is here yet").into(),
+                n => said!(
+                    "Joined a shared session of {n} at {bpm} BPM",
+                    n,
+                    bpm = view.timeline.bpm
                 ),
             };
         }
@@ -435,14 +436,14 @@ impl Studio {
             self.start_playing()?;
             self.sync.meet.called = None;
             self.manners.origin = Some(origin);
-            self.status = "Playing with the others".into();
+            self.status = say("Playing with the others").into();
         } else {
             if self.recording() {
                 self.tape_end()?;
             } else {
                 self.pause_here()?;
             }
-            self.status = "Stopped with the others".into();
+            self.status = say("Stopped with the others").into();
         }
         self.sync.meet.played = self.play.is_some();
         Ok(())
@@ -523,7 +524,7 @@ impl Studio {
             if self.meet_say(now) {
                 return Ok(());
             }
-            self.status = "Another song with a tempo map leads the session".into();
+            self.status = say("Another song with a tempo map leads the session").into();
             self.sync.meet.agreed = Some(theirs);
             refused = true;
         }
@@ -565,8 +566,8 @@ impl Studio {
         self.sync.meet.taken = Some(now);
         self.tempo_taken(theirs)?;
         self.status = match refused {
-            true => format!("Another song with a tempo map leads the session, at {theirs} BPM"),
-            false => format!("The session is at {theirs} BPM now"),
+            true => said!("Another song with a tempo map leads the session, at {theirs} BPM", theirs),
+            false => said!("The session is at {theirs} BPM now", theirs),
         };
         Ok(())
     }
@@ -705,9 +706,9 @@ impl Studio {
         if !self.go_on(Some(beat))? {
             return Ok(());
         }
-        self.status = format!(
-            "{:+.0} ms from the session   •   Back on the beat",
-            smooth * 1e3
+        self.status = said!(
+            "{smooth:+.0} ms from the session   •   Back on the beat",
+            smooth = smooth * 1e3
         );
         Ok(())
     }

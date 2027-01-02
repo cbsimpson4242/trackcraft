@@ -71,7 +71,7 @@ impl Session {
             // Where they come from may be gone. Their own names have to do.
             let names = left.iter().map(|p| {
                 let label = own.iter().find_map(|(_, _, b)| b.name(p));
-                label.unwrap_or("A setting").to_string()
+                label.map_or_else(|| crate::lang::say("A setting").to_string(), str::to_string)
             });
             let names: Vec<String> = names.collect();
             self.left_behind(names);
@@ -593,10 +593,10 @@ impl Session {
             if still || c.curves.iter().any(own) {
                 continue;
             }
-            let label = auto::info(self, owner, &param).map(|i| i.label());
+            let label = auto::label(self, owner, &param);
             let there = auto::info(self, Owner::Track(to), &param).is_some();
             if param.strip() || !there || out.curves.len() >= auto::MAX_CURVES {
-                left.extend(label);
+                left.extend(auto::info(self, owner, &param).map(|i| i.label()));
                 continue;
             }
             let lane = &self.tracks[track].lane;

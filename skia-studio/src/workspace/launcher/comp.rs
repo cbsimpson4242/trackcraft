@@ -44,10 +44,10 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32, f32)) 
     let (i, j) = (v.selected, live.slot);
     let own = &c.cue().name;
     let name = match own.is_empty() {
-        true => format!("{} {}", track.lane.name, j + 1),
+        true => told!("{name} {number}", name = track.lane.name, number = j + 1),
         false => own.clone(),
     };
-    let title = fit_bold(d, &format!("Takes of {name}"), 11., head - 16.);
+    let title = fit_bold(d, &told!("Takes of {name}", name), 11., head - 16.);
     d.bold(x + 10., mid, 11., &title, TEXT);
     let axis = Axis {
         x: x + head + 6.,
@@ -66,7 +66,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32, f32)) 
     for n in (0..bars).step_by(each) {
         let bx = d.px(axis.at(n as f64 * bar));
         d.rect(bx, y + 4., ux, h - 4., 0., mix(WELL, FAINT, 0.45));
-        d.text(bx + 4., mid, 9., &(n + 1).to_string(), DIM);
+        d.text(bx + 4., mid, 9., (n + 1).to_string(), DIM);
     }
     let stage = Stage {
         lanes: &live.lanes,

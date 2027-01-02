@@ -119,8 +119,8 @@ fn store(dir: &Path, slot: usize, chain: &Chain) -> Result<()> {
     let path = slot_path(dir, slot);
     ensure!(
         !path.exists(),
-        "Slot {} is in use. Choose another",
-        slot + 1
+        "Slot {slot} is in use. Choose another",
+        slot = slot + 1
     );
     std::fs::create_dir_all(dir)?;
     session::atomic_file(&path, false, |f| {
@@ -131,7 +131,7 @@ fn store(dir: &Path, slot: usize, chain: &Chain) -> Result<()> {
 pub(in crate::studio) fn recall(dir: &Path, slot: usize) -> Result<Chain> {
     use std::io::Read;
     let path = slot_path(dir, slot);
-    ensure!(path.is_file(), "Slot {} is empty", slot + 1);
+    ensure!(path.is_file(), "Slot {slot} is empty", slot = slot + 1);
     let mut data = vec![];
     // Bounded, as the file may have been replaced since it was saved.
     std::fs::File::open(path)?
@@ -155,7 +155,7 @@ fn step_by(value: u8, d: i32, step: i32, low: i32, high: i32) -> u8 {
 fn signed_text(value: i8) -> String {
     match value {
         0 => "0".into(),
-        v => format!("{v:+}"),
+        v => told!("{v:+}", v),
     }
 }
 fn signed(value: i8, d: i32) -> i8 {
@@ -241,8 +241,8 @@ impl Change {
             Self::Turn(i) => {
                 ensure!(
                     i < o.cycles && o.cycles > 1,
-                    "Raise Loop length to {} first",
-                    i.max(1) + 1
+                    "Raise Loop length to {what} first",
+                    what = i.max(1) + 1
                 );
                 let mask = o.mask ^ 1 << i;
                 ensure!(
@@ -292,7 +292,7 @@ impl Studio {
         self.action(Action::Tab(Tab::Tools(3)))?;
         self.midi.expression = false;
         self.midi.fx.page = Some(page);
-        self.status = format!("{}   •   Page changes section   •   F4 closes", page.name());
+        self.status = said!("{page}   •   Page changes section   •   F4 closes", page = page.name());
         Ok(())
     }
     /// The effect whose settings are shown, by its place in the chain.
@@ -325,7 +325,7 @@ impl Studio {
         if way.out().is_some() {
             let (mut seq, bank) = self.own_sequence()?;
             if seq.fx == chain {
-                self.status = "Nothing to change".into();
+                self.status = say("Nothing to change").into();
                 return Ok(());
             }
             seq.fx = chain;
@@ -391,7 +391,7 @@ impl Studio {
                     tool(
                         "Note effects",
                         "Device",
-                        device.map_or("None".into(), |_| format!("{} of {count}", at + 1)),
+                        device.map_or(say("None").into(), |_| told!("{at} of {count}", at = at + 1, count)),
                         false,
                     ),
                     tool(
@@ -416,7 +416,7 @@ impl Studio {
                         if shown {
                             count.to_string()
                         } else {
-                            "No notes".into()
+                            say("No notes").into()
                         },
                         false,
                     ),
@@ -429,7 +429,7 @@ impl Studio {
                     tool(
                         "Chain",
                         "Settings",
-                        format!("{} of {banks}", bank + 1),
+                        told!("{bank} of {banks}", bank = bank + 1, banks),
                         false,
                     ),
                     tool("Chain", "Reset device", "", false),
@@ -450,7 +450,7 @@ impl Studio {
                     });
                 }
                 if let Some(d) = device.filter(|d| d.kind == Kind::Retune) {
-                    let name = d.scale.as_ref().map_or("None", |s| s.name.as_str());
+                    let name = d.scale.as_ref().map_or(say("None"), |s| s.name.as_str());
                     let name = name.chars().take(15).collect::<String>();
                     out.push(tool(
                         "More settings",
@@ -485,7 +485,7 @@ impl Studio {
                     tool(
                         "Note effects",
                         "Steps",
-                        device.map_or("No arp".into(), |_| length.to_string()),
+                        device.map_or(say("No arp").into(), |_| length.to_string()),
                         false,
                     ),
                     tool("Note effects", "Reset steps", "", false),
@@ -495,26 +495,26 @@ impl Studio {
                     let value = match lane {
                         3 if device.is_some_and(skips) => match (i < length, s.skip) {
                             (false, _) => "-".into(),
-                            (_, true) => "Skipped".into(),
-                            _ => "Played".into(),
+                            (_, true) => say("Skipped").into(),
+                            _ => say("Played").into(),
                         },
-                        3 => format!("{}%", s.chance),
+                        3 => told!("{chance}%", chance = s.chance),
                         _ if i >= length => "-".into(),
-                        0 if s.velocity == 0 => "Rest".into(),
-                        0 => format!("{}%", s.velocity),
-                        1 => format!("{}%", s.gate),
+                        0 if s.velocity == 0 => say("Rest").into(),
+                        0 => told!("{velocity}%", velocity = s.velocity),
+                        1 => told!("{gate}%", gate = s.gate),
                         _ => signed_text(s.pitch),
                     };
                     let on = i < length && s != Step::default();
-                    out.push(tool(GROUPS[i / 4], &format!("Step {}", i + 1), value, on));
+                    out.push(tool(GROUPS[i / 4], told!("Step {number}", number = i + 1), value, on));
                 }
                 out.push(tool(
                     GROUPS[part * 4 + 3],
                     "Part",
                     if long {
-                        format!("{} of {}", part + 1, LONG / STEPS)
+                        told!("{part} of {what}", part = part + 1, what = LONG / STEPS)
                     } else {
-                        "All shown".into()
+                        say("All shown").into()
                     },
                     false,
                 ));
@@ -531,7 +531,7 @@ impl Studio {
                         "Note effects",
                         "Selected",
                         if picked.is_none() {
-                            "No notes".into()
+                            say("No notes").into()
                         } else {
                             roll::plural(count)
                         },
@@ -547,7 +547,7 @@ impl Studio {
                     tool(
                         "Play when",
                         "Chance",
-                        format!("{}%", o.chance),
+                        told!("{chance}%", chance = o.chance),
                         o.chance < 100,
                     ),
                     tool(
@@ -576,7 +576,7 @@ impl Studio {
                         } else {
                             "In loops 5-8"
                         },
-                        &format!("Loop {}", i + 1),
+                        told!("Loop {number}", number = i + 1),
                         value,
                         value == "Plays" && o.cycles > 1,
                     ));
@@ -603,7 +603,7 @@ impl Studio {
                     let at = self.param_now(Owner::PROJECT, &param);
                     let info = auto::info(s, Owner::PROJECT, &param);
                     let text = at.zip(info).map(|(v, i)| i.scale.show(v).replace(' ', ""));
-                    text.map_or(own, |t| format!("{t} now"))
+                    text.map_or(own, |t| told!("{t} now", t))
                 };
                 vec![
                     turn,
@@ -615,11 +615,11 @@ impl Studio {
                         lane && g.on,
                     ),
                     tool("Note effects", "This clip", on(clip), clip && lane && g.on),
-                    tool("Shuffle", "Amount", now(Beat::Shuffle, format!("{}%", g.shuffle)), false),
+                    tool("Shuffle", "Amount", now(Beat::Shuffle, told!("{shuffle}%", shuffle = g.shuffle)), false),
                     tool(
                         "Shuffle",
                         "Step",
-                        now(Beat::Step, name_of(&Groove::STEPS, g.rate).into()),
+                        now(Beat::Step, say(name_of(&Groove::STEPS, g.rate)).into()),
                         false,
                     ),
                     tool("Shuffle", "Triplet feel", "33%", g.shuffle == 33),
@@ -627,19 +627,19 @@ impl Studio {
                     tool(
                         "Accent",
                         "Amount",
-                        now(Beat::Accent, format!("{}%", g.accent)),
+                        now(Beat::Accent, told!("{accent}%", accent = g.accent)),
                         g.accent > 0,
                     ),
                     tool(
                         "Accent",
                         "Every",
-                        now(Beat::Every, name_of(&Groove::ACCENTS, g.accent_rate).into()),
+                        now(Beat::Every, say(name_of(&Groove::ACCENTS, g.accent_rate)).into()),
                         false,
                     ),
                     tool(
                         "Accent",
                         "Phase",
-                        now(Beat::Phase, format!("{}%", g.phase)),
+                        now(Beat::Phase, told!("{phase}%", phase = g.phase)),
                         g.phase > 0,
                     ),
                     tool(
@@ -691,7 +691,7 @@ impl Studio {
                         } else {
                             "More factory chains"
                         },
-                        name,
+                        *name,
                         if on { "Loaded" } else { "Load" },
                         on,
                     ));
@@ -715,7 +715,7 @@ impl Studio {
                 for (i, name) in Chain::FACTORY.iter().enumerate().skip(FIRST) {
                     let on = chain == Chain::factory(i);
                     let value = if on { "Loaded" } else { "Load" };
-                    out.push(tool("Still more chains", name, value, on));
+                    out.push(tool("Still more chains", *name, value, on));
                 }
                 out
             }
@@ -767,8 +767,8 @@ impl Studio {
             let tracks = self.now.session.tracks.iter();
             let found = source(d).map(|id| tracks.clone().find(|t| t.lane.routing.id == id));
             return match found {
-                None => "None".into(),
-                Some(None) => "Gone".into(),
+                None => say("None").into(),
+                Some(None) => say("Gone").into(),
                 Some(Some(t)) => t.lane.name.chars().take(15).collect(),
             };
         }
@@ -802,7 +802,7 @@ impl Studio {
             // None comes before the first one.
             next = cycle(next, others.len() + 1, d);
             let to = next.checked_sub(1).map(|i| others[i]);
-            let name = to.map_or("No track", |i| s.tracks[i].lane.name.as_str());
+            let name = to.map_or(told!("No track"), |i| s.tracks[i].lane.name.clone());
             let mut draft = s.clone();
             let id = match to {
                 Some(to) => match audio::routing::track_key(&mut draft, to)? {
@@ -829,11 +829,11 @@ impl Studio {
                 refused.push(name.to_string());
                 continue;
             }
-            let mut status = format!("{what}   •   {name}");
+            let mut status = told!("{what}   •   {name}", what, name);
             if !refused.is_empty() {
-                status += &format!(
-                    "   •   {} would play its own notes again",
-                    refused.join(", ")
+                status += &told!(
+                    "   •   {refused} would play its own notes again",
+                    refused = refused.join(", ")
                 );
             }
             return self.midi_apply(&status, |s, i| {
@@ -854,7 +854,7 @@ impl Studio {
     fn fx_browse(&mut self, at: usize) -> Result<()> {
         self.midi.fx.wanted = Some((self.now.track, at));
         self.browse(home()?)?;
-        self.status = "Choose a Scala file, ending in .scl".into();
+        self.status = say("Choose a Scala file, ending in .scl").into();
         Ok(())
     }
     /// A scale that was chosen from the file list or dropped while a tuning is
@@ -892,7 +892,7 @@ impl Studio {
         self.midi.fx.wanted = None;
         self.midi.fx.device = at;
         self.fx_apply(
-            &format!("Scale of {count} notes loaded, stored with the project"),
+            &told!("Scale of {count} notes loaded, stored with the project", count),
             chain,
         )?;
         Ok(true)
@@ -1023,7 +1023,7 @@ impl Studio {
                     None => n - 1,
                 };
                 *device = device.clone().shaped(next);
-                let status = format!("Timing shape   •   {}", SHAPES[next].0);
+                let status = told!("Timing shape   •   {what}", what = SHAPES[next].0);
                 return self.fx_apply(&status, chain);
             }
             Some((_, n)) if i >= 8 => {
@@ -1096,38 +1096,38 @@ impl Studio {
                     device.chains = old.chains;
                 }
                 e.bank = 0;
-                device.kind.name().to_string()
+                say(device.kind.name()).to_string()
             }
             // A deactivated effect comes back first.
             3 if device.off => {
                 device.off = false;
-                format!("{} active again", device.kind.name())
+                told!("{kind} active again", kind = device.kind.name())
             }
             3 => {
                 device.on = !device.on;
                 let state = if device.on { "on" } else { "bypassed" };
-                format!("{} {state}", device.kind.name())
+                told!("{kind} {state}", kind = device.kind.name(), state)
             }
             4 => {
                 let gone = list.remove(place);
                 e.device = at.saturating_sub(1);
                 e.bank = 0;
                 match gone.count() - 1 {
-                    0 => format!("{} removed", gone.kind.name()),
-                    n => format!("{} removed with {n} inside", gone.kind.name()),
+                    0 => told!("{kind} removed", kind = gone.kind.name()),
+                    n => told!("{kind} removed with {n} inside", kind = gone.kind.name(), n),
                 }
             }
             5 => {
                 let to = place as i32 + d;
                 ensure!(
                     (0..list.len() as i32).contains(&to),
-                    "This effect is already {}",
-                    if d > 0 { "last" } else { "first" }
+                    "This effect is already {what}",
+                    what = if d > 0 { "last" } else { "first" }
                 );
                 let past = list[to as usize].count();
                 list.swap(place, to as usize);
                 e.device = if d > 0 { at + past } else { at - past };
-                format!("Moved to place {} of {}", to + 1, list.len())
+                told!("Moved to place {to} of {list}", to = to + 1, list = list.len())
             }
             6 => {
                 e.bank = cycle(e.bank, specs.len().div_ceil(BANK).max(1), d);
@@ -1137,7 +1137,7 @@ impl Studio {
                 // Its settings are on the canvas.
                 self.action(Action::Tab(Tab::Tools(11)))?;
                 self.patch_show(patch::Home::Notes(at));
-                self.status = "Y goes back to the track's own patch".into();
+                self.status = say("Y goes back to the track's own patch").into();
                 return Ok(());
             }
             7 => {
@@ -1151,7 +1151,7 @@ impl Studio {
                 if device.kind.holds() {
                     device.chains = chains;
                 }
-                "Device reset".into()
+                say("Device reset").into()
             }
             _ => {
                 let k = e.bank.min(specs.len().div_ceil(BANK).max(1) - 1) * BANK + i - 8;
@@ -1170,12 +1170,12 @@ impl Studio {
                     // Without a file there is nothing behind the last choice.
                     let next = cycle(device.get(0) as usize, FILE, d);
                     device.values[0] = next as i16;
-                    let status = format!("{}   •   {}", spec.name, spec.show(next as i16));
+                    let status = told!("{name}   •   {show}", name = spec.name, show = spec.show(next as i16));
                     return self.fx_apply(&status, chain);
                 }
                 let value = spec.turn(device.get(k), d);
                 device.values[k] = value;
-                format!("{}   •   {}", spec.name, spec.show(value))
+                told!("{name}   •   {show}", name = spec.name, show = spec.show(value))
             }
         };
         self.fx_apply(&status, chain)
@@ -1192,7 +1192,7 @@ impl Studio {
         if d > 0 {
             if self.fx_learns() {
                 self.midi.fx.learn = None;
-                self.status = "The chord stays as it was".into();
+                self.status = say("The chord stays as it was").into();
                 return Ok(());
             }
             self.midi.fx.device = at;
@@ -1201,7 +1201,7 @@ impl Studio {
                 down: vec![],
                 chord: vec![],
             });
-            self.status = "Hold a chord on any keyboard and let go".into();
+            self.status = say("Hold a chord on any keyboard and let go").into();
             return Ok(());
         }
         let roll = &self.midi.roll;
@@ -1218,11 +1218,8 @@ impl Studio {
         let device = chain.0.get_mut(at).context("This effect is gone")?;
         ensure!(device.kind == Kind::Chord, "This effect is gone");
         let count = device.learn(chord)?;
-        let many = if count == 1 { "note" } else { "notes" };
-        self.fx_apply(
-            &format!("Learned: {count} {many} above the lowest key"),
-            chain,
-        )
+        let (one, many) = ("Learned: {n} note above the lowest key", "Learned: {n} notes above the lowest key");
+        self.fx_apply(&lang::several(count, one, many, &[("n", &count)]), chain)
     }
     /// A key of a chord that is being learned. False if none is.
     pub(super) fn fx_hear(&mut self, key: u8, down: bool) -> Result<bool> {
@@ -1282,16 +1279,16 @@ impl Studio {
                 let length = spec.turn(device.get(place), d);
                 fill(device);
                 device.values[place] = length;
-                format!("{length} pattern steps")
+                told!("{length} pattern steps", length)
             }
             3 => {
                 device.steps.clear();
-                "Every step is plain again".into()
+                say("Every step is plain again").into()
             }
             _ => {
                 let k = part * STEPS + i - 4;
                 let length = pattern_length(device);
-                ensure!(k < length, "Raise Steps to use step {}", k + 1);
+                ensure!(k < length, "Raise Steps to use step {number}", number = k + 1);
                 let s = &mut device.pattern()[k];
                 match lane {
                     3 if skips => s.skip = !s.skip,
@@ -1300,7 +1297,7 @@ impl Studio {
                     1 => s.gate = step_by(s.gate, d, 10, 10, 200),
                     _ => s.pitch = (s.pitch as i32 + d).clamp(-24, 24) as i8,
                 }
-                format!("Step {}", k + 1)
+                told!("Step {number}", number = k + 1)
             }
         };
         self.fx_apply(&status, chain)
@@ -1392,12 +1389,12 @@ impl Studio {
         })?;
         let p = self.now.session.play;
         self.status = match i {
-            1 if p.groove.on => "Groove on   •   Notes shows where steps land".into(),
-            12 => format!("Random choices follow project seed {}", p.seed),
-            11 => "Notes marked On fill play then, and No fill notes rest".into(),
-            4..=10 if !p.groove.on => "Turn Groove on to hear this".into(),
-            _ if moved => "An automation curve moves this. Its lane is below the master".into(),
-            _ => "Updated • Ctrl+Z to undo".into(),
+            1 if p.groove.on => say("Groove on   •   Notes shows where steps land").into(),
+            12 => said!("Random choices follow project seed {seed}", seed = p.seed),
+            11 => say("Notes marked On fill play then, and No fill notes rest").into(),
+            4..=10 if !p.groove.on => say("Turn Groove on to hear this").into(),
+            _ if moved => say("An automation curve moves this. Its lane is below the master").into(),
+            _ => say("Updated • Ctrl+Z to undo").into(),
         };
         Ok(())
     }
@@ -1431,30 +1428,30 @@ impl Studio {
                 if i == 1 {
                     ensure!(!chain.is_empty(), "Add a note effect first");
                     self.midi.fx.copied = Some(chain);
-                    self.status = "Copied. Select another track to paste".into();
+                    self.status = say("Copied. Select another track to paste").into();
                 } else if on {
                     ensure!(!chain.is_empty(), "Add a note effect first");
                     let name = match &chain.0[..] {
-                        [one] => one.kind.name().to_string(),
-                        _ => format!(
-                            "{} note effects",
-                            self.owner_name(Owner::Track(self.now.track))
+                        [one] => say(one.kind.name()).to_string(),
+                        _ => told!(
+                            "{owner_name} note effects",
+                            owner_name = self.owner_name(Owner::Track(self.now.track))
                         ),
                     };
                     self.slot_save(Shelf::Notes, slot, &name, &slots::of_notes(chain))?;
                 } else {
                     store(dir, self.midi.fx.slot, &chain)?;
-                    self.status = "Saved in ~/Music/TrackCraft/Skia/NoteEffects".into();
+                    self.status = say("Saved in ~/Music/TrackCraft/Skia/NoteEffects").into();
                 }
                 return Ok(());
             }
             2 => {
                 let chain = e.copied.clone().context("Copy effects first")?;
-                ("Effects pasted".into(), chain)
+                (say("Effects pasted").into(), chain)
             }
-            3 => ("Effects cleared".into(), Chain::default()),
+            3 => (say("Effects cleared").into(), Chain::default()),
             14 => (
-                "Effects loaded".into(),
+                say("Effects loaded").into(),
                 match mine {
                     Some(chain) => chain,
                     None => recall(dir, e.slot)?,
@@ -1463,7 +1460,7 @@ impl Studio {
             _ => {
                 // The later ones come after the slots.
                 let i = if i < 12 { i - 4 } else { i - 16 + FIRST };
-                (format!("{} loaded", Chain::FACTORY[i]), Chain::factory(i))
+                (told!("{what} loaded", what = Chain::FACTORY[i]), Chain::factory(i))
             }
         };
         self.fx_notes()?;
@@ -1715,7 +1712,7 @@ mod tests {
         a.midi_tool(20, -1)?;
         let tools = a.fx_tools(Page::Pattern);
         assert_eq!(
-            (tools[4].label.as_str(), tools[4].group),
+            (tools[4].label.as_ref(), tools[4].group),
             ("Step 49", "Steps 49-52")
         );
         assert_eq!(tools[20].value, "4 of 4");

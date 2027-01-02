@@ -32,15 +32,15 @@ fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let name = |i: usize| {
         let shown = v.device.module(i);
-        shown.map_or("this device".into(), |s| device_name(&s.module))
+        shown.map_or(say("this device").into(), |s| device_name(&s.module))
     };
     match part {
         Part::Plot => match v.device.shown.first().map(|s| s.module.kind) {
-            Some(Kind::EqPlus) => "Click to add a band there, and drag any point".into(),
+            Some(Kind::EqPlus) => say("Click to add a band there, and drag any point").into(),
             Some(Kind::Contour) => {
-                "Drag to draw the curve. Ctrl+arrows choose a point, up and down move it".into()
+                say("Drag to draw the curve. Ctrl+arrows choose a point, up and down move it").into()
             }
-            _ => "Shows what this device does to the signal".into(),
+            _ => say("Shows what this device does to the signal").into(),
         },
         Part::Handle(i) => {
             let shown = v.device.shown.first();
@@ -50,15 +50,15 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             let specs = s.module.kind.specs();
             let all = [h.across, h.up, h.wide].into_iter().flatten();
             let text: Vec<_> = all
-                .map(|n| format!("{} {}", specs[n].name, specs[n].show(s.module.params[n])))
+                .map(|n| told!("{name} {show}", name = specs[n].name, show = specs[n].show(s.module.params[n])))
                 .collect();
-            format!("{}. Right click resets", text.join(", "))
+            told!("{text}. Right click resets", text = text.join(", "))
         }
-        Part::Open(i) => format!("Open {}", name(i)),
-        Part::Power(i) => format!("Turn {} on or off", name(i)),
-        Part::Scroll(d) if d < 0 => "Earlier devices".into(),
-        Part::Scroll(_) => "Later devices".into(),
-        Part::Row => "Scroll the wheel for more devices".into(),
+        Part::Open(i) => told!("Open {what}", what = name(i)),
+        Part::Power(i) => told!("Turn {what} on or off", what = name(i)),
+        Part::Scroll(d) if d < 0 => say("Earlier devices").into(),
+        Part::Scroll(_) => say("Later devices").into(),
+        Part::Row => say("Scroll the wheel for more devices").into(),
     }
 }
 
@@ -123,8 +123,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 
     let gw = start - left - 8.;
     let mut name = title(shown);
-    if let Some(t) = v.tools.get(3).filter(|t| !t.value.starts_with("Track ")) {
-        name = format!("{name}, {}", t.value);
+    let track = told!("Track {number}", number = crate::lang::own(""));
+    if let Some(t) = v.tools.get(3).filter(|t| !t.value.starts_with(track.trim())) {
+        name = told!("{name}, {value}", name, value = t.value);
     }
     card(d, left, top, gw, high, &name);
     let tx = left + gw - 10.;
@@ -138,6 +139,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     if shown.about.contains(',') {
         let late = shown.about.split_once(", ").map_or("", |x| x.1);
+        let late = known(late);
         let used = d.measure_bold(&name, 11.) + 24.;
         let late = fit(d, late, 11., (end - left - used).max(0.));
         d.right(end, top + 13., 11., &late, DIM);
@@ -159,7 +161,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
 fn device_name(m: &Module) -> String {
     match &m.hosted {
         Some(p) => p.name(),
-        None => catalog::title(m.kind).into(),
+        None => say(catalog::title(m.kind)).into(),
     }
 }
 fn title(s: &Shown) -> String {
@@ -167,7 +169,7 @@ fn title(s: &Shown) -> String {
     if s.module.on {
         name
     } else {
-        format!("{name} (off)")
+        told!("{name} (off)", name)
     }
 }
 /// Gain reduction in words, for the devices that have any.
@@ -193,9 +195,9 @@ fn reduction(s: &Shown) -> Option<String> {
         all.fold(0f32, |a, v| if v.abs() > a.abs() { *v } else { a })
     })?;
     Some(if deep.abs() < 0.05 {
-        "0.0 dB".into()
+        say("0.0 dB").into()
     } else {
-        format!("{deep:+.1} dB")
+        told!("{deep:+.1} dB", deep)
     })
 }
 
@@ -354,9 +356,9 @@ pub(super) fn graph(
 
 fn hertz(hz: f32) -> String {
     if hz >= 1000. {
-        format!("{}k", hz / 1000.)
+        told!("{hz}k", hz = hz / 1000.)
     } else {
-        format!("{hz}")
+        told!("{hz}", hz)
     }
 }
 fn frequencies(d: &mut Draw<'_>, p: &Plot, labels: bool) {
@@ -364,7 +366,7 @@ fn frequencies(d: &mut Draw<'_>, p: &Plot, labels: bool) {
         let x = d.px(p.hz(hz));
         d.rect(x, p.t, 1., p.b - p.t, 0., GRID);
         if labels && (p.r - p.l > 330. || matches!(hz as u32, 100 | 1000 | 10000)) {
-            d.center(x, p.b + 9., 9., &hertz(hz), DIM);
+            d.center(x, p.b + 9., 9., hertz(hz), DIM);
         }
     }
 }
@@ -377,7 +379,7 @@ fn decibels(d: &mut Draw<'_>, p: &Plot, range: (f32, f32), step: i32, labels: bo
             d.rect(p.l, y, p.r - p.l, 1., 0., c);
             if labels {
                 let text = if g > 0 {
-                    format!("+{g}")
+                    told!("+{g}", g)
                 } else {
                     g.to_string()
                 };
@@ -459,7 +461,7 @@ fn response(
             p.r - 8.,
             p.t + 9.,
             9.,
-            &format!("Reference: {}", o.name),
+            &told!("Reference: {name}", name = o.name),
             REFERENCE,
         );
     }
@@ -564,7 +566,7 @@ fn bands(d: &mut Draw<'_>, s: &Shown, p: &Plot, range: (f32, f32), lines: &[f32]
             (l + r) / 2.,
             p.t + 7.,
             9.,
-            &format!("{threshold:.0} dB"),
+            &told!("{threshold:.0} dB", threshold),
             MID,
         );
     }
@@ -593,7 +595,7 @@ fn levels(
         let x = d.px(p.x(1. - g as f32 / low));
         d.rect(x, p.t, 1., p.b - p.t, 0., GRID);
         if labels && g % 24 == 0 {
-            d.center(x, p.b + 9., 9., &g.to_string(), DIM);
+            d.center(x, p.b + 9., 9., g.to_string(), DIM);
         }
         g -= 12;
     }
@@ -654,7 +656,7 @@ fn shape(
     trace(d, &points, accent, true);
     if labels {
         d.center((p.l + p.r) / 2., p.b + 9., 9., "Input to output", DIM);
-        d.right(p.l - 5., p.t + 4., 9., &format!("{top:.1}"), DIM);
+        d.right(p.l - 5., p.t + 4., 9., &told!("{top:.1}", top), DIM);
         d.right(p.l - 5., p.y(0.5), 9., "0", DIM);
     }
 }
@@ -679,7 +681,7 @@ fn echoes(
         let x = d.px(p.x(n as f32 * every * beat / span));
         d.rect(x, p.t, 1., p.b - p.t, 0., LINE_LOW);
         if labels {
-            d.center(x, p.b + 9., 9., &format!("{}", n as f32 * every), DIM);
+            d.center(x, p.b + 9., 9., &told!("{what}", what = n as f32 * every), DIM);
         }
         n += 1;
     }
@@ -720,9 +722,9 @@ fn seconds_grid(d: &mut Draw<'_>, p: &Plot, seconds: f32, labels: bool) {
         if labels {
             let text = if seconds < 1. {
                 let ms = t * 1000.;
-                format!("{}ms", (ms * 100.).round() / 100.)
+                told!("{what}ms", what = (ms * 100.).round() / 100.)
             } else {
-                format!("{}s", (t * 100.).round() / 100.)
+                told!("{what}s", what = (t * 100.).round() / 100.)
             };
             // The last one must not run out of the frame.
             let x = x.min(p.r + 5. - d.measure(&text, 9.) / 2.);
@@ -852,8 +854,8 @@ fn pad(d: &mut Draw<'_>, p: &Plot, at: (f32, f32), m: &Module, accent: u32, smal
     for (i, name) in m.kind.parts().iter().enumerate() {
         let n = m.chains.get(i).map_or(0, Vec::len);
         let text = match n {
-            0 => (*name).to_string(),
-            n => format!("{name}, {n}"),
+            0 => say(name).to_string(),
+            n => told!("{name}, {n}", name, n),
         };
         let y = if i < 2 { p.b - 10. } else { p.t + 10. };
         let c = if n > 0 { TEXT } else { DIM };
@@ -895,10 +897,10 @@ fn part_list(
             rows::struck(d, trunk + 28., y, long);
         }
         let text = match count {
-            _ if rests => "Deactivated".into(),
-            0 => "Untouched".into(),
-            1 => "1 device".into(),
-            n => format!("{n} devices"),
+            _ if rests => say("Deactivated").into(),
+            0 => say("Untouched").into(),
+            1 => say("1 device").into(),
+            n => told!("{n} devices", n),
         };
         let room = p.r - trunk - 36. - d.measure(name, 11.);
         let size = if small { 9. } else { 11. };
@@ -923,7 +925,7 @@ fn bars(d: &mut Draw<'_>, p: &Plot, all: &[Option<f32>], accent: u32, small: boo
         }
         if !small {
             let ink = if x.is_some() { TEXT } else { DIM };
-            d.center(middle, p.b - 5., 10., &(i + 1).to_string(), ink);
+            d.center(middle, p.b - 5., 10., (i + 1).to_string(), ink);
         }
     }
 }
@@ -1102,7 +1104,7 @@ fn vector(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
     d.rect(middle, y - 2., 1., 9., 0., MID);
     if labels {
         d.text(p.l, p.t + 6., 9., "Correlation", DIM);
-        d.text(p.l, p.t + 19., 11., &format!("{:+.2}", s.correlation), TEXT);
+        d.text(p.l, p.t + 19., 11., &told!("{correlation:+.2}", correlation = s.correlation), TEXT);
     }
 }
 
@@ -1165,7 +1167,7 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
     d.circle(x, y, r, if hot { mix(face, LIFT, 0.25) } else { face });
     if s.handles.len() > 1 {
         let size = if i >= 9 { 9. } else { 10. };
-        d.center(x, y, size, &(i + 1).to_string(), INK);
+        d.center(x, y, size, (i + 1).to_string(), INK);
     } else {
         d.circle(x, y, 2.5, TEXT);
     }
@@ -1206,7 +1208,7 @@ pub(super) fn module_card(
         let all = crate::audio::sound::presets::list(s.module.kind);
         Some(all.get(s.preset?)?.0)
     });
-    let name = fit_bold(d, &device_name(m), 12., w - 78.);
+    let name = fit_bold(d, device_name(m), 12., w - 78.);
     d.bold(x + 66., y + 15., 12., &name, if on { TEXT } else { MID });
     let long = d.measure_bold(&name, 12.);
     let used = 78. + long;
@@ -1214,8 +1216,8 @@ pub(super) fn module_card(
         rows::struck(d, x + 66., y + 15., long);
     }
     let note = match (&track.sound.enabled, preset, m.routing) {
-        _ if rests => "Deactivated",
-        (false, ..) => "Track sound is off",
+        _ if rests => say("Deactivated"),
+        (false, ..) => say("Track sound is off"),
         (_, Some(name), _) => name,
         (_, _, Routing::Parallel) => "",
         (_, _, r) => r.name(),
@@ -1243,7 +1245,7 @@ pub(super) fn module_card(
             let cx = x + 10. + each * (i as f32 + 0.5);
             let label = fit(d, specs[n].name, 9., each - 6.);
             d.center(cx, y + h - 32., 9., &label, DIM);
-            let value = fit(d, &specs[n].show(m.params[n]), 11., each - 6.);
+            let value = fit(d, specs[n].show(m.params[n]), 11., each - 6.);
             d.center(cx, y + h - 19., 11., &value, if on { TEXT } else { MID });
             let place = (x + 10. + each * i as f32 + 2., y + h - 40., each - 4., 32.);
             modulation::card_marks(d, v, (index, n), place);
@@ -1331,10 +1333,11 @@ pub(super) fn range(v: &View<'_>, w: f32) -> Option<String> {
     let r = Row::new(v, nest::width(w), w);
     let count = r.widths.len();
     r.scrolls.then(|| {
-        format!(
-            "Devices {} to {} of {count}",
-            r.first + 1,
-            r.last.min(count)
+        told!(
+            "Devices {first} to {last} of {count}",
+            first = r.first + 1,
+            last = r.last.min(count),
+            count
         )
     })
 }
@@ -1353,7 +1356,7 @@ fn ahead(d: &mut Draw<'_>, v: &View<'_>, name: &str, (x, y, w, h): (f32, f32, f3
     let hot = heat(v, a);
     d.bezel(x, y, w, h, 6., PLATE_RIM, PLATE);
     d.hit(a, x, y, w, h);
-    let lines = palette::wrap(d, name, 11., w - 12.);
+    let lines = palette::wrap(d, lang::known(name), 11., w - 12.);
     let top = y + h / 2. - (lines.len() as f32 - 1.) * 7.;
     for (n, line) in lines.iter().enumerate() {
         let ink = if hot > 0. { TEXT } else { MID };
@@ -1411,7 +1414,7 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: 
         }
         if i > r.first && w > 1000. && x + cw > r.to + 0.5 {
             let name = match chain.get(i) {
-                Some(dev) => fx_name(dev.fx).to_string(),
+                Some(dev) => say(fx_name(dev.fx)).to_string(),
                 None => {
                     let m = lane.sound.module(i - lane.chain.len());
                     m.map(device_name).unwrap_or_default()

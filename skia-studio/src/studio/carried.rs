@@ -424,7 +424,7 @@ impl Studio {
         let info = auto::info(&self.now.session, owner, to);
         let name = match (&info, label) {
             (Some(i), _) => i.label(),
-            (None, "") => "A setting that is gone".into(),
+            (None, "") => say("A setting that is gone").into(),
             (None, label) => label.into(),
         };
         (name, info)
@@ -524,7 +524,7 @@ impl Studio {
             self.events_run(vec![(who.to_vec(), Op::Carry(change))], "Changing curves", done.clone())?;
             self.events.picks = picks;
         }
-        self.status = format!("{done}   •   Ctrl+Z to undo");
+        self.status = said!("{done}   •   Ctrl+Z to undo", done);
         Ok(())
     }
     /// Put a curve in the place of the one that is shown.
@@ -547,7 +547,7 @@ impl Studio {
         let s = &self.now.session;
         let name = auto::info(s, track, &to).context("This setting is gone")?.label();
         if let Some(why) = engine::refusal(s, track, &to) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let shown = self.carried();
         let lead = shown.all.first().context(NOBODY)?;
@@ -559,7 +559,7 @@ impl Studio {
         let along = self.carried_along(&[&to]).into_iter();
         who.extend(along.filter(|(_, c)| c.trace(&to).is_none()).map(|(i, _)| i));
         if who.is_empty() {
-            self.status = format!("{name}   •   {INTRO}");
+            self.status = said!("{name}   •   {INTRO}", name, INTRO);
             return Ok(());
         }
         // Those that are there already set an example.
@@ -567,21 +567,21 @@ impl Studio {
         let new = match old {
             Some(t) => t.clone(),
             None => {
-                let mut t = Trace::new(to, name.clone());
+                let mut t = Trace::new(to.clone(), auto::label(s, track, &to).unwrap_or_default());
                 let len = (lead.to - lead.from) / lead.per[0];
                 t.len = (len.round() as u64).clamp(1, MAX_LEN);
                 t
             }
         };
         let count = who.len();
-        self.carried_give(&who, Change::Put(new), format!("Curve for {name} on {}", self.carried_count(count)))
+        self.carried_give(&who, Change::Put(new), told!("Curve for {name} on {carried_count}", name, carried_count = self.carried_count(count)))
     }
     /// So many notes or events.
     fn carried_count(&self, n: usize) -> String {
         match (self.roll_ready(), n) {
             (true, n) => roll::plural(n),
-            (_, 1) => "1 event".into(),
-            (_, n) => format!("{n} events"),
+            (_, 1) => say("1 event").into(),
+            (_, n) => told!("{n} events", n),
         }
     }
     /// The curve that is shown and those of its points that are chosen.
@@ -629,7 +629,7 @@ impl Studio {
         let (name, _) = self.carried_name(&now.to, &now.label);
         let there = |at: &u64| now.points.iter().any(|p| p.at == *at);
         self.carried.chosen.retain(there);
-        self.carried_put(now, format!("Curve for {name} changed"))
+        self.carried_put(now, told!("Curve for {name} changed", name))
     }
     /// Go on with the curve that is being changed.
     fn carried_draw(&mut self, t: Trace) {
@@ -664,7 +664,7 @@ impl Studio {
             self.carried.gone = (0, 0.);
         }
         if let Some(why) = self.carried_refusal(k) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         if k.held() {
             self.finish_write();
@@ -740,8 +740,8 @@ impl Studio {
                 t.amount = ((from.amount * 100. + by).round() / 100.).clamp(-1., 1.);
                 let ends = self.carried_ends(&t);
                 self.status = match ends {
-                    Some([low, high]) => format!("Amount {}   •   from {low} to {high}", amount_name(t.amount)),
-                    None => format!("Amount {}", amount_name(t.amount)),
+                    Some([low, high]) => said!("Amount {amount_name}   •   from {low} to {high}", amount_name = amount_name(t.amount), low, high),
+                    None => said!("Amount {amount_name}", amount_name = amount_name(t.amount)),
                 };
             }
             Dial::Length => {
@@ -749,7 +749,7 @@ impl Studio {
                 let unit = self.carried_unit(&t, false) as f64;
                 let len = from.len as f64 + f64::from(by) / 5. * unit;
                 t = resized(from, len.round().max(1.) as u64);
-                self.status = format!("The curve is {} long", length_name(&t));
+                self.status = said!("The curve is {length_name} long", length_name = length_name(&t));
             }
             Dial::Value | Dial::Bend => {
                 let chosen = self.carried.chosen.clone();
@@ -777,14 +777,14 @@ impl Studio {
         };
         let more = match chosen.len() {
             1 => String::new(),
-            n => format!("{n} points, first at "),
+            n => told!("{n} points, first at ", n),
         };
         let shift = (p.value * 2. - 1.) * t.amount;
         let shape = match p.shape {
             Shape::Linear => String::new(),
-            s => format!("   •   {}", shape_name(s)),
+            s => told!("   •   {shape_name}", shape_name = shape_name(s)),
         };
-        self.status = format!("{more}{}   •   {}{shape}", time_name(&t, p.at), amount_name(shift));
+        self.status = said!("{more}{time_name}   •   {amount_name}{shape}", more, time_name = time_name(&t, p.at), amount_name = amount_name(shift), shape);
     }
     /// The chosen note or event whose curve has the keys, in words.
     fn carried_tell(&mut self) {
@@ -792,13 +792,13 @@ impl Studio {
         let desk = &self.carried;
         self.status = match &shown.trace {
             None if shown.all.is_empty() => NOBODY.into(),
-            None => "No event curves yet   •   A chooses a setting for one".into(),
+            None => say("No event curves yet   •   A chooses a setting for one").into(),
             Some(t) => {
                 let (name, _) = self.carried_name(&t.to, &t.label);
                 let at = shown.list.iter().position(|p| *p == t.to).unwrap_or(0) + 1;
                 let who = self.carried_count(shown.same.len());
                 let key = if desk.focus { "" } else { "   •   click it for its keys" };
-                format!("{name}   •   curve {at} of {} on {who}{key}", shown.list.len())
+                said!("{name}   •   curve {at} of {list} on {who}{key}", name, at, list = shown.list.len(), who, key)
             }
         };
     }
@@ -853,13 +853,16 @@ impl Studio {
                 // From its start, whatever was cut off here.
                 self.carried.copied = Some(Carry::new(c.traces().to_vec(), c.steady())?);
                 let count = c.traces().len();
-                let s = if count == 1 { "" } else { "s" };
-                self.status = format!("Copied {count} curve{s}   •   Choose notes or events and paste");
+                self.status = counted!(
+                    count,
+                    "Copied {n} curve   •   Choose notes or events and paste",
+                    "Copied {n} curves   •   Choose notes or events and paste"
+                ).into();
             }
             Key::Choose => return self.carried_choose(),
             Key::Learn => {
                 if self.carried_unlearn() {
-                    self.status = "No control is waited for".into();
+                    self.status = say("No control is waited for").into();
                     return Ok(());
                 }
                 self.carried.learn = Some(Learn {
@@ -868,7 +871,7 @@ impl Studio {
                     slot: self.events.slot,
                     picks: self.events.picks.clone(),
                 });
-                self.status = "Move the control you mean, on any page of this track   •   Again to cancel".into();
+                self.status = say("Move the control you mean, on any page of this track   •   Again to cancel").into();
             }
             Key::Add => {
                 let (mut t, chosen) = self.carried_picked()?;
@@ -882,14 +885,14 @@ impl Studio {
                 ensure!(all.iter().all(|p| p.at != at), "There is no room for another point here");
                 auto::cut(&mut t.points, at);
                 self.carried.chosen = vec![at];
-                self.carried_put(t, "Point added".into())?;
+                self.carried_put(t, say("Point added").into())?;
             }
             Key::Delete => {
                 let (mut t, chosen) = self.carried_picked()?;
                 t.points.retain(|p| !chosen.contains(&p.at));
                 ensure!(!t.points.is_empty(), "A curve keeps one point. Remove the curve instead");
                 self.carried.chosen.clear();
-                self.carried_put(t, "Points removed".into())?;
+                self.carried_put(t, say("Points removed").into())?;
             }
             Key::Shape(d) => {
                 let (mut t, chosen) = self.carried_picked()?;
@@ -899,7 +902,7 @@ impl Studio {
                 let at = kinds.iter().position(|k| Some(shape_name(*k)) == now).unwrap_or(0);
                 let next = kinds[(at as i32 + i32::from(d)).rem_euclid(4) as usize];
                 t.points.iter_mut().filter(|p| some(p)).for_each(|p| p.shape = next);
-                self.carried_put(t, format!("Shape: {}", shape_name(next)))?;
+                self.carried_put(t, told!("Shape: {shape_name}", shape_name = shape_name(next)))?;
             }
             Key::Figure(d) => {
                 let (mut t, _) = self.carried_picked()?;
@@ -910,7 +913,7 @@ impl Studio {
                 };
                 t.points = figure(next, t.len);
                 self.carried.chosen.clear();
-                self.carried_put(t, format!("Curve: {}", FIGURES[next].0))?;
+                self.carried_put(t, told!("Curve: {what}", what = FIGURES[next].0))?;
             }
             Key::Clock => {
                 let shown = self.carried();
@@ -928,7 +931,7 @@ impl Studio {
                     true => "The curve runs in seconds, whatever the tempo",
                     false => "The curve runs in beats and follows the tempo",
                 };
-                self.carried_put(t, done.into())?;
+                self.carried_put(t, say(done).into())?;
             }
             Key::Loop => {
                 let mut t = self.carried().trace.context(NONE)?;
@@ -937,7 +940,7 @@ impl Studio {
                     true => "The curve starts over at its end",
                     false => "The curve holds its last value",
                 };
-                self.carried_put(t, done.into())?;
+                self.carried_put(t, say(done).into())?;
             }
             Key::Steady => {
                 let shown = self.carried();
@@ -951,7 +954,7 @@ impl Studio {
                     true => "Repeats go on in the curves",
                     false => "Every repeat starts the curves over",
                 };
-                self.carried_give(&who, Change::Steady(on), done.into())?;
+                self.carried_give(&who, Change::Steady(on), say(done).into())?;
             }
             Key::Same => {
                 let shown = self.carried();
@@ -959,7 +962,7 @@ impl Studio {
                 let mut who: Vec<usize> = shown.all.iter().map(|h| h.index).collect();
                 who.extend(self.carried_along(&[&t.to]).into_iter().map(|(i, _)| i));
                 let (name, _) = self.carried_name(&t.to, &t.label);
-                let done = format!("The same curve for {name} on {}", self.carried_count(who.len()));
+                let done = told!("The same curve for {name} on {carried_count}", name, carried_count = self.carried_count(who.len()));
                 self.carried_give(&who, Change::Put(t), done)?;
             }
             Key::Paste => {
@@ -979,10 +982,10 @@ impl Studio {
                 let on = self.carried_count(who.len());
                 let left = match gone {
                     0 => String::new(),
-                    n => format!(", {n} left out that this track has no setting for"),
+                    n => told!(", {n} left out that this track has no setting for", n),
                 };
                 self.carried.chosen.clear();
-                self.carried_give(&who, Change::All(c), format!("Curves pasted on {on}{left}"))?;
+                self.carried_give(&who, Change::All(c), told!("Curves pasted on {on}{left}", on, left))?;
             }
             Key::Drop => {
                 let shown = self.carried();
@@ -993,7 +996,7 @@ impl Studio {
                 let along = self.carried_along(&[&t.to]).into_iter();
                 who.extend(along.filter(|(_, c)| c.trace(&t.to).is_some()).map(|(i, _)| i));
                 self.carried.chosen.clear();
-                self.carried_give(&who, Change::Drop(t.to), format!("Curve for {name} removed"))?;
+                self.carried_give(&who, Change::Drop(t.to), told!("Curve for {name} removed", name))?;
             }
             Key::Clear => {
                 let all = self.carried().all;
@@ -1003,7 +1006,7 @@ impl Studio {
                 who.extend(along.filter(|(_, c)| !c.is_empty()).map(|(i, _)| i));
                 self.carried.chosen.clear();
                 let none = Change::All(Carry::default());
-                self.carried_give(&who, none, "Event curves removed".into())?;
+                self.carried_give(&who, none, say("Event curves removed").into())?;
             }
             _ => {}
         }
@@ -1028,7 +1031,7 @@ impl Studio {
             self.carried.open = !away;
         }
         match away {
-            true => self.status = "Event curves hidden".into(),
+            true => self.status = say("Event curves hidden").into(),
             false => self.carried_tell(),
         }
         Ok(())
@@ -1046,16 +1049,16 @@ impl Studio {
         self.carried.held = None;
         if self.carried_let_go() || busy {
             self.carried.chosen = std::mem::take(&mut self.carried.kept);
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
         } else if std::mem::take(&mut self.carried.help) {
         } else if self.carried_unlearn() {
-            self.status = "No control is waited for".into();
+            self.status = say("No control is waited for").into();
         } else if !self.carried.chosen.is_empty() {
             self.carried.chosen.clear();
-            self.status = "No point chosen".into();
+            self.status = say("No point chosen").into();
         } else {
             self.carried.focus = false;
-            self.status = "Keys go back to the notes and events   •   Click a curve for its keys".into();
+            self.status = say("Keys go back to the notes and events   •   Click a curve for its keys").into();
         }
         Ok(())
     }
@@ -1117,22 +1120,26 @@ fn thinned(before: &Trace, mut t: Trace) -> Trace {
 }
 /// A shift as a share of the setting's range.
 pub fn amount_name(v: f32) -> String {
-    format!("{:+.1}%", v * 100. + 0.).replace(".0%", "%")
+    match format!("{:+.1}", v * 100. + 0.).strip_suffix(".0") {
+        Some(whole) => told!("{whole}%", whole = lang::own(whole)),
+        None => told!("{what:+.1}%", what = v * 100. + 0.),
+    }
 }
 /// A time of a curve on its clock.
 pub fn time_name(t: &Trace, at: u64) -> String {
     match t.seconds {
-        true => format!("{:.0} ms", at as f64 * 1000. / RATE as f64),
-        false => format!("beat {:.2}", at as f64 / PPQ as f64 + 1.),
+        true => told!("{what:.0} ms", what = at as f64 * 1000. / RATE as f64),
+        false => told!("beat {what:.2}", what = at as f64 / PPQ as f64 + 1.),
     }
 }
 pub fn length_name(t: &Trace) -> String {
     match t.seconds {
-        true => format!("{:.0} ms", t.len as f64 * 1000. / RATE as f64),
+        true => told!("{what:.0} ms", what = t.len as f64 * 1000. / RATE as f64),
         false => {
             let text = format!("{:.2}", t.len as f64 / PPQ as f64);
             let text = text.trim_end_matches('0').trim_end_matches('.');
-            format!("{text} beat{}", if text == "1" { "" } else { "s" })
+            let beats = lang::decimal(text.into());
+            counted!(usize::from(text != "1") + 1, "{beats} beat", "{beats} beats", beats)
         }
     }
 }

@@ -2,6 +2,7 @@
 //! The tempo of the whole project as a parameter. Its address is
 //! `Owner::PROJECT` with `Param::Tempo`. What it moves is the tempo map: the points of the curve are
 //! the points of the map, so there is no line that would be read while playing.
+use crate::lang::say;
 use super::*;
 use crate::session::tempo::{self, beat_of, parts, snapped, Bpm};
 
@@ -12,8 +13,8 @@ pub(super) const SCALE: Scale = range(MIN, MAX, Taper::Log, Unit::Tempo);
 
 pub(super) fn info() -> Info {
     Info {
-        group: "Song".into(),
-        name: "Tempo".into(),
+        group: say("Song").into(),
+        name: say("Tempo").into(),
         scale: SCALE,
     }
 }

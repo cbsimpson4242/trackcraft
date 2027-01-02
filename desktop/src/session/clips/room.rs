@@ -218,7 +218,7 @@ impl Track {
         let old = seq.phrases[k];
         let guard = self.guard(&seq)?;
         let bars = old.bars + front + back;
-        ensure!(bars <= MAX_BARS, "A clip holds {MAX_BARS} bars");
+        ensure!(bars <= MAX_BARS, "A clip holds {MAX_BARS} bars", MAX_BARS);
         let before = k.checked_sub(1).map_or(0, |k| {
             let p = &seq.phrases[k];
             p.at + p.bars + guard
@@ -289,7 +289,7 @@ impl Track {
             });
         });
         let bars = ((last - first + lead) / BAR as f64 - 1e-6).ceil() as u32;
-        ensure!(bars <= MAX_BARS, "A clip holds {MAX_BARS} bars");
+        ensure!(bars <= MAX_BARS, "A clip holds {MAX_BARS} bars", MAX_BARS);
         let new = self.add_phrase(&mut seq, bars, 0, notes)?;
         seq.holds(0)?;
         let by = new.start() as f64 + lead - zero;

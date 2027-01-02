@@ -40,8 +40,8 @@ impl Engine {
     }
     fn text(&self) -> String {
         match self.cores {
-            0 => format!("Auto • {}", pool::automatic()),
-            n => format!("{n} of {}", pool::cores()),
+            0 => told!("Auto • {what}", what = pool::automatic()),
+            n => told!("{n} of {what}", n, what = pool::cores()),
         }
     }
     /// A share of all the work, and how long that is in every block.
@@ -52,7 +52,7 @@ impl Engine {
         }
         let micros = load * self.last.lasts.as_secs_f32() * 1e6;
         let share = load / total;
-        (format!("{:.0}% • {micros:.0} µs", share * 100.), share)
+        (told!("{share:.0}% • {micros:.0} µs", share = share * 100., micros), share)
     }
 }
 /// What the system said when the mix asked for real-time priority, and when the
@@ -70,7 +70,7 @@ fn urgency(mix: Option<bool>, guests: Option<bool>) -> &'static str {
     }
 }
 pub(super) fn percent(x: f32) -> String {
-    format!("{:.0}%", x * 100.)
+    told!("{number:.0}%", number = x * 100.)
 }
 
 impl Studio {
@@ -98,9 +98,9 @@ impl Studio {
         }
         let count = pool::threads();
         self.status = match (cores, count) {
-            (0, n) => format!("Mixing on {n} of {} cores, chosen by itself", pool::cores()),
-            (1, _) => "Mixing on one core".into(),
-            (n, _) => format!("Mixing on {n} cores"),
+            (0, n) => said!("Mixing on {n} of {what} cores, chosen by itself", n, what = pool::cores()),
+            (1, _) => say("Mixing on one core").into(),
+            (n, _) => said!("Mixing on {n} cores", n),
         };
         if count > 1 {
             self.status += urgency(pool::granted(), audio::plugins::rank::granted());
@@ -115,7 +115,7 @@ impl Studio {
         };
         write().with_context(|| {
             let path = path.display();
-            format!("Cores changed until you close TrackCraft, but not saved in {path}")
+            told!("Cores changed until you close TrackCraft, but not saved in {path}", path)
         })
     }
     /// One core more or less than now, whoever chose that.
@@ -131,13 +131,13 @@ impl Studio {
             p.load().reset();
         }
         (self.engine.last.peak, self.engine.last.late) = (self.engine.last.now, 0);
-        self.status = "Peak load and late blocks start again".into();
+        self.status = say("Peak load and late blocks start again").into();
         Ok(())
     }
     pub(super) fn open_engine(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.engine.open = true;
-        self.status = "Engine load   •   F1 returns to Session".into();
+        self.status = say("Engine load   •   F1 returns to Session").into();
         Ok(())
     }
     /// Follow what plays.
@@ -165,7 +165,7 @@ impl Studio {
     pub(super) fn engine_rows(&self, sheet: &'static str) -> [Tool; 3] {
         let e = &self.engine;
         let r = e.last;
-        let load = format!("{} • peak {}", percent(r.now), percent(r.peak));
+        let load = told!("{percent} • peak {percent2}", percent = percent(r.now), percent2 = percent(r.peak));
         [
             tool(sheet, "Cores", e.text(), e.cores > 0),
             Tool {
@@ -179,7 +179,7 @@ impl Studio {
         let e = &self.engine;
         let s = &self.now.session;
         let page = e.page.min(self.engine_pages() - 1);
-        let turn = format!("{} of {}", page + 1, self.engine_pages());
+        let turn = told!("{page} of {engine_pages}", page = page + 1, engine_pages = self.engine_pages());
         let mut all = vec![tool("Engine", "Page", turn, false)];
         all.extend(self.engine_rows("Engine"));
         all.push(tool(
@@ -192,7 +192,7 @@ impl Studio {
             let (value, level) = e.share(load);
             Tool {
                 level,
-                ..tool(group, &label, value, false)
+                ..tool(group, label, value, false)
             }
         };
         let read = |all: &[f32], i: usize| all.get(i).copied().unwrap_or(0.);
@@ -201,17 +201,17 @@ impl Studio {
             let group = ["Load by track", "More tracks"][k * 2 / TRACKS];
             let mut row = row(
                 group,
-                format!("{} {}", i + 1, t.lane.name),
+                told!("{number} {name}", number = i + 1, name = t.lane.name),
                 read(&e.tracks, i),
             );
             row.active = i == self.now.track;
             all.push(row);
         }
         let sum = e.buses.iter().fold(0., |a, b| a + b);
-        all.push(row("Load by bus", "All buses".into(), sum));
+        all.push(row("Load by bus", say("All buses").into(), sum));
         let buses = s.routing.buses.iter().enumerate().skip(page * BUSES);
         for (i, b) in buses.take(BUSES) {
-            let label = format!("B{} {}", i + 1, b.name);
+            let label = told!("B{number} {name}", number = i + 1, name = b.name);
             all.push(row("Load by bus", label, read(&e.buses, i)));
         }
         all

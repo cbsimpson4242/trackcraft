@@ -64,6 +64,7 @@ macro_rules! segments {
 macro_rules! sixteen {
     ($what:literal) => { named!($what: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16) };
 }
+const _: [&str; 3] = crate::texts!["{n} Place", "Voice {n}", "Corner {n}"];
 const POINT_PLACE: [&str; POINTS] = points!("Place");
 const POINT_LEVEL: [&str; POINTS] = points!("Level");
 const POINT_BEND: [&str; POINTS] = points!("Bend");
@@ -468,7 +469,7 @@ const MIX: &[Spec] = &[
     amount("Level 2", 1.),
     amount("Level 3", 1.),
     amount("Level 4", 1.),
-    pick("Sum", &["Add", "Average"], 0),
+    pick("Sum", &[crate::lang::twice::MATHS_ADD, "Average"], 0),
 ];
 const COMPARE: &[Spec] = &[
     amount("Threshold", 0.5),

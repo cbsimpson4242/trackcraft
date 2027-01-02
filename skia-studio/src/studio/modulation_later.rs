@@ -202,9 +202,9 @@ pub(super) fn key_at(place: f32) -> String {
 pub(super) fn layout(m: &Modulator) -> String {
     use model::keyed::{laid, LAYOUTS};
     match laid(m) {
-        Some(i) => LAYOUTS[i].into(),
-        None if m.drawn() => "Your own".into(),
-        None => "None".into(),
+        Some(i) => say(LAYOUTS[i]).into(),
+        None if m.drawn() => say("Your own").into(),
+        None => say("None").into(),
     }
 }
 
@@ -292,8 +292,8 @@ impl Studio {
     pub(super) fn sway_row_name(&self, m: &Modulator) -> String {
         let at = self.sway_step();
         match m.kind {
-            Kind::Pitches => model::kinds::NOTES[at % 12].into(),
-            _ => format!("{} of {}", at + 1, m.used()),
+            Kind::Pitches => say(model::kinds::NOTES[at % 12]).into(),
+            _ => told!("{at} of {used}", at = at + 1, used = m.used()),
         }
     }
     /// Whether a route of the modulator acts on every frame. None for those
@@ -315,7 +315,7 @@ impl Studio {
     /// Let the chosen route go on around the ends of its setting, or stop there.
     pub(in crate::studio) fn sway_around(&mut self) -> Result<()> {
         if let Some(why) = self.sway_around_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let route = self.sway_route().context("This route is gone")?;
         let id = self.sway_id().context(NONE)?;
@@ -352,7 +352,7 @@ impl Studio {
     /// Add one of a kind that was asked for by name.
     pub(in crate::studio) fn sway_new(&mut self, kind: Kind) -> Result<()> {
         if let Some(why) = self.sway_refusal(super::Key::Add) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.sway_release()?;
         self.sway_add(kind)
@@ -435,7 +435,7 @@ impl Studio {
     pub(in crate::studio) fn sway_numbers_ask(&mut self) -> Result<()> {
         use model::shaping::{FACTORS, ORDERS};
         if let Some(why) = self.sway_numbers_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let m = self.sway_chosen().context(NONE)?;
         let last = (1..ORDERS).rev().find(|i| m.param(FACTORS + i) != 0.);
@@ -463,16 +463,16 @@ impl Studio {
             let v: f32 = number
                 .parse()
                 .ok()
-                .with_context(|| format!("“{part}” is not a number"))?;
-            anyhow::ensure!(
+                .with_context(|| told!("“{part}” is not a number", part = own(part)))?;
+            ensure!(
                 (spec.min..=spec.max).contains(&v),
-                "Each number lies between {} and {}",
-                spec.min,
-                spec.max
+                "Each number lies between {min} and {max}",
+                min = spec.min,
+                max = spec.max
             );
             all.push(v);
         }
-        anyhow::ensure!(!all.is_empty(), "Type at least one number");
+        ensure!(!all.is_empty(), "Type at least one number");
         all.resize(ORDERS, 0.);
         self.sway_edit(|list| {
             let m = list.get_mut(id).filter(|m| m.kind == Kind::Formula);
@@ -490,7 +490,7 @@ impl Studio {
     pub(in crate::studio) fn sway_layout(&mut self, which: Option<usize>, d: i32) -> Result<()> {
         use model::keyed::{laid, lay, LAYOUTS};
         if let Some(why) = self.sway_layout_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let m = self.sway_chosen().context(NONE)?;
         let next = which.unwrap_or_else(|| match laid(m) {
@@ -505,7 +505,7 @@ impl Studio {
             lay(all.get_mut(id).context(NONE)?, next);
             Ok(())
         })?;
-        self.status = format!("{} over the keys   •   Ctrl+Z to undo", LAYOUTS[next]);
+        self.status = said!("{what} over the keys   •   Ctrl+Z to undo", what = LAYOUTS[next]);
         Ok(())
     }
     /// How many voices the picture of a spread shows: those that the track's
@@ -551,7 +551,7 @@ impl Studio {
             Ok(())
         })?;
         self.sway.step = new;
-        self.status = format!("Point {} added", new + 1);
+        self.status = said!("Point {new} added", new = new + 1);
         Ok(())
     }
     pub(super) fn sway_point_remove(&mut self) -> Result<()> {
@@ -563,7 +563,7 @@ impl Studio {
             Ok(())
         })?;
         self.sway.step = at.saturating_sub(1);
-        self.status = "Point removed   •   Ctrl+Z to undo".into();
+        self.status = say("Point removed   •   Ctrl+Z to undo").into();
         Ok(())
     }
     /// The point under the pointer.
@@ -649,7 +649,7 @@ impl Studio {
     }
     pub(super) fn sway_point_erase(&mut self, h: Hit, x: f32, y: f32) -> Result<()> {
         let Some(i) = self.sway_point_at(h, x, y) else {
-            self.status = "Right click on a point to remove it".into();
+            self.status = say("Right click on a point to remove it").into();
             return Ok(());
         };
         self.sway.step = i;
@@ -670,7 +670,7 @@ impl Studio {
         let all = nodes.into_iter().flatten().enumerate();
         let mine = all.filter(|(_, n)| n.kind == audio::modular::Kind::ValueOut);
         mine.map(|(at, n)| match n.name.as_str() {
-            "" => (n.id, format!("Value out {}", at + 1), n.on),
+            "" => (n.id, told!("Value out {at}", at = at + 1), n.on),
             name => (n.id, name.into(), n.on),
         })
         .collect()
@@ -681,12 +681,12 @@ impl Studio {
         match m.offered() {
             // The oldest one that is on, as the engine has it.
             None => match all.iter().filter(|x| x.2).min_by_key(|x| x.0) {
-                Some((_, name, _)) => format!("First, {name}"),
-                None => "None in the patch".into(),
+                Some((_, name, _)) => told!("First, {name}", name),
+                None => say("None in the patch").into(),
             },
             Some(id) => match all.into_iter().find(|x| x.0 == id) {
                 Some((_, name, _)) => name,
-                None => "Gone".into(),
+                None => say("Gone").into(),
             },
         }
     }
@@ -734,7 +734,7 @@ impl Studio {
     /// Ask for that name.
     pub(in crate::studio) fn sway_knob_ask(&mut self) -> Result<()> {
         if let Some(why) = self.sway_knob_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let knob = self.sway_chosen().map_or(0, |m| m.param(0) as usize);
         let name = self.now.session.globals.name(knob);

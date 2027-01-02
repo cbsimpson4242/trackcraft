@@ -22,9 +22,10 @@ from sources import sources  # noqa: E402
 HIDDEN = r'dead_code|unused\w*|warnings'
 SWITCH = re.compile(r'(?P<inner>#!)?(?:#\s*)?\[(?:cfg_attr\([^\]]*?)?(?:allow|expect)\s*\([^)]*\b(?:'
                     + HIDDEN + r')\b[^)]*\)+\s*\](?P<rest>[^\n]*)')
-# These two are the only ones that cover many items: the engine and the session
-# in the root of the editor that shows a part of them.
-WHOLE = {('desktop/src/main.rs', 'mod audio;'), ('desktop/src/main.rs', 'mod session;')}
+# These are the only ones that cover many items: the engine, the session and the
+# languages in the root of the editor that shows a part of them.
+WHOLE = {('desktop/src/main.rs', 'mod audio;'), ('desktop/src/main.rs', 'mod session;'),
+         ('desktop/src/main.rs', 'mod lang;')}
 
 
 def switches(text):

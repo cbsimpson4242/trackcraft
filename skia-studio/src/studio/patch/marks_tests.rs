@@ -221,7 +221,7 @@ fn modules_go_into_cables_and_into_the_place_of_others() {
     d.key(Key::Accept(false));
     let n = d.p.node(0).unwrap();
     assert_eq!(
-        (n.kind, n.title(), n.params[2]),
+        (n.kind, &*n.title(), n.params[2]),
         (Kind::Pulse, "Lead", 0.33)
     );
     assert_eq!(find(&d, (0, 0), (1, 0)), Some(1.));

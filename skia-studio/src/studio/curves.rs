@@ -19,7 +19,6 @@ use crate::{
     },
     studio::patch::Home,
 };
-use anyhow::bail;
 use std::{
     cell::{Cell, RefCell},
     sync::Arc,
@@ -120,9 +119,7 @@ pub const OWN: &str = "Yours";
 fn cycle(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
-fn plural(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-}
+use lang::count as plural;
 /// How near the pointer has to be to a point, in pixels.
 const NEAR: f32 = 11.;
 /// One step without a grid, of the whole width and height.
@@ -228,14 +225,14 @@ fn edited(d: &mut Drawing, limits: Limits, grid: Grid, at: usize, k: Key) -> Res
             d.shift(at, p.at, level, true);
         }
         Key::Add if limits.steps => {
-            ensure!(n < limits.most, "There are {} steps already", limits.most);
+            ensure!(n < limits.most, "There are {most} steps already", most = limits.most);
             d.points.insert(at + 1, p);
             settle(d, limits);
             return Ok(at + 1);
         }
         Key::Add => {
             ensure!(!limits.even, FIXED);
-            ensure!(n < limits.most, "This curve has {} points already", n);
+            ensure!(n < limits.most, "This curve has {n} points already", n);
             // In the middle of the way to the next point. When that is full, the
             // widest gap is next, so that a held key fills the whole curve.
             let gap = |i: usize| Some((d.points.get(i)?.at, d.points.get(i + 1)?.at));
@@ -255,8 +252,8 @@ fn edited(d: &mut Drawing, limits: Limits, grid: Grid, at: usize, k: Key) -> Res
             ensure!(!limits.even || limits.steps, FIXED);
             ensure!(
                 n > limits.least,
-                "This curve needs at least {}",
-                plural(limits.least, if limits.steps { "step" } else { "point" })
+                "This curve needs at least {plural}",
+                plural = plural(limits.least, if limits.steps { "step" } else { "point" })
             );
             ensure!(
                 !limits.ends || at > 0 && !last,
@@ -391,7 +388,7 @@ impl Board {
             // program.
             out.sort_by_key(|i| match i.origin {
                 Origin::Factory(_) => (true, String::new()),
-                _ => (false, i.about.name.to_lowercase()),
+                _ => (false, i.called().to_string().to_lowercase()),
             });
             *list = (mark, Arc::new(out));
         }
@@ -565,20 +562,20 @@ impl Studio {
         match goal {
             Goal::Node(..) => {
                 let n = node_of(s, goal).map(|n| n.title().to_string());
-                format!("Curve of the module {}", n.unwrap_or_default())
+                told!("Curve of the module {n}", n = n.unwrap_or_default())
             }
             Goal::Modulator(..) => {
                 let m = modulator_of(s, goal).map(|m| match m.name.as_str() {
-                    "" => m.kind.name().to_string(),
+                    "" => say(m.kind.name()).to_string(),
                     name => name.to_string(),
                 });
-                format!("Curve of the modulator {}", m.unwrap_or_default())
+                told!("Curve of the modulator {what}", what = m.unwrap_or_default())
             }
             Goal::Device(_, _, _, which) => {
                 let two = ["Both channels, or the middle", "The sides"][which.min(1)];
                 let m = module_of(s, goal);
                 let name = m.map_or("", |m| crate::audio::sound::catalog::title(m.kind));
-                format!("{name}   •   {two}")
+                told!("{name}   •   {two}", name, two)
             }
         }
     }
@@ -658,7 +655,7 @@ impl Studio {
         let goal = self.curves_goal().context(NONE)?;
         self.curves_put(goal, "Curve from the library", d)?;
         self.curves_follow();
-        Ok(self.curves_title(goal).to_lowercase())
+        Ok(lang::lower(&self.curves_title(goal)))
     }
     /// The curve that would be saved.
     pub(in crate::studio) fn curves_drawn(&self) -> Result<Drawing> {
@@ -679,41 +676,41 @@ impl Studio {
         let at = b.at.min(d.points.len().checked_sub(1)?);
         let p = d.points[at];
         let what = if limits.steps { "Step" } else { "Point" };
-        let mut out = format!("{what} {} of {}", at + 1, d.points.len());
-        out += &format!(
-            "   •   at {:.1}%, level {:.1}%",
-            p.at * 100.,
-            p.level * 100.
+        let mut out = told!("{what} {at} of {points}", what, at = at + 1, points = d.points.len());
+        out += &told!(
+            "   •   at {at:.1}%, level {level:.1}%",
+            at = p.at * 100.,
+            level = p.level * 100.
         );
         if !limits.even && at + 1 < d.points.len() {
-            out += &format!("   •   {}", p.line.name().to_lowercase());
+            out += &told!("   •   {line}", line = lang::lower(p.line.name()));
             if p.line.choice() == 2 {
                 let early = if p.line == Line::Curved {
                     -p.bend
                 } else {
                     p.bend
                 };
-                out += &format!(" {:+.0}%", early * 100.);
+                out += &told!(" {early:+.0}%", early = early * 100.);
             }
         }
         Some(out)
     }
     fn curves_say(&mut self) {
         if let Some(text) = self.curves_point() {
-            self.status = text;
+            self.status = text.into();
         }
     }
     fn curves_say_pick(&mut self) {
         let list = self.curves_list();
         let Some(b) = &self.desk.board else { return };
         self.status = match list.get(b.pick) {
-            Some(i) => format!(
-                "{}, {} of {}   •   Enter uses it",
-                i.about.name,
-                b.pick + 1,
-                list.len()
+            Some(i) => said!(
+                "{name}, {pick} of {list}   •   Enter uses it",
+                name = i.called(),
+                pick = b.pick + 1,
+                list = list.len()
             ),
-            None => "No curve of this sort. Save one with S".into(),
+            None => say("No curve of this sort. Save one with S").into(),
         };
     }
     pub(in crate::studio) fn curves_key(&mut self, k: Key) -> Result<()> {
@@ -732,7 +729,7 @@ impl Studio {
         match k {
             Key::Close => {
                 self.desk.board = None;
-                self.status = "Curve window closed".into();
+                self.status = say("Curve window closed").into();
                 return Ok(());
             }
             Key::Side => {
@@ -802,8 +799,8 @@ impl Studio {
                 };
                 self.desk.sketch = b.sketch();
                 self.status = match next {
-                    0 => format!("No grid {what}"),
-                    n => format!("Grid of {n} parts {what}"),
+                    0 => said!("No grid {what}", what),
+                    n => said!("Grid of {n} parts {what}", n, what),
                 };
                 Ok(())
             }
@@ -935,8 +932,8 @@ impl Studio {
                 None => {
                     ensure!(
                         d.points.len() < limits.most,
-                        "This curve has {} points already",
-                        limits.most
+                        "This curve has {most} points already",
+                        most = limits.most
                     );
                     let grid = if mods.shift {
                         Grid { across: 0, up: 0 }

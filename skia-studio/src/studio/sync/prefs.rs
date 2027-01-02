@@ -121,7 +121,7 @@ impl Studio {
         self.sync.path = Some(path);
         if self.sync.prefs.session {
             if let Err(e) = self.meet_open() {
-                self.status = format!("No shared session   •   {e:#}");
+                self.status = said!("No shared session   •   {e:#}", e);
             }
         }
     }
@@ -136,7 +136,7 @@ impl Studio {
             })
         };
         if let Err(e) = write() {
-            self.status = format!("Sync settings could not be saved   •   {e:#}");
+            self.status = said!("Sync settings could not be saved   •   {e:#}", e);
         }
     }
 }

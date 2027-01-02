@@ -373,7 +373,7 @@ impl Session {
     /// are linked now, false if it got the content for itself.
     pub fn put_pattern(&mut self, from: Spot, to: Spot) -> Result<bool> {
         if let Some(why) = self.pattern_refusal(from, to) {
-            bail!("{why}");
+            bail!("{why}", why);
         }
         for i in [from.0, to.0] {
             if self.tracks[i].takes_notes() {

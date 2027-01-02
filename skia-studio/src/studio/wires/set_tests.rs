@@ -45,7 +45,7 @@ fn page(cards: &[(&'static str, usize, usize)]) -> Result<(Desk, Bench)> {
 fn rows(a: &mut Desk) -> Vec<(String, String, bool)> {
     a.app.refresh_tools(900.);
     let all = a.app.panel.tools.iter().filter(|t| t.group == LIST);
-    all.map(|t| (t.label.clone(), t.value.clone(), t.active)).collect()
+    all.map(|t| (t.label.to_string(), t.value.clone(), t.active)).collect()
 }
 fn parts(a: &Desk) -> Vec<(&str, u16, u16, bool)> {
     let all = a.panel.io.parts.iter();

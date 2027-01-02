@@ -15,7 +15,8 @@ use crate::{
     },
     Viewport,
 };
-use anyhow::{anyhow, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use sdl2::{
     event::{Event, WindowEvent},
     mouse::{MouseButton, MouseUtil},
@@ -190,7 +191,7 @@ pub struct Screens {
 fn context(video: &VideoSubsystem, window: &Window) -> Result<(GLContext, gpu::DirectContext)> {
     let gl = window
         .gl_create_context()
-        .map_err(|e| anyhow!("OpenGL 3.3 required: {e}"))?;
+        .map_err(|e| anyhow!("OpenGL 3.3 required: {e}", e))?;
     let _ = video.gl_set_swap_interval(1);
     let interface = gpu::gl::Interface::new_load_with(|name| {
         if name == "eglGetCurrentDisplay" {

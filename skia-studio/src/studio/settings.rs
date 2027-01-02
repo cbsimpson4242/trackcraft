@@ -384,7 +384,7 @@ impl Settings {
     /// are by default. The second value counts those.
     fn read(data: &[u8]) -> Result<(Self, usize)> {
         let Value::Object(entries) = serde_json::from_slice(data)? else {
-            anyhow::bail!("No settings in it");
+            bail!("No settings in it");
         };
         let (mut good, mut now, mut bad) = (Map::new(), Self::default(), 0);
         for (key, value) in entries {
@@ -449,14 +449,14 @@ impl Studio {
             Ok((set, bad)) => {
                 self.prefs.set = set;
                 if bad > 0 {
-                    self.status = format!("{bad} settings were not understood and are at default");
+                    self.status = said!("{bad} settings were not understood and are at default", bad);
                 }
             }
             Err(_) if !path.exists() => {}
             Err(e) => {
                 // A copy stays for whoever wants to repair it.
                 let _ = fs::copy(&path, path.with_extension("json.bak"));
-                self.status = format!("{} unreadable: {e:#}", path.display());
+                self.status = said!("{path} unreadable: {e:#}", path = path.display(), e);
             }
         }
         let (folder, first) = (path.parent().map(Path::to_owned), !path.exists());
@@ -473,7 +473,7 @@ impl Studio {
             })
         };
         if let Err(e) = write() {
-            self.status = format!("Settings not saved: {e:#}");
+            self.status = said!("Settings not saved: {e:#}", e);
         }
     }
     /// Change something, let it take effect and keep it.
@@ -533,7 +533,7 @@ impl Studio {
             false => "This is the smallest scale",
         })?;
         self.prefer(|s| s.scale = next);
-        self.status = format!("Interface at {next}%");
+        self.status = said!("Interface at {next}%", next);
         Ok(())
     }
     /// The next step. From automatic, it is the one beside what is shown.
@@ -550,7 +550,7 @@ impl Studio {
     }
     pub fn scale_auto(&mut self) -> Result<()> {
         self.prefer(|s| s.scale = 0);
-        self.status = "Interface scale follows the window".into();
+        self.status = say("Interface scale follows the window").into();
         Ok(())
     }
     pub(super) fn scale_turn(&mut self, d: i32) -> Result<()> {
@@ -558,13 +558,13 @@ impl Studio {
         // How much of it there is room for is known with the next picture.
         match self.prefs.set.scale {
             0 => return self.scale_auto(),
-            n => self.status = format!("Interface at {n}%"),
+            n => self.status = said!("Interface at {n}%", n),
         }
         Ok(())
     }
     pub fn theme_step(&mut self, d: i32) -> Result<()> {
         self.prefer(|s| s.theme = turn(&theme::Theme::ALL, s.theme, d));
-        self.status = format!("{} theme", self.prefs.set.theme.name());
+        self.status = said!("{theme} theme", theme = self.prefs.set.theme.name());
         Ok(())
     }
     pub fn rows_preset(&mut self, rows: Rows) -> Result<()> {
@@ -572,21 +572,21 @@ impl Studio {
         // Also when it was chosen before and the rows were changed since.
         self.arrange.zoom = rows.zoom();
         self.reveal_row(session::folders::Row::Track(self.now.track));
-        self.status = format!("{} rows", rows.name());
+        self.status = said!("{rows} rows", rows = rows.name());
         Ok(())
     }
     pub fn open_settings(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.prefs.page = true;
-        self.status = "Settings   •   They apply at once   •   F1 returns to Session".into();
+        self.status = say("Settings   •   They apply at once   •   F1 returns to Session").into();
         Ok(())
     }
     pub(super) fn scale_text(&self) -> String {
         let shown = (self.prefs.shown * 100.).round() as u16;
         match self.prefs.set.scale {
-            0 => format!("Auto • {shown}%"),
-            n if shown + 1 < n => format!("{shown}% of {n}%"),
-            n => format!("{n}%"),
+            0 => told!("Auto • {shown}%", shown),
+            n if shown + 1 < n => told!("{shown}% of {n}%", shown, n),
+            n => told!("{n}%", n),
         }
     }
     pub(super) fn settings_tools(&self) -> Vec<Tool> {
@@ -608,8 +608,8 @@ impl Studio {
                 "Saving",
                 "Autosave",
                 match s.autosave {
-                    0 => "Off".to_string(),
-                    n => format!("Every {n} min"),
+                    0 => say("Off").to_string(),
+                    n => told!("Every {n} min", n),
                 },
                 s.autosave != 0,
             ),
@@ -656,7 +656,7 @@ impl Studio {
                 "Library",
                 "Project folders",
                 match self.start_folders().len() {
-                    0 => "None".to_string(),
+                    0 => say("None").to_string(),
                     n => n.to_string(),
                 },
                 false,
@@ -664,16 +664,13 @@ impl Studio {
             tool(
                 "Library",
                 "Creator",
-                match s.browser.creator.as_str() {
-                    "" => "Nobody",
-                    name => name,
-                },
+                lang::Name::or(&s.browser.creator, "Nobody"),
                 false,
             ),
             tool(
                 "Library",
                 "Preview level",
-                format!("{}%", s.browser.level),
+                told!("{level}%", level = s.browser.level),
                 false,
             ),
             tool(
@@ -696,7 +693,7 @@ impl Studio {
             ),
             tool("Audio", "Audio device", key("go.audio"), false),
             tool("Audio", "Monitors", "Open", false),
-            tool("Playing", "Space", s.pause.name(), false),
+            tool("Playing", lang::twice::KEY_SPACE, s.pause.name(), false),
             tool("Playing", "Stop", s.stop.name(), false),
             tool(
                 "Playing",
@@ -756,7 +753,7 @@ impl Studio {
             tool(
                 "Playing notes",
                 "Lowest key",
-                format!("C{}", s.low as i32 - 1),
+                told!("C{what}", what = s.low as i32 - 1),
                 false,
             ),
             tool("Playing notes", "Octaves shown", s.octaves, false),
@@ -764,7 +761,7 @@ impl Studio {
             tool("Playing notes", "Network control", "Open", false),
             tool("Help", "Hints", s.hints.name(), s.hints != Hints::Off),
             tool("Help", "Help panel", s.help_side.name(), false),
-            tool("Help", "Language", self.language_name(), false),
+            tool("Help", "Language", self.language_told(), false),
             tool("Help", "Manual", key("help.manual"), false),
             tool("Help", "Shortcuts", key("help.shortcuts"), false),
             tool("Help", "Tour", key("help.tour"), false),
@@ -779,7 +776,7 @@ impl Studio {
         let what = self.panel.tools.get(k).map(|t| (t.group, t.label.clone()));
         let (group, label) = what.context("Control changed")?;
         let by = |n: u8, d: i32, low: i32, high: i32| (n as i32 + d).clamp(low, high) as u8;
-        match (group, label.as_str()) {
+        match (group, &*label) {
             (_, "Theme") => return self.theme_step(d),
             (_, "Contrast") => self.prefer(|s| {
                 let next = s.contrast as i32 + d;
@@ -799,8 +796,8 @@ impl Studio {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();
                 self.status = match self.prefs.set.autosave {
-                    0 => "No recovery copies are written by themselves".into(),
-                    n => format!("Unsaved work gets a recovery copy every {n} min"),
+                    0 => say("No recovery copies are written by themselves").into(),
+                    n => said!("Unsaved work gets a recovery copy every {n} min", n),
                 };
                 return Ok(());
             }
@@ -855,11 +852,11 @@ impl Studio {
             (_, "Manual") => return self.perform(commands::index("help.manual")),
             (_, "Tour") => return self.perform(commands::index("help.tour")),
             ("Library", name) => return self.library_wish(name, d),
-            _ => anyhow::bail!("Control changed"),
+            _ => bail!("Control changed"),
         }
         let value = self.settings_tools().into_iter().nth(k);
         if let Some(t) = value {
-            self.status = format!("{}   •   {}", t.label, t.value);
+            self.status = said!("{label}   •   {value}", label = t.label, value = t.value);
         }
         Ok(())
     }

@@ -284,7 +284,7 @@ pub fn files(s: &Session) -> Vec<String> {
     all.into_iter().map(|o| title(&o.file())).collect()
 }
 fn title(of: &Of) -> String {
-    of.as_ref().map_or(REST, |t| t.name()).to_owned()
+    of.as_ref().map_or(crate::lang::Name::Word(REST), |t| t.name()).to_string()
 }
 
 fn apart(s: &Session) -> Result<Apart> {
@@ -336,8 +336,9 @@ fn apart(s: &Session) -> Result<Apart> {
     let count = s.routing.buses.len() + more;
     ensure!(
         count <= MAX_BUSES,
-        "Too many buses are shared by several stem types: {count} would be needed, and up to {MAX_BUSES} fit. Export stems of tracks, or give a folder one type"
-    );
+        "Too many buses are shared by several stem types: {count} would be needed, and up to {MAX_BUSES} fit. Export stems of tracks, or give a folder one type",
+        count,
+        MAX_BUSES);
     // Hardware is there once, and a pass in real time kept what came back from
     // it once: devices, and modulators that read a voltage.
     let wired = io::bay::spots(&s);
@@ -345,8 +346,8 @@ fn apart(s: &Session) -> Result<Apart> {
         let old = s.routing.buses[i - tracks].clone();
         ensure!(
             wired.iter().all(|w| w.owner != Owner::Bus(old.id)),
-            "{} has hardware that several stem types share. It can play all of them, but not each",
-            old.name
+            "{name} has hardware that several stem types share. It can play all of them, but not each",
+            name = old.name
         );
         for order in &ways.through[i] {
             let new = s.routing.add(&old.name)?;

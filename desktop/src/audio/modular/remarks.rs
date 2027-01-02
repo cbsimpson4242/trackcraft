@@ -51,8 +51,8 @@ impl Patch {
     pub(super) fn check_remarks(&self) -> Result<()> {
         ensure!(
             self.remarks.len() <= MAX_REMARKS && self.regions.len() <= MAX_REMARKS,
-            "A patch has up to {MAX_REMARKS} texts and as many frames"
-        );
+            "A patch has up to {MAX_REMARKS} texts and as many frames",
+            MAX_REMARKS);
         let good = |r: &Note| placed(&r.at) && plain(&r.text) && !r.text.is_empty();
         ensure!(self.remarks.iter().all(good), "A text cannot be shown");
         let good = |f: &Frame| {

@@ -2,6 +2,7 @@
 //! Carries a script out. Every event has a number of steps and an amount of
 //! memory that it may use, and is given up once it takes more. What happened
 //! until then stays, and the next event starts afresh.
+use crate::lang::{own, say};
 use super::{
     super::{
         mapping::{self, Assembler, Grip},
@@ -179,7 +180,7 @@ struct Run<'a> {
 struct Nowhere;
 impl World for Nowhere {
     fn read(&mut self, _: &'static Place, _: &[Index], _: Aspect) -> Result<Value, String> {
-        Err("The program can only be asked in handlers, functions and rules".into())
+        Err(say("The program can only be asked in handlers, functions and rules").into())
     }
     fn write(
         &mut self,
@@ -300,7 +301,7 @@ impl Script {
                 let name = &self.program.globals[i];
                 return Err(Fault::new(
                     1,
-                    format!("The variables hold too much, {name} above all"),
+                    told!("The variables hold too much, {name} above all", name),
                 ));
             }
         }
@@ -776,7 +777,7 @@ fn mapped(b: &Bind, takeover: Takeover, reading: Reading) -> Mapping {
     m
 }
 impl Run<'_> {
-    fn bad<T>(&self, text: impl Into<String>) -> Res<T> {
+    fn bad<T>(&self, text: impl Into<crate::lang::Said>) -> Res<T> {
         Err(Fault::new(self.line, text))
     }
     fn step(&mut self, n: usize) -> Res<()> {
@@ -785,7 +786,7 @@ impl Run<'_> {
             self.steps = 0;
             return Err(Fault {
                 line: self.line,
-                text: format!("This never came to an end within {STEPS} steps and was given up"),
+                text: told!("This never came to an end within {steps} steps and was given up", steps = STEPS),
                 runaway: true,
             });
         }
@@ -798,7 +799,7 @@ impl Run<'_> {
             self.bytes = 0;
             return Err(Fault {
                 line: self.line,
-                text: "This takes too much memory and was given up".into(),
+                text: say("This takes too much memory and was given up").into(),
                 runaway: true,
             });
         }
@@ -816,17 +817,13 @@ impl Run<'_> {
     // --------------------------------------------------------------- loading
 
     /// A whole number for each element, worked out once.
-    fn fixed(&mut self, e: &Expr, at: usize, low: i64, high: i64, what: &str) -> Res<i64> {
+    fn fixed(&mut self, e: &Expr, at: usize, low: i64, high: i64, what: &'static str) -> Res<i64> {
         self.line = e.line;
         let v = self.eval(e, &mut [Value::from(at + 1)])?;
         let n = v.num().filter(|n| n.fract() == 0.).map(|n| n as i64);
         match n.filter(|n| (low..=high).contains(n)) {
             Some(n) => Ok(n),
-            None => self.bad(format!(
-                "{what} goes from {low} to {high}, and number {} would be {}",
-                at + 1,
-                v.show()
-            )),
+            None => self.bad(told!("{what} goes from {low} to {high}, and number {other} would be {third}", what, low, high, other = at + 1, third = v.show())),
         }
     }
     fn channel(&mut self, e: &Option<Expr>, at: usize) -> Res<Option<u8>> {
@@ -878,14 +875,7 @@ impl Run<'_> {
             if let Some(b) = out[..i].iter().find(same) {
                 let name = |p: &Point| self.p.controls[p.control].name.clone();
                 self.line = self.p.controls[a.control].line;
-                return self.bad(format!(
-                    "{} {} sends the same as {} {}: {}",
-                    name(a),
-                    a.at + 1,
-                    name(b),
-                    b.at + 1,
-                    a.signal.name()
-                ));
+                return self.bad(told!("{what} {other} sends the same as {third} {fourth}: {fifth}", what = name(a), other = a.at + 1, third = name(b), fourth = b.at + 1, fifth = a.signal.name()));
             }
         }
         Ok(out)
@@ -996,7 +986,7 @@ impl Run<'_> {
             out.push(match v {
                 Value::Num(n) if n.fract() == 0. && n.abs() < 1e15 => Index::Num(n as i64),
                 Value::Text(t) => Index::Text(t),
-                v => return self.bad(format!("A {} is no number of a place", v.kind())),
+                v => return self.bad(told!("A {what} is no number of a place", what = v.kind())),
             });
         }
         Ok(out)
@@ -1187,7 +1177,7 @@ impl Run<'_> {
         let v = self.eval(e, room)?;
         self.line = e.line;
         v.num().map_or_else(
-            || self.bad(format!("Expected a number and got {}", said(&v))),
+            || self.bad(told!("Expected a number and got {what}", what = said(&v))),
             Ok,
         )
     }
@@ -1277,7 +1267,7 @@ impl Run<'_> {
             St::Each(slot, e, body) => {
                 let v = self.eval(e, room)?;
                 let Value::List(list) = &v else {
-                    return self.bad(format!("Expected a list and got {}", said(&v)));
+                    return self.bad(told!("Expected a list and got {what}", what = said(&v)));
                 };
                 for x in &list.items {
                     self.step(1)?;
@@ -1311,7 +1301,7 @@ impl Run<'_> {
                 self.line = line;
                 let least = if *again { 10. } else { 0. };
                 if !(least..=3_600_000.).contains(&ms) {
-                    return self.bad(format!("A time goes from {least} to 3600000 milliseconds"));
+                    return self.bad(told!("A time goes from {least} to 3600000 milliseconds", least));
                 }
                 if self.s.timers.len() >= TIMERS {
                     return self.bad("Too many calls are waiting. cancel forgets them");
@@ -1330,7 +1320,7 @@ impl Run<'_> {
                 self.line = line;
                 let name = v.show();
                 let Some(to) = self.p.modes().find(|m| m.1 == name).map(|m| m.0) else {
-                    return self.bad(format!("There is no mode called {name}"));
+                    return self.bad(told!("There is no mode called {name}", name));
                 };
                 self.enter(to)?;
             }
@@ -1367,7 +1357,7 @@ impl Run<'_> {
                 let name = self.eval(e, room)?.show();
                 match all.iter().position(|x| x.1 == name) {
                     Some(i) => i,
-                    None => return self.bad(format!("There is no page called {name} here")),
+                    None => return self.bad(told!("There is no page called {name} here", name)),
                 }
             }
         };
@@ -1449,7 +1439,7 @@ impl Run<'_> {
         let n = v.num().filter(|n| n.fract() == 0.);
         match n.filter(|n| (1. ..=count as f64).contains(n)) {
             Some(n) => Ok(n as usize - 1),
-            None => self.bad(format!("There is no number {} among {count}", v.show())),
+            None => self.bad(told!("There is no number {what} among {count}", what = v.show(), count)),
         }
     }
     /// Change one item of a list, and of lists within it.
@@ -1459,7 +1449,7 @@ impl Run<'_> {
             return Ok(());
         };
         let Value::List(list) = all else {
-            return self.bad(format!("{} has no items", said(all)));
+            return self.bad(told!("{what} has no items", what = said(all)));
         };
         let n = list.items.len();
         let i = match first.num() {
@@ -1494,14 +1484,14 @@ impl Run<'_> {
         let n = items.len();
         match Value::list(items) {
             Some(v) => Ok(v),
-            None if n > LONGEST => self.bad(format!("A list has at most {LONGEST} items")),
+            None if n > LONGEST => self.bad(told!("A list has at most {longest} items", longest = LONGEST)),
             None => self.bad("Lists are nested too deep"),
         }
     }
     fn text(&mut self, t: String) -> Res<Value> {
         self.take(32 + t.len())?;
         if t.len() > LONGEST && t.chars().count() > LONGEST {
-            return self.bad(format!("A text has at most {LONGEST} letters"));
+            return self.bad(told!("A text has at most {longest} letters", longest = LONGEST));
         }
         Ok(Value::Text(t.into()))
     }
@@ -1528,7 +1518,7 @@ impl Run<'_> {
                 self.line = e.line;
                 match v.num() {
                     Some(n) => (-n).into(),
-                    None => return self.bad(format!("{} has no less than zero", said(&v))),
+                    None => return self.bad(told!("{what} has no less than zero", what = said(&v))),
                 }
             }
             Ex::And(a, b) => {
@@ -1618,7 +1608,7 @@ impl Run<'_> {
     }
     fn item(&mut self, all: &Value, i: &Value) -> Res<Value> {
         let Some(n) = i.num().filter(|n| n.fract() == 0.) else {
-            return self.bad(format!("{} is no number of an item", said(i)));
+            return self.bad(told!("{what} is no number of an item", what = said(i)));
         };
         let place = |len: usize| {
             let n = if n < 0. { len as f64 + 1. + n } else { n };
@@ -1635,7 +1625,7 @@ impl Run<'_> {
                 c.map_or(Value::None, |c| c.to_string().into())
             }
             Value::None => Value::None,
-            v => return self.bad(format!("{} has no items", said(v))),
+            v => return self.bad(told!("{what} has no items", what = said(v))),
         })
     }
     fn sum(&mut self, op: Op, a: Value, b: Value) -> Res<Value> {
@@ -1699,11 +1689,7 @@ impl Run<'_> {
                     Rem => "%",
                     _ => "the order of",
                 };
-                self.bad(format!(
-                    "{sign} does not go with {} and {}",
-                    said(&a),
-                    said(&b)
-                ))
+                self.bad(told!("{sign} does not go with {what} and {other}", sign, what = said(&a), other = said(&b)))
             }
         }
     }
@@ -1714,31 +1700,23 @@ impl Run<'_> {
         self.step(2)?;
         let num = |r: &Self, i: usize| match args.get(i) {
             Some(Value::Num(n)) => Ok(*n),
-            Some(v) => r.bad(format!("{} takes a number and gets {}", f.name, said(v))),
+            Some(v) => r.bad(told!("{what} takes a number and gets {other}", what = f.name, other = said(v))),
             None => Ok(0.),
         };
         let whole = |r: &Self, i: usize| {
             let n = num(r, i)?;
             if n.fract() != 0. || n.abs() > 1e15 {
-                return r.bad(format!("{} takes a whole number and gets {n}", f.name));
+                return r.bad(told!("{what} takes a whole number and gets {n}", what = f.name, n));
             }
             Ok(n as i64)
         };
         let text = |r: &Self, i: usize| match args.get(i) {
             Some(Value::Text(t)) => Ok(t.clone()),
-            v => r.bad(format!(
-                "{} takes a text and gets {}",
-                f.name,
-                v.map_or("nothing".into(), said)
-            )),
+            v => r.bad(told!("{what} takes a text and gets {other}", what = f.name, other = v.map_or("nothing".into(), said))),
         };
         let list = |r: &Self, i: usize| match args.get(i) {
             Some(Value::List(l)) => Ok(l.clone()),
-            v => r.bad(format!(
-                "{} takes a list and gets {}",
-                f.name,
-                v.map_or("nothing".into(), said)
-            )),
+            v => r.bad(told!("{what} takes a list and gets {other}", what = f.name, other = v.map_or("nothing".into(), said))),
         };
         let first = args.first().cloned().unwrap_or_default();
         Ok(match f.name {
@@ -1752,7 +1730,7 @@ impl Run<'_> {
                 let mut out: Option<f64> = None;
                 for v in &all {
                     let Some(n) = v.num() else {
-                        return self.bad(format!("{} takes numbers and gets {}", f.name, said(v)));
+                        return self.bad(told!("{what} takes numbers and gets {other}", what = f.name, other = said(v)));
                     };
                     out = Some(match out {
                         None => n,
@@ -1836,7 +1814,7 @@ impl Run<'_> {
                 Value::List(l) => l.items.len().into(),
                 Value::Text(t) => t.chars().count().into(),
                 Value::None => 0usize.into(),
-                v => return self.bad(format!("{} has no length", said(v))),
+                v => return self.bad(told!("{what} has no length", what = said(v))),
             },
             "part" => {
                 let from = whole(self, 1)?.max(1) as usize - 1;
@@ -1853,7 +1831,7 @@ impl Run<'_> {
                         let t = t.chars().skip(from).take(count).collect();
                         self.text(t)?
                     }
-                    v => return self.bad(format!("{} has no parts", said(v))),
+                    v => return self.bad(told!("{what} has no parts", what = said(v))),
                 }
             }
             "find" => match &first {
@@ -1870,7 +1848,7 @@ impl Run<'_> {
                         .map_or(0, |i| t[..i].chars().count() + 1)
                         .into()
                 }
-                v => return self.bad(format!("Nothing is in {}", said(v))),
+                v => return self.bad(told!("Nothing is in {what}", what = said(v))),
             },
             "add" => {
                 let l = list(self, 0)?;
@@ -1881,7 +1859,7 @@ impl Run<'_> {
             "list" => {
                 let n = whole(self, 0)?;
                 if !(0..=LONGEST as i64).contains(&n) {
-                    return self.bad(format!("A list has 0 to {LONGEST} items"));
+                    return self.bad(told!("A list has 0 to {longest} items", longest = LONGEST));
                 }
                 let x = args.get(1).cloned().unwrap_or_default();
                 self.list(vec![x; n as usize])?
@@ -1889,7 +1867,7 @@ impl Run<'_> {
             "range" => {
                 let (a, b) = (whole(self, 0)?, whole(self, 1)?);
                 if b - a >= LONGEST as i64 {
-                    return self.bad(format!("A list has at most {LONGEST} items"));
+                    return self.bad(told!("A list has at most {longest} items", longest = LONGEST));
                 }
                 self.list((a..=b).map(|n| Value::Num(n as f64)).collect())?
             }
@@ -2020,9 +1998,7 @@ impl Run<'_> {
                         start + x.rem_euclid(4) + 4 * row + 16 * y.div_euclid(4) + 32 * bank
                     }
                     other => {
-                        return self.bad(format!(
-                        "There is no layout {other}. There are fourths, thirds, in_scale and drums"
-                    ))
+                        return self.bad(told!("There is no layout {other}. There are fourths, thirds, in_scale and drums", other = own(other)))
                     }
                 };
                 match (0..128).contains(&k) {
@@ -2049,10 +2025,7 @@ impl Run<'_> {
             "send" => {
                 let all = self.bytes(&first)?;
                 if !device::whole(&all) {
-                    return self.bad(format!(
-                        "These bytes are no whole messages: {}",
-                        first.show().chars().take(60).collect::<String>()
-                    ));
+                    return self.bad(told!("These bytes are no whole messages: {what}", what = first.show().chars().take(60).collect::<String>()));
                 }
                 self.effect(Effect::Bytes(all))?;
                 Value::None
@@ -2082,7 +2055,7 @@ impl Run<'_> {
                     .for_each(|l| l.told = None);
                 Value::None
             }
-            other => return self.bad(format!("{other} is not there")),
+            other => return self.bad(told!("{other} is not there", other)),
         })
     }
     fn effect(&mut self, e: Effect) -> Res<()> {
@@ -2103,7 +2076,7 @@ impl Run<'_> {
                         .num()
                         .filter(|n| n.fract() == 0. && (0. ..=255.).contains(n));
                     let Some(n) = n else {
-                        return self.bad(format!("{} is no byte. Bytes go from 0 to 255", said(x)));
+                        return self.bad(told!("{what} is no byte. Bytes go from 0 to 255", what = said(x)));
                     };
                     out.push(n as u8);
                 }
@@ -2117,7 +2090,7 @@ impl Run<'_> {
                     None => self.bad("?? cannot be sent"),
                 }
             }
-            v => self.bad(format!("Expected bytes and got {}", said(v))),
+            v => self.bad(told!("Expected bytes and got {what}", what = said(v))),
         }
     }
     fn key(&mut self, root: f64, scale: &Value) -> Res<key::Key> {
@@ -2126,7 +2099,7 @@ impl Run<'_> {
             s.name.eq_ignore_ascii_case(&name) || s.short.eq_ignore_ascii_case(&name)
         };
         let Some(i) = key::SCALES.iter().position(same) else {
-            return self.bad(format!("There is no scale called {name}"));
+            return self.bad(told!("There is no scale called {name}", name));
         };
         Ok(key::Key::new(root.rem_euclid(12.) as u8, i as u8))
     }
@@ -2143,9 +2116,9 @@ fn scale_key(k: &key::Key, n: i32) -> Value {
 fn said(v: &Value) -> String {
     match v {
         Value::None => "none".into(),
-        Value::Text(t) => format!("the text \"{}\"", t.chars().take(24).collect::<String>()),
-        Value::List(l) => format!("a list of {}", l.items.len()),
-        Value::Bool(b) => format!("a switch that is {}", if *b { "on" } else { "off" }),
+        Value::Text(t) => told!("the text \"{what}\"", what = t.chars().take(24).collect::<String>()),
+        Value::List(l) => told!("a list of {what}", what = l.items.len()),
+        Value::Bool(b) => told!("a switch that is {what}", what = if *b { "on" } else { "off" }),
         Value::Num(_) => v.show(),
     }
 }

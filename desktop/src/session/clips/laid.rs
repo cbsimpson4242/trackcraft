@@ -562,7 +562,7 @@ impl Session {
         };
         if t.takes_notes() && matches!(heard.laid(), Cow::Owned(_)) {
             bail!(notefx::Unplayed(
-                "this track".into(),
+                told!("this track"),
                 "Its clips repeat or cover each other"
             ));
         }

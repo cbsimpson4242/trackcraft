@@ -35,7 +35,7 @@ pub(super) const SATURATE: &[Spec] = &[
 pub(super) const LEVELS: usize = 8;
 pub(super) const FOLD: &[Spec] = &[
     MIX,
-    lin("Fold", 0., 1., 0.35, Percent),
+    lin(crate::lang::twice::WAVE_FOLD, 0., 1., 0.35, Percent),
     pick("Shape", FOLDS, 0),
     lin("Symmetry", -1., 1., 0., Number),
     log("High cut", 500., 20000., 16000., Hz),

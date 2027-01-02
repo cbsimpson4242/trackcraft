@@ -110,7 +110,7 @@ fn module_spot(l: &Lane, way: Way, item: Item, to: Where) -> Result<(Way, Spot)>
             let (home, inner) = first_layer(l, way)?;
             (home, end(inner))
         }
-        _ if to == Where::Inside => anyhow::bail!(HOLDS_NOTHING),
+        _ if to == Where::Inside => bail!(HOLDS_NOTHING),
         Item::Insert(_) => (way, end(l)),
         _ => (way, first),
     })
@@ -149,7 +149,7 @@ fn note_berth(l: &Lane, way: Way, item: Item, to: Where) -> Result<(Way, Berth)>
             let (home, inner) = first_layer(l, way)?;
             (home, end(inner))
         }
-        _ if to == Where::Inside => anyhow::bail!(HOLDS_NOTHING),
+        _ if to == Where::Inside => bail!(HOLDS_NOTHING),
         _ => (way, end(l)),
     })
 }
@@ -270,8 +270,8 @@ impl Track {
                 ensure!(l.rigged().is_none(), PLAYERS);
                 ensure!(
                     l.players.len() < hosted::MAX_PLAYERS,
-                    "Up to {} note effects in front of an instrument",
-                    hosted::MAX_PLAYERS
+                    "Up to {what} note effects in front of an instrument",
+                    what = hosted::MAX_PLAYERS
                 );
                 let last = l.players.len();
                 l.players.push(hosted::Player {
@@ -427,7 +427,7 @@ impl Studio {
             return self.bus_add(new, to);
         }
         if let Some(why) = self.nest_refusal(new, to) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         if to == Where::Around {
             return self.nest_wrap(new);
@@ -439,7 +439,7 @@ impl Studio {
         } else {
             "Add"
         };
-        let label = format!("{word} {}", title(new));
+        let label = told!("{word} {what}", word, what = title(new));
         let seed = self.fresh_seed();
         let pad = self.midi.inst.pad;
         // It begins with what the user has saved as its default.
@@ -683,7 +683,7 @@ impl Studio {
     pub fn nest_wrap(&mut self, new: New) -> Result<()> {
         let rows = self.chosen_devices();
         let row = rows.first().context(NOTHING)?.clone();
-        let label = format!("Wrap in {}", title(new));
+        let label = told!("Wrap in {what}", what = title(new));
         let (way, n) = (row.way, rows.len());
         let seed = self.fresh_seed();
         match (new, row.item) {
@@ -706,10 +706,10 @@ impl Studio {
             }),
             (New::Rig(kind), item) => {
                 let home = match item {
-                    Item::Cell(_) if n > 1 => anyhow::bail!("Choose one layer to wrap"),
+                    Item::Cell(_) if n > 1 => bail!("Choose one layer to wrap"),
                     Item::Cell(id) => way.then(id),
                     Item::Instrument | Item::Rig | Item::Plugin | Item::Player(_) => way,
-                    _ => anyhow::bail!("Choose an instrument to put into this container"),
+                    _ => bail!("Choose an instrument to put into this container"),
                 };
                 ensure!(
                     !kind.beside(),
@@ -722,8 +722,8 @@ impl Studio {
                     Ok(Some((home, Item::Rig)))
                 })
             }
-            (New::Module(_), _) => anyhow::bail!("Choose sound devices to put into this container"),
-            _ => anyhow::bail!("Choose note effects to put into this container"),
+            (New::Module(_), _) => bail!("Choose sound devices to put into this container"),
+            _ => bail!("Choose note effects to put into this container"),
         }
     }
     /// The container that this row is, or that it is in. A chain or layer stands
@@ -753,7 +753,7 @@ impl Studio {
         let row = self.nest_holder(&rows, self.tree_at(&rows));
         let row = row.context(NO_HOLDER)?.clone();
         let way = row.way;
-        let label = format!("Unwrap {}", row.name);
+        let label = told!("Unwrap {name}", name = row.name);
         let mut lost = 0;
         self.nest_change(&label, |t, _| match row.item {
             Item::Module(id) => {
@@ -784,9 +784,10 @@ impl Studio {
             }
         })?;
         if lost > 0 {
-            self.status = format!(
-                "{label}   •   {} of the container had nowhere to go",
-                count(lost, "curve or route")
+            self.status = said!(
+                "{label}   •   {count} of the container had nowhere to go",
+                label,
+                count = count(lost, "curve or route")
             );
         }
         Ok(())
@@ -809,11 +810,11 @@ impl Studio {
     pub fn nest_delete(&mut self) -> Result<()> {
         let rows = self.chosen_devices();
         let names = match rows.as_slice() {
-            [] => anyhow::bail!(NOTHING),
+            [] => bail!(NOTHING),
             [r] => r.name.clone(),
             all => count(all.len(), "device"),
         };
-        let label = format!("Remove {names}");
+        let label = told!("Remove {names}", names);
         // What was before them is chosen next.
         let all = self.tree();
         let first = all.iter().position(|r| *r == rows[0]).unwrap_or(0);
@@ -837,8 +838,8 @@ impl Studio {
         }
         let first = self.nest_switchable(&rows)?;
         let label = match rows.len() {
-            1 => format!("Switch {}", first.name),
-            n => format!("Switch {}", count(n, "device")),
+            1 => told!("Switch {name}", name = first.name),
+            n => told!("Switch {count}", count = count(n, "device")),
         };
         let at = (first.way, first.item);
         let on = !first.on;
@@ -858,10 +859,10 @@ impl Studio {
             })?;
         }
         self.nest.cursor = Some(at).filter(|_| rows.len() == 1).or(self.nest.cursor);
-        self.status = format!(
-            "{} {}   •   Ctrl+Z to undo",
-            label.trim_start_matches("Switch "),
-            if on { "on" } else { "off" }
+        self.status = said!(
+            "{trim_start_matches} {what}   •   Ctrl+Z to undo",
+            trim_start_matches = own(label.trim_start_matches("Switch ")),
+            what = if on { "on" } else { "off" }
         );
         Ok(())
     }
@@ -927,7 +928,7 @@ impl Studio {
                 let c = l.rig.as_ref().and_then(|r| r.cell(id));
                 c.context(GONE)?.lane.name.clone()
             }
-            _ => anyhow::bail!("Only containers, layers and devices of this program have names"),
+            _ => bail!("Only containers, layers and devices of this program have names"),
         };
         Ok((row, text))
     }
@@ -982,19 +983,19 @@ impl Studio {
             Item::Cell(_) => Parcel::of_cells(track, row.way, &ids),
             Item::Instrument | Item::Rig => Parcel::of_instrument(track, row.way),
             Item::Plugin if l.instrument().is_some() => Parcel::of_instrument(track, row.way),
-            Item::Chain(..) => anyhow::bail!("Choose the devices in this chain, or its container"),
-            _ => anyhow::bail!("Alt+E copies this one with all devices of the track"),
+            Item::Chain(..) => bail!("Choose the devices in this chain, or its container"),
+            _ => bail!("Alt+E copies this one with all devices of the track"),
         }
     }
     pub fn nest_copy(&mut self) -> Result<()> {
         let mut new = self.nest_lift()?;
         new.name_sources(&self.now.session);
         self.status = match new.left.len() {
-            0 => format!("{} copied", count(new.count(), "device")),
-            _ => format!(
-                "{} copied without {}",
-                count(new.count(), "device"),
-                new.left.join(", ")
+            0 => said!("{count} copied", count = count(new.count(), "device")),
+            _ => said!(
+                "{count} copied without {left}",
+                count = count(new.count(), "device"),
+                left = new.left.join(", ")
             ),
         };
         self.copied_from_here(Copied::Nested(Box::new(new)));
@@ -1013,7 +1014,7 @@ impl Studio {
         }
         let done = self.nest_put_from("Paste", *new, true)?;
         if !done.is_empty() {
-            self.status += &format!("   •   Left behind: {}", done.join(", "));
+            self.status += &told!("   •   Left behind: {done}", done = done.join(", "));
         }
         Ok(())
     }
@@ -1040,7 +1041,7 @@ impl Studio {
         // Copies go behind the last of several.
         let row = self.chosen_devices().pop();
         let (way, item) = row.map_or((self.way(), Item::Instrument), |r| (r.way, r.item));
-        let label = format!("{word} {}", count(new.count(), "device"));
+        let label = told!("{word} {count}", word = known(word), count = count(new.count(), "device"));
         let seed = self.fresh_seed();
         let mut lost = vec![];
         self.nest_change_in(&label, |s, i, around| {
@@ -1051,7 +1052,7 @@ impl Studio {
             let next = put_parcel(t, &new, way, item, seed, around.pace())?;
             if abroad {
                 let ring = s.unring(auto::Owner::Track(i)).into_iter();
-                lost.extend(ring.map(|n| format!("the source {n}, which would feed back")));
+                lost.extend(ring.map(|n| told!("the source {n}, which would feed back", n)));
             }
             Ok(next)
         })?;
@@ -1063,11 +1064,11 @@ impl Studio {
     /// Take the chosen devices to another place, in any chain.
     pub(in crate::studio) fn nest_carry(&mut self, rows: Vec<Row>, to: Place) -> Result<()> {
         let names = match rows.as_slice() {
-            [] => anyhow::bail!(NOTHING),
+            [] => bail!(NOTHING),
             [r] => r.name.clone(),
             all => count(all.len(), "device"),
         };
-        let label = format!("Move {names}");
+        let label = told!("Move {names}", names);
         let mut lost = 0;
         self.nest_change(&label, |t, _| {
             let mut next = None;
@@ -1116,16 +1117,17 @@ impl Studio {
                         lost += gone;
                         (way, Item::Player(at))
                     }
-                    _ => anyhow::bail!("This does not fit there"),
+                    _ => bail!("This does not fit there"),
                 };
                 next.get_or_insert(own);
             }
             Ok(next)
         })?;
         if lost > 0 {
-            self.status = format!(
-                "{label}   •   {} could not follow",
-                count(lost, "modulation route")
+            self.status = said!(
+                "{label}   •   {count} could not follow",
+                label,
+                count = count(lost, "modulation route")
             );
         }
         Ok(())
@@ -1203,7 +1205,7 @@ impl Studio {
                 );
                 Place::Player(way, to as usize)
             }
-            _ => anyhow::bail!("This stays where it is in its chain"),
+            _ => bail!("This stays where it is in its chain"),
         })
     }
     /// The end of the chain before the one that a device is in, or the start of
@@ -1410,7 +1412,7 @@ impl Studio {
                 let r = self.lane_at(around)?.rig.as_ref().context(GONE)?;
                 Place::Cell(around, r.index(id).context(GONE)? + 1)
             }
-            _ => anyhow::bail!("This stays where it is in its chain"),
+            _ => bail!("This stays where it is in its chain"),
         })
     }
     /// Show the page of the chosen device.
@@ -1457,7 +1459,7 @@ impl Studio {
                     .insert((self.now.track, row.way, row.item), true);
                 Ok(())
             }
-            Item::Player(_) | Item::Plugin => anyhow::bail!(GONE),
+            Item::Player(_) | Item::Plugin => bail!(GONE),
         }
     }
 }
@@ -1555,7 +1557,7 @@ pub(in crate::studio) fn remove(t: &mut Track, way: Way, item: Item) -> Result<(
             ensure!(i < l.chain.len(), GONE);
             l.chain.remove(i);
         }
-        _ => anyhow::bail!(KEPT),
+        _ => bail!(KEPT),
     }
     Ok(())
 }
@@ -1581,7 +1583,7 @@ fn switch(t: &mut Track, way: Way, item: Item, on: bool) -> Result<()> {
         Item::Plugin => l.bypass = !on,
         Item::Patch => l.modular.enabled = on,
         Item::Insert(i) => l.chain.get_mut(i).context(GONE)?.enabled = on,
-        _ => anyhow::bail!("This has no switch"),
+        _ => bail!("This has no switch"),
     }
     Ok(())
 }

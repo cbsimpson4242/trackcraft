@@ -10,7 +10,8 @@ use super::{
     member::{Member, To, View},
     wire::{Timeline, LONGEST},
 };
-use anyhow::{Context, Result};
+use crate::lang::{say, Context};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     net::{IpAddr, Ipv4Addr, UdpSocket},
@@ -294,14 +295,14 @@ impl Wires {
             return None;
         }
         if self.cards.is_empty() {
-            return Some("There is no local network. Only this computer is reached".into());
+            return Some(say("There is no local network. Only this computer is reached").into());
         }
         if let Some(e) = &self.failed {
-            return Some(format!("This network cannot carry it: {e}"));
+            return Some(told!("This network cannot carry it: {e}", e));
         }
         let since = echo.unwrap_or(self.since.as_micros() as i64);
         (now - since > ECHO).then(|| {
-            "This network cannot carry it: packets to a group are blocked, perhaps by a firewall"
+            say("This network cannot carry it: packets to a group are blocked, perhaps by a firewall")
                 .into()
         })
     }

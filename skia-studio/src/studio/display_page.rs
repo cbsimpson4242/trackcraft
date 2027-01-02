@@ -66,7 +66,7 @@ fn outdated(known: &Known, seen: &[Surveyed]) -> bool {
 }
 /// A size as a number of percent.
 fn percent(scale: f32) -> String {
-    format!("{:.0}%", scale * 100.)
+    told!("{scale:.0}%", scale = scale * 100.)
 }
 
 impl Studio {
@@ -94,10 +94,10 @@ impl Studio {
     /// It is open. Whoever asked for another one is told.
     pub fn display_opened(&mut self, outcome: Outcome) {
         if let Some((system, _)) = outcome.failed.first() {
-            self.status = format!(
-                "{} did not open a window, so {} is used. Settings, Display system says why",
-                system.name(),
-                outcome.system.name()
+            self.status = said!(
+                "{system} did not open a window, so {system2} is used. Settings, Display system says why",
+                system = own(system.name()),
+                system2 = own(outcome.system.name())
             );
         }
         self.prefs.display.known.outcome = outcome;
@@ -263,7 +263,7 @@ impl Studio {
     pub fn open_display(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.prefs.display.open = true;
-        self.status = "Display system   •   Click a line to read all of it".into();
+        self.status = say("Display system   •   Click a line to read all of it").into();
         Ok(())
     }
     /// The display system, for the settings page.
@@ -273,7 +273,7 @@ impl Studio {
     fn why(&self) -> String {
         let known = self.known();
         match (known.open, known.outcome.why.as_str()) {
-            (false, _) => "No window is open".into(),
+            (false, _) => say("No window is open").into(),
             (true, "") => "–".into(),
             (true, why) => why[..1].to_uppercase() + &why[1..],
         }
@@ -282,7 +282,7 @@ impl Studio {
     fn drawn(&self) -> Vec<(String, Drawn)> {
         let known = self.known();
         let main = |k: usize, id: &u32| match (k, self.window_count()) {
-            (0, 1) => "This window".to_string(),
+            (0, 1) => say("This window").to_string(),
             _ => self.window_name(*id),
         };
         let all = known.windows.iter().enumerate();
@@ -298,7 +298,7 @@ impl Studio {
         let scale = |n: f32, per: f32| n / per.max(0.01);
         let mut all = vec![
             tool(CHOICE, "Use", s.display.name(), s.display != Wish::Auto),
-            tool(CHOICE, "In use", known.outcome.system.name(), false),
+            tool(CHOICE, "In use", own(known.outcome.system.name()), false),
             tool(CHOICE, "Why", self.why(), false),
             tool(CHOICE, "SDL library", sdl, false),
             tool(
@@ -342,17 +342,17 @@ impl Studio {
             ),
         ];
         for (k, d) in known.displays.iter().take(LIST).enumerate() {
-            let label = format!("{} {}", k + 1, d.name);
-            let value = format!("{}×{} • {}", d.pixels.0, d.pixels.1, percent(d.scale));
-            all.push(tool(SCREENS, label.trim(), value, false));
+            let label = format!("{} {}", k + 1, d.name).trim().to_string();
+            let value = told!("{pixels}×{pixels2} • {percent}", pixels = d.pixels.0, pixels2 = d.pixels.1, percent = percent(d.scale));
+            all.push(tool(SCREENS, label, value, false));
         }
         for (name, w) in self.drawn().iter().take(LIST) {
             let part = scale(w.scale * w.dense, self.units_for(w));
             let mut value = percent(part);
             if known.displays.len() > 1 {
-                value += &format!(" • no. {}", w.display + 1);
+                value += &told!(" • no. {display}", display = w.display + 1);
             }
-            all.push(tool(WINDOWS, name, value, false));
+            all.push(tool(WINDOWS, name.clone(), value, false));
         }
         for (group, works) in [(WORKS, true), (LIMITS, false)] {
             let traits = known.traits();
@@ -374,7 +374,7 @@ impl Studio {
         let (group, label) = what.context("Control changed")?;
         let first = self.panel.tools.iter().position(|t| t.group == group);
         let row = k - first.unwrap_or(k);
-        match (group, label.as_str()) {
+        match (group, &*label) {
             (CHOICE, "Use") => {
                 self.prefer(|s| s.display = turn(&Wish::ALL, s.display, d));
                 let next = match self.prefs.set.display {
@@ -384,25 +384,26 @@ impl Studio {
                 };
                 let over = std::env::var(crate::display::choose::OVERRIDE).is_ok();
                 self.status = match over {
-                    true => format!("{next} from the next start without TRACKCRAFT_DISPLAY on"),
-                    false => format!("{next} from the next start on"),
+                    true => said!("{next} from the next start without TRACKCRAFT_DISPLAY on", next),
+                    false => said!("{next} from the next start on", next),
                 };
                 return Ok(());
             }
             (CHOICE, "Back to settings") => return self.open_settings(),
             (CHOICE, "SDL library") => {
-                self.status = "SDL opens the windows. From 2.26 on it is used with Wayland".into();
+                self.status = say("SDL opens the windows. From 2.26 on it is used with Wayland").into();
                 return Ok(());
             }
             (CHOICE, _) => {
                 let o = &self.known().outcome;
-                self.status = match o.failed.first() {
+                let said: Said = match o.failed.first() {
                     Some((s, e)) => {
-                        format!("{} is in use: {} said \"{e}\"", o.system.name(), s.name())
+                        said!("{system} is in use: {what} said \"{e}\"", system = own(o.system.name()), what = own(s.name()), e = own(e))
                     }
-                    None if o.why.is_empty() => format!("{} is in use", o.system.name()),
-                    None => format!("{} is in use, because {}", o.system.name(), o.why),
+                    None if o.why.is_empty() => said!("{system} is in use", system = own(o.system.name())),
+                    None => said!("{system} is in use, because {why}", system = own(o.system.name()), why = o.why),
                 };
+                self.status = said;
                 return Ok(());
             }
             (MANNERS, "Interface scale") => return self.scale_turn(d),
@@ -417,19 +418,23 @@ impl Studio {
             }
             (SCREENS, _) => {
                 let d = self.known().displays.get(row).context("Control changed")?;
-                self.status = format!(
-                    "{label}   •   {} × {} pixels, {:.2} of them for one point",
-                    d.pixels.0, d.pixels.1, d.scale
+                self.status = said!(
+                    "{label}   •   {pixels} × {pixels2} pixels, {scale:.2} of them for one point",
+                    label,
+                    pixels = d.pixels.0,
+                    pixels2 = d.pixels.1,
+                    scale = d.scale
                 );
                 return Ok(());
             }
             (WINDOWS, _) => {
                 let all = self.drawn();
                 let w = &all.get(row).context("Control changed")?.1;
-                self.status = format!(
-                    "{label}   •   {} of the display times {} of the interface scale",
-                    percent(w.dense),
-                    percent(w.scale / self.units_for(w).max(0.01))
+                self.status = said!(
+                    "{label}   •   {percent} of the display times {percent2} of the interface scale",
+                    label,
+                    percent = percent(w.dense),
+                    percent2 = percent(w.scale / self.units_for(w).max(0.01))
                 );
                 return Ok(());
             }
@@ -444,7 +449,7 @@ impl Studio {
             }
         }
         if let Some(t) = self.display_page().into_iter().nth(k) {
-            self.status = format!("{}   •   {}", t.label, t.value);
+            self.status = said!("{label}   •   {value}", label = t.label, value = t.value);
         }
         Ok(())
     }

@@ -1,0 +1,86 @@
+area: Pages and panels
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 10
+
+# page.transport
+title: Transporte
+see: page.arranger, page.recording, page.tempo, page.markers
+La barra bajo la fila de proyectos. Inicia, detiene y graba, y muestra el lugar del cabezal, el [page.tempo|tempo y el compás] que hay allí y el nivel del máster.
+<transport.play> reproduce desde el cabezal y hace allí la pausa. <transport.stop> detiene y vuelve al principio de la canción. La [page.settings|página de ajustes] dice adónde va el cabezal en ambos casos. Mientras el bucle está activado, se repite el tiempo marcado, o toda la canción si no hay tiempo marcado.
+- Haz clic o arrastra en la regla sobre las pistas para mover el cabezal. Durante la reproducción el sonido sigue desde allí.
+- El metrónomo se oye solo en el dispositivo de audio y nunca entra en una exportación.
+- «Marcar tempo» fija el tempo bajo el cabezal según los pulsos que marcas.
+! transport.play transport.stop transport.loop transport.click transport.tap
+
+# page.tabs
+title: Proyectos abiertos
+see: page.project, page.start, page.files, page.browser
+Cada proyecto abierto tiene una pestaña en lo alto de la ventana. Uno de ellos está a la vista y suena; los demás conservan su historial, su selección y su vista, pero no gastan tiempo de procesador.
+Haz clic en una pestaña para mostrar su proyecto, arrástrala a otro lugar o ciérrala con un clic derecho. Un proyecto con cambios sin guardar pregunta antes de cerrarse. Los atajos, los clips y pistas copiados, los controladores y la biblioteca son del programa, así que puedes copiar en un proyecto y pegar en otro.
+Puede haber hasta 16 proyectos abiertos. Si el programa terminó sin cerrarse, el siguiente inicio ofrece las copias de recuperación del trabajo sin guardar.
+! project.next project.previous project.close project.reopen project.reopen-all project.move-* project.recent
+
+# page.start
+title: Página de inicio
+see: page.tabs, page.templates, page.project, page.settings, page.files
+Todos tus proyectos en una página. Está ahí cuando el programa empieza sin un proyecto, y <go.start> la abre en cualquier momento. El proyecto que estaba a la vista espera detrás.
+Escribe para buscar. Cada palabra tiene que estar en el nombre, la carpeta, el título, el autor o el comentario de un proyecto. <start.up> y <start.down> recorren la lista y siguen hacia las tarjetas de encima, <start.side> va de una parte a la siguiente, y <start.use> abre lo elegido. Un proyecto se abre en una pestaña propia, o en lugar de uno nuevo en el que no se hizo nada. <start.close> vacía primero la búsqueda y luego vuelve.
+## Qué hay en la lista
+- Los proyectos abiertos hace poco, estén donde estén, y todos los de tus carpetas de proyectos y las carpetas que hay en ellas. Los enlaces a otras carpetas no se siguen.
+- Las carpetas son un ajuste: «Carpetas de proyectos» en la [page.settings|página de ajustes] y <start.add-folder> aquí añaden una; un clic derecho en el ajuste, o <focus.lower>, quita la última. Si no has elegido nada, es la carpeta del programa dentro de tu carpeta de música.
+- Se leen en segundo plano, así que puedes seguir mientras tanto. Lo encontrado se recuerda, y solo se leen de nuevo los archivos que cambiaron.
+- La fecha y la duración, el primer tempo, el número de pistas y el comentario vienen del propio archivo. «Desde» delante de un tempo significa que cambia por el camino. Un archivo que no se puede abrir dice por qué.
+## Mantener la lista en orden
+<start.pin> deja un proyecto arriba, y <start.sort> ordena los demás por fecha o por nombre. <start.remove> quita uno de la lista y nunca borra un archivo; <start.restore> devuelve todos los que se quitaron. <start.folder> muestra la carpeta en la que está un proyecto.
+## Cuando se movió un proyecto
+Un proyecto que no está donde estaba sigue en la lista y lo dice. Elige «Buscarlo» o pulsa <start.find>. Si en tus carpetas hay uno con el mismo nombre y tamaño, el programa pregunta si es ese. Si no, se abre la [page.files|lista de archivos]: elige el archivo en su lugar nuevo, y ocupa el sitio del antiguo en todas las listas.
+## Empezar algo nuevo
+La primera tarjeta es un proyecto vacío. Las otras son tus plantillas; la plantilla queda como está, y «Plantillas» abre [page.templates|la página] para cuidarlas. Debajo hay copias de recuperación, si existen: trabajo que no estaba guardado cuando el programa hizo su última copia, y que desde entonces no está en ningún archivo de proyecto. Al abrir una, recibe una pestaña propia, y Guardar como la conserva.
+! go.start start.*
+
+# page.session
+title: Página Sesión
+see: page.start, page.files, page.export, page.engine, page.audio, page.settings, page.project
+La primera de las páginas: abrir, guardar y exportar, los dispositivos de audio y el camino a todo lo que afecta al programa entero.
+Elige primero el dispositivo de salida y luego el búfer. La [page.audio|página Audio] tiene lo demás, como nombres para los conectores y más altavoces. Un búfer pequeño responde antes cuando tocas notas; si oyes chasquidos o «Bloques tardíos» va subiendo, elige uno más grande. La monitorización te deja oír la entrada mientras se graba. Usa auriculares para ello, o el micrófono recogerá su propio sonido.
+Guardar escribe todo el proyecto en un archivo, con todo su audio. La versión anterior queda al lado como copia de seguridad. Un proyecto puede tener hasta 4096 pistas y durar hasta 24 horas. Las versiones antiguas del programa rechazan un proyecto demasiado grande para ellas y lo dejan como está.
+! go.session go.engine
+! file.new file.save file.save-as file.save-copy file.open-backup file.rename-project
+
+# page.settings
+title: Página de ajustes
+see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays, page.display-system
+Qué aspecto tiene el programa, cómo guarda y cómo se comporta. Estos ajustes son del programa y no de un proyecto; son los mismos en cada pestaña y se conservan cuando el programa termina.
+La escala y el contraste ayudan en pantallas pequeñas o claras. «Automático» deja que el tamaño siga a la pantalla y a la ventana. El tema de alto contraste tiene las líneas y los textos más claros.
+Bajo Audio están los caminos a la [page.audio|página Audio] y a sus [page.audio-monitors|monitores]; bajo Ayuda, los del manual, los atajos y el recorrido, y el [guide.help|idioma] del programa. Bajo Biblioteca está lo que toca al [page.settings-library|navegador], y bajo Pantallas las [page.displays|ventanas del programa] y el [page.display-system|sistema de pantalla].
+El autoguardado escribe copias de recuperación del trabajo sin guardar con el intervalo que elijas. Nunca escribe encima del propio archivo del proyecto. «Página de inicio» dice si el programa empieza con [page.start|todos tus proyectos] o con uno nuevo, y «Carpetas de proyectos» dónde se buscan.
+Cuando el sistema pide al programa que termine, como al cerrar la sesión, primero se guarda aparte el trabajo sin guardar, también con el autoguardado desactivado, y se ofrece en el siguiente inicio.
+! go.settings view.theme
+
+# panel.palette
+title: Paleta de comandos
+see: panel.shortcuts, guide.keyboard, guide.help
+Encuentra cualquier acción por su nombre y la ejecuta. También encuentra los controles de todas las páginas, las pistas, los marcadores y las escenas, así que es el camino más corto a algo cuya tecla o página no conoces.
+Escribe unas letras. Las palabras pueden ir en cualquier orden, y bastan partes de ellas. Valen los nombres en el idioma del programa y también los ingleses. Mientras el campo está vacío, lo último que elegiste va primero. Una acción que ahora no puede ejecutarse dice por qué y sigue en la lista.
+<list.accept> ejecuta la fila marcada, y <list.other> baja un control en vez de subirlo. <help.focus> explica la fila marcada.
+Otras listas se ven y funcionan igual: pistas, marcadores, proyectos recientes, plantillas, instantáneas, teclas y el historial.
+! help.palette
+<list.pin>, o el pequeño alfiler al final de una fila, fija un comando en la [panel.pins|barra de comandos fijados] o lo quita.
+! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.pin list.close
+
+# panel.text
+title: Campos de texto
+see: panel.inspector, page.tabs, panel.palette
+Una línea que pide un nombre, un valor o un lugar en el disco. Mientras está abierta, las letras y la mayoría de las teclas son del texto.
+El texto propuesto está marcado: escribir lo sustituye, y la tecla de retroceso lo edita. Un valor que no tiene sentido se rechaza con un ejemplo, y nada cambia hasta que aceptas. Donde se pide un número se entiende una unidad, como -6 dB, 20 ms o 5.2.1 para un lugar de la canción. Una coma ante los decimales vale lo mismo que un punto.
+! text.*
+
+# panel.inspector
+title: Inspector
+see: page.arranger, page.clips, panel.track-head, panel.text
+El panel a la izquierda del arreglo y del mezclador. Lista las propiedades de lo que esté seleccionado: notas, clips, una carpeta o pistas.
+Con varias cosas seleccionadas, una fila dice si coinciden. Subir o bajar un valor las mueve todas y conserva sus diferencias. Un valor escrito las iguala.
+Arrastra un valor arriba o abajo, bájalo con un clic derecho o escríbelo tras un doble clic. Mayús da pasos pequeños. La rueda desplaza la lista. El borde derecho del panel fija su ancho.
+Con dos o más notas, eventos o clips seleccionados, unos [panel.histograms|histogramas] muestran cómo se reparten sus valores.
+! view.inspector view.inspect view.side-*
+! inspector.*

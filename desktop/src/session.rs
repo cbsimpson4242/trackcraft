@@ -2,7 +2,8 @@
 //! The desktop format stores a versioned edit list followed by the actual WAV
 //! files. Media is embedded. External inserts require a locally approved binary.
 use crate::audio::exact::Exact;
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::{say, Context};
+use anyhow::Result;
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -596,10 +597,10 @@ impl Track {
         let media = inspect(&tmp, Some(scratch.into_temp_path()))?;
         ensure!(
             media.frames + start <= MAX_FRAMES,
-            "Take exceeds timeline; kept at {}",
-            path.display()
+            "Take exceeds timeline; kept at {path}",
+            path = path.display()
         );
-        Ok(Self::new("Recorded take".into(), media, start))
+        Ok(Self::new(say("Recorded take").into(), media, start))
     }
 
     pub fn split(&mut self, index: usize, frame: u64) -> bool {
@@ -708,7 +709,7 @@ pub fn import_space(path: &Path) -> Result<crate::audio::sound::impulse::Impulse
 
 /// A track for audio that holds nothing yet.
 pub fn import_rest() -> Result<Track> {
-    let mut t = create("Audio".into(), |w| {
+    let mut t = create(say("Audio").into(), |w| {
         w.write_sample(0f32)?;
         Ok(w.write_sample(0f32)?)
     })?;
@@ -913,8 +914,8 @@ impl Session {
         let (manifest, banked, states) = self.manifest();
         ensure!(
             self.tracks.len() <= MAX_TRACKS,
-            "A project holds up to {MAX_TRACKS} tracks"
-        );
+            "A project holds up to {MAX_TRACKS} tracks",
+            MAX_TRACKS);
         out.write_all(match (self.has_events(), self.has_phrases()) {
             _ if self.stretches_anew() || self.has_acts() => ACTING,
             _ if self.has_carried() || self.layered() => ACTING,
@@ -952,8 +953,8 @@ impl Session {
         }
         ensure!(
             !buf.starts_with(b"TCSTUD") || FORMS.contains(&&buf),
-            "{NEWER}"
-        );
+            "{NEWER}",
+            NEWER);
         ensure!(
             FORMS.contains(&&buf),
             "Not a TrackCraft desktop session"
@@ -1157,7 +1158,7 @@ fn read_parted(header: &[u8]) -> Result<Manifest> {
     }
     let old: Value = serde_json::from_slice(header)?;
     let m: Manifest = serde_json::from_slice(header).ok().context(NEWER)?;
-    ensure!(kept(&old, &serde_json::to_value(&m)?), "{NEWER}");
+    ensure!(kept(&old, &serde_json::to_value(&m)?), "{NEWER}", NEWER);
     Ok(m)
 }
 

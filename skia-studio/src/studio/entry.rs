@@ -217,7 +217,7 @@ impl Studio {
                     self.arrange.filter = e.before;
                     self.arrange_refresh();
                 }
-                self.status = "Cancelled".into();
+                self.status = say("Cancelled").into();
                 Ok(())
             }
             key => {
@@ -260,8 +260,8 @@ impl Studio {
             What::Flag(at) => self.flag_name(*at, text),
             What::Filter => {
                 self.status = match self.arrange.filter.is_empty() {
-                    true => "All tracks shown".into(),
-                    false => format!("Tracks with \"{text}\"   •   Clear the filter to see all"),
+                    true => say("All tracks shown").into(),
+                    false => said!("Tracks with \"{text}\"   •   Clear the filter to see all", text = own(text)),
                 };
                 Ok(())
             }
@@ -320,7 +320,7 @@ impl Studio {
             Step::Close => {
                 self.desk.ask = None;
                 self.closing = false;
-                self.status = "Cancelled".into();
+                self.status = say("Cancelled").into();
             }
             _ => {}
         }

@@ -671,7 +671,7 @@ impl Studio {
             _ => s.pad,
         };
         let label = match a {
-            Tool(i) => self.panel.tools.get(i).map(|t| (t.group, t.label.as_str())),
+            Tool(i) => self.panel.tools.get(i).map(|t| (t.group, &*t.label)),
             _ => None,
         };
         let knob = |(group, label): (&str, &str)| {

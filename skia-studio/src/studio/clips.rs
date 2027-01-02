@@ -11,7 +11,8 @@ pub use super::midi::sheet::{
 };
 use super::*;
 use crate::session::{clips::Looping, stretch::Progress, takes::Place, PPQ};
-use anyhow::{ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use arrange::{count, On};
 
 /// Clips as their track and their place on it.
@@ -76,10 +77,10 @@ impl Way {
     }
     fn label(self, n: usize) -> String {
         match self {
-            Self::Edge(_) => format!("Trim {}", count(n, "clip")),
-            Self::Repeat => format!("Repeat {}", count(n, "clip")),
-            Self::Slide => "Slide clip content".into(),
-            Self::Stretch(_) => format!("Stretch {}", count(n, "clip")),
+            Self::Edge(_) => told!("Trim {count}", count = count(n, "clip")),
+            Self::Repeat => told!("Repeat {count}", count = count(n, "clip")),
+            Self::Slide => say("Slide clip content").into(),
+            Self::Stretch(_) => told!("Stretch {count}", count = count(n, "clip")),
         }
     }
 }
@@ -146,7 +147,7 @@ impl Studio {
 
     pub fn clip_do(&mut self, k: Key) -> Result<()> {
         if let Some(why) = self.clip_refusal(k) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let clips = self.picked();
         let n = count(clips.len(), "clip");
@@ -160,12 +161,12 @@ impl Studio {
                 self.clip_draw(&tracks, from, to)
             }
             Key::Link => {
-                let label = format!("Duplicate {n} as linked");
+                let label = told!("Duplicate {n} as linked", n);
                 let new = self.arrange_change(&label, |s| {
                     s.duplicate_clips_along(&clips, true)
                 })?;
                 self.pick_new(new);
-                self.status = "Linked copy   •   An edit in one is an edit in both".into();
+                self.status = say("Linked copy   •   An edit in one is an edit in both").into();
                 Ok(())
             }
             Key::Unlink => {
@@ -200,11 +201,10 @@ impl Studio {
                 let (_, last) = s.clip_span(&clips).context("Select a clip first")?;
                 let until = self.fill_end(&clips, last);
                 let until = until.context(FILL)?;
-                let new = self.arrange_change(&format!("Repeat {n}"), |s| {
+                let new = self.arrange_change(&told!("Repeat {n}", n), |s| {
                     s.repeat_clips_along(&clips, until, false)
                 })?;
-                self.status = format!("{} added   •   Ctrl+Z to undo", count(new.len(), "copy"))
-                    .replace("copys", "copies");
+                self.status = counted!(new.len(), "{n} copy added   •   Ctrl+Z to undo", "{n} copies added   •   Ctrl+Z to undo").into();
                 Ok(())
             }
             Key::Edge(left, d) => {
@@ -259,9 +259,9 @@ impl Studio {
             }
             Key::Transpose(by) => {
                 let label = match by.abs() {
-                    12 if by > 0 => "Transpose up an octave".to_string(),
-                    12 => "Transpose down an octave".into(),
-                    _ => format!("Transpose {by:+}"),
+                    12 if by > 0 => say("Transpose up an octave").to_string(),
+                    12 => say("Transpose down an octave").into(),
+                    _ => told!("Transpose {by:+}", by),
                 };
                 self.arrange_change(&label, |s| s.transpose_clips(&notes, by))
             }
@@ -289,7 +289,7 @@ impl Studio {
             }
             Key::ToSlots => {
                 let mut last = (0, 0);
-                self.arrange_change(&format!("Send {n} to the launcher"), |s| {
+                self.arrange_change(&told!("Send {n} to the launcher", n), |s| {
                     for &(i, j) in &clips {
                         let count = s.scene_count();
                         let mut all = 0..count;
@@ -304,7 +304,7 @@ impl Studio {
                     Ok(())
                 })?;
                 self.grid_scene(last.1);
-                self.status = format!("{n} copied to scene {}   •   Ctrl+Z to undo", last.1 + 1);
+                self.status = said!("{n} copied to scene {last}   •   Ctrl+Z to undo", n, last = last.1 + 1);
                 Ok(())
             }
             Key::ToScene => {
@@ -317,9 +317,9 @@ impl Studio {
                     s.scene_from(range, lanes.as_deref(), &Progress::default())
                 })?;
                 self.grid_scene(scene);
-                self.status = format!(
-                    "Marked time is scene {} now   •   Ctrl+Z to undo",
-                    scene + 1
+                self.status = said!(
+                    "Marked time is scene {scene} now   •   Ctrl+Z to undo",
+                    scene = scene + 1
                 );
                 Ok(())
             }
@@ -423,8 +423,8 @@ impl Studio {
         self.pick_new(new);
         let mut all = tracks.iter().map(|i| &self.now.session.tracks[*i].lane);
         self.status = match all.any(|l| l.mute_keys()) {
-            true => "New clip of notes   •   No instrument plays them on this track yet".into(),
-            false => "New clip   •   Enter opens it, Ctrl+Z takes it away".into(),
+            true => say("New clip of notes   •   No instrument plays them on this track yet").into(),
+            false => say("New clip   •   Enter opens it, Ctrl+Z takes it away").into(),
         };
         Ok(())
     }
@@ -477,7 +477,7 @@ impl Studio {
             let base = match d.base.session.phrased() {
                 Ok(s) => s,
                 Err(e) => {
-                    self.status = format!("{e:#}");
+                    self.status = said!("{e:#}", e);
                     return true;
                 }
             };
@@ -539,10 +539,10 @@ impl Studio {
                 self.arrange.pull.as_mut().unwrap().by = by;
                 self.drag.as_mut().unwrap().changed = true;
                 if let Some(s) = self.clips_stretching() {
-                    self.status = format!("Stretch {}", s.label);
+                    self.status = said!("Stretch {label}", label = s.label);
                 }
             }
-            Err(e) => self.status = format!("{e:#}"),
+            Err(e) => self.status = said!("{e:#}", e),
         }
         true
     }
@@ -572,7 +572,7 @@ impl Studio {
         self.now = d.base.clone();
         self.arrange_change("Copy clip to slot", |s| s.slot_clip(from, i, j))?;
         self.grid_scene(j);
-        self.status = format!("Clip copied to scene {}   •   Ctrl+Z to undo", j + 1);
+        self.status = said!("Clip copied to scene {number}   •   Ctrl+Z to undo", number = j + 1);
         Ok(true)
     }
     /// Split a clip where the pointer is.
@@ -607,7 +607,7 @@ impl Studio {
         self.action(Tab(Tab::Notes))?;
         self.midi.sheet.slot = Some((i, j));
         self.midi.sheet.all = false;
-        self.status = format!("{} in the piano roll", self.slot_name(i, j));
+        self.status = said!("{slot_name} in the piano roll", slot_name = self.slot_name(i, j));
         Ok(())
     }
     /// Why it cannot be shown.

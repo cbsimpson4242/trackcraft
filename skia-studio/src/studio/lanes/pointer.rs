@@ -723,7 +723,7 @@ impl Studio {
                 None => auto::store(s, *owner, param, points),
             };
             if let Err(e) = done {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
                 continue;
             }
             if !new {
@@ -832,13 +832,13 @@ impl Studio {
                 });
                 self.tempo_refresh();
                 self.arrange_refresh();
-                self.status = format!("Lane {to} high");
+                self.status = said!("Lane {to} high", to);
                 return;
             }
             How::Hand => {
                 let v = land(scale, v);
                 self.take_hold_in(owner, param.clone(), v, Hold::Drag);
-                self.status = self.strand_value(owner, &param, v);
+                self.status = self.strand_value(owner, &param, v).into();
                 return;
             }
             How::Band(from, _) => {
@@ -1079,7 +1079,7 @@ impl Studio {
         {
             return self.strand_say();
         }
-        self.status = format!("{how}   •   {value}   •   {}", self.strand_time(at));
+        self.status = said!("{how}   •   {value}   •   {strand_time}", how, value, strand_time = self.strand_time(at));
     }
     /// Select the points in the frame, over all lanes that it touches.
     fn strand_catch(&mut self, keep: &[Chosen], began: &Param) {
@@ -1130,7 +1130,7 @@ impl Studio {
             l.put(c.owner, &c.param, c.times);
         }
         let n: usize = l.chosen.iter().map(|c| c.times.len()).sum();
-        self.status = format!("{} selected", arrange::count(n, "point"));
+        self.status = said!("{what} selected", what = arrange::count(n, "point"));
     }
     /// Scroll in time while something is held at the edge.
     pub(super) fn strand_edge(&mut self) {
@@ -1201,7 +1201,7 @@ impl Studio {
             }
             How::Band(..) if !h.moved => {
                 self.arrange.strands.drop_marks();
-                self.status = "Nothing selected".into();
+                self.status = say("Nothing selected").into();
                 return Ok(true);
             }
             How::Mark(_) if self.arrange.on == arrange::On::Time && self.arrange.range.is_some() => {
@@ -1215,7 +1215,7 @@ impl Studio {
             }
             How::Mark(_) | How::MarkAll(_) if self.arrange.strands.mark.is_none() => {
                 self.arrange.strands.drop_marks();
-                self.status = "No time marked   •   Drag to mark some".into();
+                self.status = say("No time marked   •   Drag to mark some").into();
                 return Ok(true);
             }
             How::Order(to) => {
@@ -1335,7 +1335,7 @@ impl Studio {
                 let l = &self.arrange.strands;
                 if l.mark.is_some() && self.strand_hand_tool() == Tool::Range {
                     self.arrange.strands.drop_marks();
-                    self.status = "No time marked".into();
+                    self.status = say("No time marked").into();
                     return Ok(());
                 }
                 let at = self.strand_near(n.into(), x, y);
@@ -1345,7 +1345,7 @@ impl Studio {
                 let edits = vec![(place.owner, place.param, left)];
                 self.strand_apply("Delete a point", None, edits)?;
                 self.strand_tidy();
-                self.status = "Point removed   •   Ctrl+Z to undo".into();
+                self.status = say("Point removed   •   Ctrl+Z to undo").into();
                 Ok(())
             }
             _ => Ok(()),

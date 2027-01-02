@@ -16,6 +16,7 @@
 pub use super::media::Tape;
 mod comp;
 pub mod rounds;
+use crate::lang::say;
 use super::{edits::Cut, media::Build, mixed::Kind, sequence::Expression, stretch::Progress, *};
 use crate::audio::{
     automation::{self, Curve, Point},
@@ -409,11 +410,11 @@ impl Takes {
     fn add(&mut self, mut take: Take) -> Result<usize> {
         ensure!(
             self.takes.len() < MAX_TAKES,
-            "A clip keeps up to {MAX_TAKES} takes. Remove some first"
-        );
+            "A clip keeps up to {MAX_TAKES} takes. Remove some first",
+            MAX_TAKES);
         self.count = self.count.max(self.takes.len() as u32) + 1;
         if take.name.is_empty() {
-            take.name = format!("Take {}", self.count);
+            take.name = told!("Take {count}", count = self.count);
         }
         let (a, b) = (take.start, take.end());
         self.takes.push(take);
@@ -623,7 +624,7 @@ impl Track {
         });
         let (at, len) = old.as_ref().map_or((c.offset, c.len), |t| (t.at, t.len));
         let mut take = Take {
-            name: "Take 1".into(),
+            name: say("Take 1").into(),
             len,
             ..Take::default()
         };
@@ -639,7 +640,7 @@ impl Track {
         let mut new = Takes::of(at, len, take);
         if let Some(old) = old {
             (new.fade, new.count) = (old.fade, old.count);
-            new.takes[0].name = "Written comp".into();
+            new.takes[0].name = say("Written comp").into();
             new.takes.splice(0..0, old.takes);
             new.comp[0].take = Some(new.takes.len() as u16 - 1);
         }
@@ -1244,7 +1245,7 @@ impl Session {
         let (from, to) = (pass.start, pass.start + pass.len);
         let mut take = pass.take.clone();
         take.name = match take.name.is_empty() {
-            true => "Take 1".into(),
+            true => say("Take 1").into(),
             false => take.name,
         };
         if !t.takes_notes() {

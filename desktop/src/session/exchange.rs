@@ -82,7 +82,7 @@ impl Session {
             };
             let Some((_, to)) = pairs.iter().find(|x| x.0 == was) else {
                 let name = old.params().iter().find(|x| x.id == was);
-                let name = name.map_or(format!("Parameter {was}"), |x| x.name.clone());
+                let name = name.map_or(told!("Parameter {was}", was), |x| x.name.clone());
                 let mut lost = lost.borrow_mut();
                 if !lost.contains(&name) {
                     lost.push(name);

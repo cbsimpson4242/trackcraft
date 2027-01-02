@@ -788,7 +788,7 @@ impl Warp {
                     (-MAX_FORMANT..=MAX_FORMANT).contains(&cents),
                     "Formants move by up to an octave"
                 );
-                ensure!(cents == 0 || self.style.mode.shapes(), "{SHAPED}");
+                ensure!(cents == 0 || self.style.mode.shapes(), "{SHAPED}", SHAPED);
                 self.formant = cents;
             }
             Edit::Glide(ref points) => {
@@ -802,8 +802,8 @@ impl Warp {
             Edit::Throat(ref points) => {
                 ensure!(
                     points.is_empty() || self.style.mode.shapes(),
-                    "{SHAPED}"
-                );
+                    "{SHAPED}",
+                    SHAPED);
                 ensure!(drawn(points), "Damaged curve");
                 self.throat = points.clone();
             }
@@ -856,8 +856,8 @@ impl Warp {
                 );
                 ensure!(
                     mode.shapes() || self.formant == 0 && self.throat.is_empty(),
-                    "{SHAPED}"
-                );
+                    "{SHAPED}",
+                    SHAPED);
                 self.style.mode = mode;
             }
             Edit::Formants(on) => self.style.formants = on,
@@ -1639,7 +1639,7 @@ impl Session {
             for h in all {
                 let r = h
                     .join()
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("Stretch worker stopped")));
+                    .unwrap_or_else(|_| Err(anyhow!("Stretch worker stopped")));
                 done = done.and(r);
             }
             done

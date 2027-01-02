@@ -19,17 +19,17 @@ pub(in crate::workspace) fn describe(v: &View<'_>, part: Part) -> String {
         .as_ref()
         .is_some_and(|n| n.device.kind == Kind::Strum);
     match part {
-        Part::Cell(_, s) if strum => format!(
-            "Stroke {}: click goes on to the next kind, drag up or down for its value, right click makes it a rest",
-            s + 1
+        Part::Cell(_, s) if strum => told!(
+            "Stroke {number}: click goes on to the next kind, drag up or down for its value, right click makes it a rest",
+            number = s + 1
         ),
-        Part::Cell(r, s) => format!(
-            "Row {}, step {}: click changes it, drag up or down for its value, right click clears it",
-            r + 1,
-            s + 1
+        Part::Cell(r, s) => told!(
+            "Row {number}, step {number2}: click changes it, drag up or down for its value, right click clears it",
+            number = r + 1,
+            number2 = s + 1
         ),
-        Part::Row(r) => format!("Row {}: click chooses it, right click mutes it", r + 1),
-        Part::Mute(r) => format!("Row {}: mute it or let it play", r + 1),
+        Part::Row(r) => told!("Row {number}: click chooses it, right click mutes it", number = r + 1),
+        Part::Mute(r) => told!("Row {number}: mute it or let it play", number = r + 1),
     }
 }
 /// Height of the numbers above the lanes.
@@ -88,7 +88,7 @@ pub(super) fn draw(
         .unwrap_or(16);
     for i in (0..count).step_by(every) {
         let at = edge(d, i);
-        d.text(at + 1., y + 5., 9., &(i + 1).to_string(), DIM);
+        d.text(at + 1., y + 5., 9., (i + 1).to_string(), DIM);
     }
     if let Some(s) = sight {
         d.text(x, y + 5., 9., field_name(n, s.field), MID);
@@ -112,7 +112,7 @@ pub(super) fn draw(
             };
             d.rect(x, top, name - 4., high, 2., face);
             let ink = if chosen { TEXT } else { MID };
-            d.text(x + 5., mid, 10., &(r + 1).to_string(), DIM);
+            d.text(x + 5., mid, 10., (r + 1).to_string(), DIM);
             let says = match q(own::PLAYS) {
                 0 => {
                     let key = q(own::KEY);
@@ -132,7 +132,7 @@ pub(super) fn draw(
             d.circle(x + name - 14., mid, 3., on);
             d.hit(lamp, x + name - 23., top, 19., high);
         } else {
-            d.text(x, mid, 9., &(r + 1).to_string(), DIM);
+            d.text(x, mid, 9., (r + 1).to_string(), DIM);
         }
         let steps = n.row_steps(r);
         let head = sight.and_then(|s| s.heads).and_then(|h| h[r]);
@@ -223,9 +223,9 @@ pub(super) fn strokes(
     let used = n.get(strum::PATTERN) != 0;
     let (ux, uy) = d.unit();
     if let Some(s) = sight {
-        let mut text = field_name(n, s.field).to_string();
+        let mut text = say(field_name(n, s.field)).to_string();
         if !used {
-            text += "   •   No pattern is used. Change a stroke to turn it on";
+            text += lang::say("   •   No pattern is used. Change a stroke to turn it on");
         }
         let text = fit(d, &text, 10., w);
         d.text(x, y + 6., 10., &text, MID);
@@ -250,7 +250,7 @@ pub(super) fn strokes(
         d.rect(from, top, cw, low - top, 0., back);
         if i % every == 0 {
             let ink = if under { LIFT } else { DIM };
-            d.center(from + cw / 2., top + 6., 9., &(i + 1).to_string(), ink);
+            d.center(from + cw / 2., top + 6., 9., (i + 1).to_string(), ink);
         }
         let ink = match (used, under, s.way) {
             (false, ..) => DIM,

@@ -383,7 +383,7 @@ pub(super) fn read(path: &Path, program: usize, progress: &Progress) -> Result<S
         for own in &zones.all {
             pairs += 1;
             if pairs > PAIRS || made.len() >= MAX_ZONES * 2 {
-                report.lost(format!("Zones after the first {MAX_ZONES}"));
+                report.lost(told!("Zones after the first {MAX_ZONES}", MAX_ZONES));
                 break 'all;
             }
             let pair = Pair {
@@ -411,7 +411,7 @@ pub(super) fn read(path: &Path, program: usize, progress: &Progress) -> Result<S
     for Made { mut zone, ids } in made {
         progress.step(1)?;
         if patch.zones.len() == MAX_ZONES {
-            report.lost(format!("Zones after the first {MAX_ZONES}"));
+            report.lost(told!("Zones after the first {MAX_ZONES}", MAX_ZONES));
             break;
         }
         let place = match known.get(&ids) {
@@ -451,7 +451,7 @@ pub(super) fn read(path: &Path, program: usize, progress: &Progress) -> Result<S
         !patch.zones.is_empty(),
         "This preset has no samples that can be read"
     );
-    report.kept(format!("{} zones", patch.zones.len()));
+    report.kept(told!("{zones} zones", zones = patch.zones.len()));
     Ok(Sound {
         patch,
         bank,

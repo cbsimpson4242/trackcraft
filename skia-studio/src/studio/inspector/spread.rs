@@ -135,13 +135,13 @@ impl Value {
     /// A number of it without its unit.
     fn bare(self, x: f64) -> String {
         match self {
-            Self::Gain => format!("{:.1}", (x * 10.).round() / 10. + 0.),
-            Self::Pitch | Self::Formant => format!("{:.2}", (x * 100.).round() / 100. + 0.),
+            Self::Gain => told!("{what:.1}", what = (x * 10.).round() / 10. + 0.),
+            Self::Pitch | Self::Formant => told!("{what:.2}", what = (x * 100.).round() / 100. + 0.),
             _ => {
                 let x = (x * 10.).round() / 10. + 0.;
                 match x.fract() == 0. {
-                    true => format!("{x:.0}"),
-                    false => format!("{x:.1}"),
+                    true => told!("{x:.0}", x),
+                    false => told!("{x:.1}", x),
                 }
             }
         }
@@ -150,10 +150,10 @@ impl Value {
         match self {
             Self::Pan => match x.round() as i32 {
                 0 => "C".into(),
-                n if n < 0 => format!("{} L", -n),
-                n => format!("{n} R"),
+                n if n < 0 => told!("{what} L", what = -n),
+                n => told!("{n} R", n),
             },
-            Self::Gain if x <= QUIET => "-inf dB".into(),
+            Self::Gain if x <= QUIET => say("-inf dB").into(),
             _ => self.bare(x) + self.unit(),
         }
     }
@@ -291,7 +291,7 @@ impl Spreads {
                 value.text((l.centre + s.shift).clamp(l.range.low, l.range.high))
             }
             (Dial::Centre, None) => String::new(),
-            (Dial::Width, _) => format!("{:.0}%", s.width * 100.),
+            (Dial::Width, _) => told!("{width:.0}%", width = s.width * 100.),
             (Dial::Chaos, _) => value.bare(s.chaos) + value.unit(),
         }
     }
@@ -303,7 +303,7 @@ impl Spreads {
         };
         match value.text(a) == value.text(b) {
             true => value.text(a),
-            false => format!("{} to {}", value.text(a), value.text(b)),
+            false => told!("{text} to {text2}", text = value.text(a), text2 = value.text(b)),
         }
     }
 }
@@ -564,9 +564,13 @@ impl Studio {
         } else {
             ""
         };
-        self.status = format!(
-            "{}   •   Centre {centre}   •   Spread {wide}   •   Chaos {chaos}{later}",
-            v.name()
+        self.status = said!(
+            "{what}   •   Centre {centre}   •   Spread {wide}   •   Chaos {chaos}{later}",
+            what = v.name(),
+            centre,
+            wide,
+            chaos,
+            later
         );
         shown
     }
@@ -622,7 +626,7 @@ impl Studio {
             return false;
         };
         self.spread_restore(h.base);
-        self.status = "Cancelled. Nothing changed".into();
+        self.status = say("Cancelled. Nothing changed").into();
         true
     }
     fn spread_restore(&mut self, base: Base) {
@@ -640,7 +644,7 @@ impl Studio {
             return Ok(());
         };
         let v = h.line.value;
-        let label = format!("{} of {}", v.name(), h.line.of.count(h.old.len()));
+        let label = told!("{what} of {count}", what = v.name(), count = h.line.of.count(h.old.len()));
         let same = h.shape.rests() || h.new == h.old;
         match &h.base {
             Base::Notes(source) => {
@@ -722,7 +726,7 @@ impl Studio {
                 }))
             }),
             doing: "Tuning clips",
-            done: format!("{label}   •   Ctrl+Z to undo"),
+            done: told!("{label}   •   Ctrl+Z to undo", label),
             shown: None,
             tempo: None,
         })
@@ -786,7 +790,7 @@ impl Studio {
         turned(&mut to, was, h.line.value, dial, by);
         if to != h.shape {
             if let Err(e) = self.spread_shape(|s| *s = to) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
         true
@@ -808,15 +812,15 @@ impl Studio {
         if self.inspector.spread.held.is_some() {
             self.spread_shape(|s| s.seed = seed)?;
         }
-        self.status = format!("Chaos goes by seed {}", seed + 1);
+        self.status = said!("Chaos goes by seed {seed}", seed = seed + 1);
         Ok(())
     }
     pub(super) fn spread_seed_set(&mut self, text: &str) -> Result<()> {
         let n = number(text)?.0;
         ensure!(
             (1. ..=SEEDS as f64).contains(&n),
-            "Seeds go from 1 to {SEEDS}"
-        );
+            "Seeds go from 1 to {SEEDS}",
+            SEEDS);
         self.inspector.spread.seed = n as u32 - 1;
         self.spread_seeded()
     }
@@ -834,14 +838,14 @@ impl Studio {
     /// Ask for the number of one control, or of all three.
     pub(in crate::studio) fn spread_ask(&mut self, dial: Option<Dial>) -> Result<()> {
         if let Some(why) = self.spread_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let (of, v) = self.spread_aim().context("Choose a histogram first")?;
         let s = &self.inspector.spread;
         let l = s.line(of, v).context("Choose a histogram first")?;
         let shape = s.shape(of, v);
         let centre = v.bare(l.centre + shape.shift);
-        let (wide, chaos) = (format!("{:.0}%", shape.width * 100.), v.bare(shape.chaos));
+        let (wide, chaos) = (told!("{width:.0}%", width = shape.width * 100.), v.bare(shape.chaos));
         let (of_what, unit) = (of.count(l.count), v.unit().trim());
         let unit = match (v, unit) {
             (Value::Pan, _) => "-100 is left and 100 is right",
@@ -851,29 +855,29 @@ impl Studio {
         let name = v.name();
         let (title, text, note) = match dial {
             None => (
-                format!("{name} of {of_what}"),
-                format!("{centre}, {wide}, {chaos}"),
-                "Centre, spread and chaos, such as 80, 50%, 5".to_string(),
+                told!("{name} of {of_what}", name, of_what),
+                told!("{centre}, {wide}, {chaos}", centre, wide, chaos),
+                say("Centre, spread and chaos, such as 80, 50%, 5").to_string(),
             ),
             Some(Dial::Centre) => (
-                format!("Centre of {}, {of_what}", name.to_lowercase()),
+                told!("Centre of {name}, {of_what}", name = lang::lower(name), of_what),
                 centre,
-                "Where their average goes, such as 80. Another value can go first: pan 20".into(),
+                say("Where their average goes, such as 80. Another value can go first: pan 20").into(),
             ),
             Some(Dial::Width) => (
-                format!("Spread of {}, {of_what}", name.to_lowercase()),
+                told!("Spread of {name}, {of_what}", name = lang::lower(name), of_what),
                 wide,
-                "Percent of what it is. 0 makes them equal, 200 doubles the distances".into(),
+                say("Percent of what it is. 0 makes them equal, 200 doubles the distances").into(),
             ),
             Some(Dial::Chaos) => (
-                format!("Chaos of {}, {of_what}", name.to_lowercase()),
+                told!("Chaos of {name}, {of_what}", name = lang::lower(name), of_what),
                 chaos,
-                "The farthest that chance may move one of them, either way".into(),
+                say("The farthest that chance may move one of them, either way").into(),
             ),
         };
         let note = match unit {
             "" => note,
-            u => format!("{note}   •   {u}"),
+            u => told!("{note}   •   {u}", note, u),
         };
         self.enter(entry::What::Spread(of, v, dial), &title, text, &note);
         Ok(())

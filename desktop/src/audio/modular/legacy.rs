@@ -17,7 +17,7 @@
 //! and a loop through a delay is exactly one frame longer than its setting.
 use crate::audio::exact::Exact;
 use crate::session::Bpm;
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 const RATE: f32 = crate::session::RATE as f32;

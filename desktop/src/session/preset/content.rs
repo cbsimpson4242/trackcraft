@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a preset holds: devices, a whole track, a clip, the notes of a drum
 //! clip, or the shape of a curve.
+use crate::lang::own;
 use super::{
     rack::{similar, Freight},
     whole::Whole,
@@ -168,7 +169,7 @@ impl ClipSound {
         let t = s.tracks.get(track).context("Select a clip")?;
         ensure!(!c.is_blank() && c.len > 0, "Select a clip");
         if let Some(why) = s.played(t).filter(|_| !t.takes_notes()) {
-            bail!("Bounce {} first. {why}", t.lane.name);
+            bail!("Bounce {name} first. {why}", name = t.lane.name, why);
         }
         let mut rack = s.rack(Owner::Track(track), Which::All)?;
         rack.left.clear();
@@ -474,8 +475,8 @@ fn take<T: serde::de::DeserializeOwned>(
 ) -> Result<T> {
     let v = map
         .remove(key)
-        .with_context(|| format!("No {key} in this preset"))?;
-    wire::read(v, unknown).with_context(|| format!("Damaged {key} in this preset"))
+        .with_context(|| told!("No {key} in this preset", key = own(key)))?;
+    wire::read(v, unknown).with_context(|| told!("Damaged {key} in this preset", key = own(key)))
 }
 
 impl Content {
@@ -872,7 +873,7 @@ impl Session {
                 ensure!(matches!(to, Spot::Song(..)), "Choose a track");
                 let name = match (c.name(), c.rack.names().first()) {
                     ("", Some(name)) => name.clone(),
-                    ("", None) => "Clip".into(),
+                    ("", None) => crate::lang::say("Clip").into(),
                     (name, _) => name.into(),
                 };
                 let sound = TrackSound {
@@ -914,7 +915,7 @@ impl Session {
             };
             match there {
                 Some(p) => x.param = p,
-                None => done.lost.push(format!("the curve of {}", x.label)),
+                None => done.lost.push(told!("the curve of {label}", label = x.label)),
             }
             if curves.iter().all(|y| y.param != x.param) {
                 curves.push(x);

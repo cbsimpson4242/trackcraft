@@ -12,7 +12,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, foot: f32) {
     let Some(text) = v.studio.notice() else {
         return;
     };
-    let text = fit_bold(d, text, SIZE, (w - 100.).min(640.));
+    let text = fit_bold(d, own(text), SIZE, (w - 100.).min(640.));
     let wide = (d.measure_bold(&text, SIZE) + 44.).ceil();
     let (x, y) = (d.px((w - wide) / 2.), d.py(foot - TALL - 16.));
     d.bezel(x - 1., y - 1., wide + 2., TALL + 2., 7., INK, INK);

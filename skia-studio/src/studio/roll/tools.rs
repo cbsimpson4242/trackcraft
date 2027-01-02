@@ -5,6 +5,7 @@
 //! beyond the notes of one sequence: the project's key, sound and other tracks.
 //!
 //! Tools work on the selected notes, or on all of them if none are.
+use crate::lang::known;
 use super::{
     deck::{is_hit, LANES},
     fold::Fold,
@@ -806,8 +807,8 @@ impl Roll {
         let end = new.iter().map(|(_, n)| n.tick as u64 + n.len as u64).max();
         ensure!(
             end.unwrap_or(0) <= (MAX_BARS * BAR) as u64,
-            "The notes would pass the longest sequence of {MAX_BARS} bars"
-        );
+            "The notes would pass the longest sequence of {MAX_BARS} bars",
+            MAX_BARS);
         let mut all: Vec<_> = self
             .notes
             .iter()
@@ -826,14 +827,14 @@ impl Roll {
         };
         let mut edit = self.edit(
             all,
-            &format!("{what}   •   {}{whose} changed", plural(changed)),
+            &told!("{what}   •   {plural}{whose} changed", what = known(what), plural = plural(changed), whose = known(whose)),
         );
         let lost = self.notes.len() - edit.notes.len();
         if lost > 0 {
-            edit.label += &format!(", {} met another", plural(lost));
+            edit.label += &told!(", {plural} met another", plural = plural(lost));
         }
         if edit.bars * BAR > self.ticks {
-            edit.label += &format!("   •   Sequence is now {} bars long", edit.bars);
+            edit.label += &told!("   •   Sequence is now {bars} bars long", bars = edit.bars);
         }
         Ok(edit)
     }
@@ -1053,7 +1054,7 @@ impl Roll {
                 let kept = (0..self.notes.len()).filter(|i| !gone[*i]);
                 let kept: Vec<_> = kept.map(|i| (self.notes[i], self.picked[i])).collect();
                 let count = self.notes.len() - kept.len();
-                (count > 0).then(|| self.edit(kept, &format!("Erased {}", plural(count))))
+                (count > 0).then(|| self.edit(kept, &told!("Erased {plural}", plural = plural(count))))
             }
             Drag::Glue { hit, .. } => {
                 let mut all: Vec<usize> = (0..hit.len()).filter(|i| hit[*i]).collect();
@@ -1070,7 +1071,7 @@ impl Roll {
             Drag::Stretch { whole, now, .. } => {
                 let percent = *now as f64 / *whole as f64 * 100.;
                 let mut edit = self.bake("Stretched");
-                edit.label += &format!("   •   {}%", percent.round());
+                edit.label += &told!("   •   {percent}%", percent = percent.round());
                 Some(edit)
             }
             Drag::Stamp { notes, .. } => {
@@ -1144,7 +1145,7 @@ impl Roll {
             .iter()
             .flat_map(|c| cut(&self.notes[c.0], c.1, self.bpm))
             .collect();
-        self.replaced(&gone, new, format!("Split {}", plural(cuts.len())))
+        self.replaced(&gone, new, told!("Split {plural}", plural = plural(cuts.len())))
     }
     /// One note from those of each key that touch, or from all of a key.
     fn join(&self, of: &[usize], gaps: bool) -> Result<Edit> {
@@ -1165,7 +1166,7 @@ impl Roll {
         done.retain(|d| d.1.len() > 1);
         ensure!(!done.is_empty(), "No notes of the same key touch here");
         let gone: Vec<usize> = done.iter().flat_map(|d| d.1.clone()).collect();
-        let label = format!("Joined {} into {}", plural(gone.len()), done.len());
+        let label = told!("Joined {plural} into {done}", plural = plural(gone.len()), done = done.len());
         self.replaced(&gone, done.into_iter().map(|d| d.0).collect(), label)
     }
     fn stretched(&self, by: (u32, u32), what: &str) -> Result<Option<Edit>> {
@@ -1236,7 +1237,7 @@ impl Roll {
         };
         let by = self.tools.amount as f64 / 100. * if apart { 1. } else { -1. };
         let what = if apart { "Expanded" } else { "Compressed" };
-        let what = format!("{what} around {}", center.round());
+        let what = told!("{what} around {center}", what, center = center.round());
         self.each(&what, |n| {
             let v = center + (n.velocity as f64 - center) * (1. + by);
             Note {
@@ -1248,7 +1249,7 @@ impl Roll {
     fn humanized(&self) -> Result<Option<Edit>> {
         let t = &self.tools;
         let (late, louder, seed) = (t.late as u64, t.loud as u64, t.seed as u64);
-        self.each(&format!("Humanized with seed {seed}"), |n| {
+        self.each(&told!("Humanized with seed {seed}", seed), |n| {
             let h = hash(hash(seed, n.tick as u64), n.key as u64);
             // An even pick from as far below as above.
             let pick = |h: u64, by: u64| (((h >> 32) * (2 * by + 1)) >> 32) as i64 - by as i64;
@@ -1314,7 +1315,7 @@ impl Roll {
         }
         Ok(Some(self.edit(
             kept,
-            &format!("Removed {} played twice", plural(lost)),
+            &told!("Removed {plural} played twice", plural = plural(lost)),
         )))
     }
     /// Turn notes around in time, in pitch or both.
@@ -1516,7 +1517,7 @@ impl Roll {
                     self.step_to(at);
                     let kept = (0..self.notes.len()).filter(|i| !of.contains(i));
                     let kept = kept.map(|i| (self.notes[i], self.picked[i])).collect();
-                    let label = format!("Took back {}", plural(of.len()));
+                    let label = told!("Took back {plural}", plural = plural(of.len()));
                     return Ok(Some(self.edit(kept, &label)));
                 }
             },
@@ -1629,14 +1630,14 @@ impl Roll {
             Act::Stretch => {
                 let (a, b) = RATIOS[self.tools.ratio % RATIOS.len()];
                 let by = if d > 0 { (a, b) } else { (b, a) };
-                self.stretched(by, &format!("Stretched by {}:{}", by.0, by.1))
+                self.stretched(by, &told!("Stretched by {by}:{by2}", by = by.0, by2 = by.1))
             }
             Act::Stamp => {
                 let (at, key) = self.cursor;
                 let block = self.stamped(at, key, self.len);
                 let block: Vec<Note> = block.iter().map(|n| Note { tick: 0, ..*n }).collect();
                 let name = STAMPS[self.tools.chord % STAMPS.len()].name;
-                let mut edit = self.paste(&block, at, &format!("{name}:"))?;
+                let mut edit = self.paste(&block, at, &told!("{name}:", name))?;
                 edit.cursor = (at, key);
                 self.reveal(area);
                 Ok(Some(edit))
@@ -1660,7 +1661,7 @@ impl Roll {
                     "Select notes at two or more positions"
                 );
                 let (a, b) = (level_of(&first, true) as f32, level_of(&last, true) as f32);
-                self.each(&format!("Release velocity ramp {a} to {b}"), |n| {
+                self.each(&told!("Release velocity ramp {a} to {b}", a, b), |n| {
                     let share = (n.tick - first.tick) as f32 / (last.tick - first.tick) as f32;
                     let mut n = *n;
                     put_level(&mut n, true, (a + (b - a) * share).round() as i32);
@@ -1684,7 +1685,7 @@ impl Roll {
             Act::Legato => self.legato(),
             Act::SetLength => {
                 let (len, name) = RATES[self.tools.length.min(SLOWEST)];
-                self.each(&format!("Length {name}"), |n| Note {
+                self.each(&told!("Length {name}", name), |n| Note {
                     len: len.min(self.ticks - n.tick),
                     ..*n
                 })
@@ -1721,7 +1722,7 @@ impl Roll {
                     (n, *on)
                 });
                 let what = if mute { "Muted" } else { "Unmuted" };
-                let label = format!("{what} {} on this row", plural(count));
+                let label = told!("{what} {plural} on this row", what, plural = plural(count));
                 Ok(Some(self.edit(all.collect(), &label)))
             }
             Act::Rest | Act::Tie | Act::Back => self.step_key(act),
@@ -1734,7 +1735,7 @@ impl Roll {
                 let what = if d < 0 { "Straight pitch" } else { "Vibrato" };
                 let mut edit = self.retouched(all, what)?;
                 if !whole {
-                    edit.label += "   •   As far as 512 points go";
+                    edit.label = told!("{what}   •   As far as 512 points go", what);
                 }
                 Ok(Some(edit))
             }

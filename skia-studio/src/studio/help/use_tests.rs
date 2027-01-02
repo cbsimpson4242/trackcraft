@@ -1582,7 +1582,7 @@ fn another_language_is_read_from_a_folder_and_english_fills_the_gaps() -> Result
     let mut b = Studio::new(None)?;
     b.load_settings(Some(file.clone()));
     assert_eq!(
-        (b.language_name(), b.desk.help.texts.own.is_some()),
+        (b.language_name().as_str(), b.desk.help.texts.own.is_some()),
         ("Zorbic", true)
     );
     // Gone, it is English, and the program says so.

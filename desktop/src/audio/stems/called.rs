@@ -31,8 +31,8 @@ pub(super) fn all(session: &Session, spec: &Spec, labels: &Labels) -> Result<Vec
     let list = listed(session, spec, labels)?;
     if let Some((_, p)) = list.iter().find(|s| s.1.clash == Some(Clash::Twice)) {
         bail!(
-            "Two stems would be called {}. Put {{number}} or {{track}} into their names",
-            p.file
+            "Two stems would be called {file}. Put {{number}} or {{track}} into their names",
+            file = p.file
         );
     }
     Ok(list.into_iter().map(|s| s.0).collect())

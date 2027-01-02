@@ -8,6 +8,7 @@
 //!
 //! The library tells of at most 32 channels, however many there are, so the
 //! system is asked for the real number.
+use crate::lang::say;
 use super::{
     joint::{
         deck::{Hears, Speaks},
@@ -356,7 +357,7 @@ impl Cards for Direct {
 pub struct Direct;
 impl System for Direct {
     fn name(&self) -> String {
-        "the sound card".into()
+        say("the sound card").into()
     }
     fn duplex(&self) -> bool {
         false

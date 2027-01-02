@@ -21,7 +21,8 @@ use crate::{
     audio::wavetable::Own,
     session::{control::Book, notefx, rig::Way, Lane, Session},
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::{say, Context};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub mod carried;
@@ -174,7 +175,7 @@ pub const SHAPES: [&str; 7] = [
     "Smooth random",
 ];
 pub const SUMS: [&str; 7] = [
-    "Add",
+    crate::lang::twice::MATHS_ADD,
     "Multiply",
     "Minimum",
     "Maximum",
@@ -861,7 +862,7 @@ impl Modulators {
             return m.name.clone();
         }
         let before = self.list[..at].iter().filter(|x| x.kind == m.kind);
-        format!("{} {}", m.kind.name(), before.count() + 1)
+        told!("{kind} {number}", kind = m.kind.name(), number = before.count() + 1)
     }
     /// Every modulator and route in an order that works each out before it is
     /// needed. None if some of them wait for each other.
@@ -939,8 +940,8 @@ impl Modulators {
     pub fn add(&mut self, mut m: Modulator) -> Result<u16> {
         ensure!(
             self.list.len() < MAX_MODULATORS,
-            "Up to {MAX_MODULATORS} modulators fit on one track"
-        );
+            "Up to {MAX_MODULATORS} modulators fit on one track",
+            MAX_MODULATORS);
         self.last = self
             .last
             .checked_add(1)
@@ -1030,7 +1031,7 @@ impl Modulators {
         edit(self);
         if self.order().is_none() {
             *self = old;
-            anyhow::bail!("That would make a loop: this already moves the modulator");
+            bail!("That would make a loop: this already moves the modulator");
         }
         Ok(())
     }
@@ -1067,8 +1068,8 @@ impl Modulators {
         }
         ensure!(
             m.routes.len() < MAX_ROUTES,
-            "A modulator has up to {MAX_ROUTES} routes"
-        );
+            "A modulator has up to {MAX_ROUTES} routes",
+            MAX_ROUTES);
         // An amount that is automated must never belong to another route.
         let used = m.routes.iter().map(|r| r.id).max().unwrap_or(0);
         let route = used.checked_add(1).context("Too many routes")?;
@@ -1201,14 +1202,14 @@ impl Modulators {
                         true
                     }
                     None => {
-                        lost.push(format!("{name} to {}", r.label));
+                        lost.push(told!("{name} to {label}", name, label = r.label));
                         false
                     }
                 }
             });
             if m.key != 0 {
                 m.key = track(m.key).unwrap_or_else(|| {
-                    lost.push(format!("what {name} listened to"));
+                    lost.push(told!("what {name} listened to", name));
                     0
                 });
             }
@@ -1259,7 +1260,7 @@ impl Modulators {
                     ref p => target(p),
                 };
                 if !on {
-                    lost.push(format!("{name} to {}", r.label));
+                    lost.push(told!("{name} to {label}", name, label = r.label));
                 }
                 on
             });
@@ -1411,7 +1412,7 @@ pub(crate) fn spans(s: &Session) -> Option<String> {
     if let Some(b) = s.routing.buses.iter().find(|b| used(&b.modulation)) {
         return Some(b.name.clone());
     }
-    used(&s.routing.master.modulation).then(|| "the project".into())
+    used(&s.routing.master.modulation).then(|| say("the project").into())
 }
 /// Whether a modulator anywhere has a place at this track as its source.
 pub(crate) fn followed(s: &Session, id: u16) -> bool {
@@ -1441,7 +1442,7 @@ pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
     };
     let mut out = vec![];
     match owner.host() {
-        Owner::PROJECT => out.push((Home::Track, "Project".into())),
+        Owner::PROJECT => out.push((Home::Track, say("Project").into())),
         Owner::Bus(id) => {
             let Some(b) = s.routing.bus(id) else {
                 return out;
@@ -1456,11 +1457,11 @@ pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
                 return out;
             };
             let top = way == Way::default();
-            out.push((Home::Track, if top { "Track" } else { "Layer" }.into()));
+            out.push((Home::Track, say(if top { "Track" } else { "Layer" }).into()));
             if let Some(seq) = &l.sequence {
                 let ids = automation::note_ids(l);
                 for (i, (d, id)) in seq.fx.all().iter().zip(ids).enumerate() {
-                    out.push((Home::Notes(id), named("Notes", i, d.title())));
+                    out.push((Home::Notes(id), named("Notes", i, d.title().text())));
                 }
             }
             if let Some(r) = &l.rig {
@@ -1473,19 +1474,19 @@ pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
             if plays(l) {
                 let kind = l.sequence.as_ref().and_then(|s| s.patch.as_ref());
                 let name = kind.map_or("Instrument", |p| p.kind.name());
-                out.push((Home::Instrument, name.into()));
+                out.push((Home::Instrument, say(name).into()));
             }
             if let Some(p) = &l.plugin {
                 out.push((Home::Plugin, p.name()));
             }
             if !l.modular.nodes.is_empty() {
-                out.push((Home::Patch, "Patch".into()));
+                out.push((Home::Patch, say("Patch").into()));
             }
             out.extend(modules("Sound", &l.sound));
             for (at, (id, d)) in automation::devices(l).enumerate() {
                 out.push((
                     Home::Insert(id),
-                    named("Device", at, &format!("{:?}", d.fx)),
+                    named("Device", at, &crate::lang::choice(&d.fx)),
                 ));
             }
         }
@@ -1586,14 +1587,14 @@ pub(super) fn info(all: &Modulators, param: &Param) -> Option<automation::Info> 
             let spec = kind.specs().get(*param as usize)?;
             Some(automation::Info {
                 group: all.title(*modulator),
-                name: spec.name.into(),
+                name: say(spec.name).into(),
                 scale: Scale::Sound(spec),
             })
         }
         Param::Route { modulator, route } => {
             let r = all.get(*modulator)?.route(*route)?;
             Some(automation::Info {
-                group: format!("{} amount", all.title(*modulator)),
+                group: told!("{all} amount", all = all.title(*modulator)),
                 name: r.label.clone(),
                 scale: Scale::Sound(&AMOUNT),
             })
@@ -1661,13 +1662,14 @@ pub fn assign_in(
     amount: f32,
 ) -> Result<u16> {
     let whole = to.clone().under(way);
-    let info = automation::info(s, owner, &whole).context("This control cannot be modulated")?;
+    automation::info(s, owner, &whole).context("This control cannot be modulated")?;
+    let label = automation::label(s, owner, &whole);
     if let Some(why) = refusal(s, owner, &whole) {
-        anyhow::bail!(why);
+        bail!(why);
     }
     automation::settle(s, owner, &whole);
     let all = all_mut_in(s, owner, way).context("Choose a track or bus")?;
-    all.connect(id, output, to.clone(), amount, info.label())
+    all.connect(id, output, to.clone(), amount, label.unwrap_or_default())
 }
 /// Why modulators cannot move a parameter.
 pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {

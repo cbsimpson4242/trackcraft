@@ -135,7 +135,7 @@ impl Studio {
         let (i, chord) = *all.get(n).context("This key has changed meanwhile")?;
         let letter = (0x21..0x7f).contains(&chord.key) && chord.mods == 0;
         if letter && self.playing.on {
-            self.status = "Letters play notes now   •   Esc gives them back".into();
+            self.status = say("Letters play notes now   •   Esc gives them back").into();
             return Ok(());
         }
         self.perform(i)
@@ -164,8 +164,8 @@ impl Studio {
         let shown = self.hosted_seat().map(|x| (x.2.name(), x.2.params().len()));
         let (name, n) = shown.context(hosted::NONE)?;
         self.status = match n {
-            0 => format!("{name} has no parameters to show"),
-            n => format!("{name}   •   {} here", arrange::count(n, "parameter")),
+            0 => said!("{name} has no parameters to show", name),
+            n => said!("{name}   •   {what} here", name, what = arrange::count(n, "parameter")),
         };
         Ok(())
     }
@@ -191,9 +191,9 @@ impl Studio {
                 "Window",
                 "Opens as",
                 match one.plain {
-                    _ if no_window(p) => "Controls, has no window".into(),
-                    Some(plain) => name(plain).to_string(),
-                    None => format!("{}, as all", name(habits.plain)),
+                    _ if no_window(p) => say("Controls, has no window").into(),
+                    Some(plain) => say(name(plain)).to_string(),
+                    None => told!("{what}, as all", what = name(habits.plain)),
                 },
                 one.plain.is_some(),
             ),
@@ -241,14 +241,14 @@ impl Studio {
         let now = Habits::change(edit).context("The choice could not be kept")?;
         self.status = match k {
             0 | 1 if now.prefers_plain(p) => {
-                format!("{} shows its parameters on this page", p.name())
+                said!("{what} shows its parameters on this page", what = p.name())
             }
-            0 | 1 => format!("{} opens a window of its own, if it has one", p.name()),
+            0 | 1 => said!("{what} opens a window of its own, if it has one", what = p.name()),
             2 if self.plugin_beside_x() => {
-                "This is for X11. On Wayland see Plug-in windows on the Display system page".into()
+                say("This is for X11. On Wayland see Plug-in windows on the Display system page").into()
             }
-            2 if now.above => "Windows of plug-ins stay in front of TrackCraft".into(),
-            2 => "Windows of plug-ins can go behind TrackCraft".into(),
+            2 if now.above => say("Windows of plug-ins stay in front of TrackCraft").into(),
+            2 => say("Windows of plug-ins can go behind TrackCraft").into(),
             _ => match now.of(p).typing {
                 Typing::Shared => {
                     "Play, stop and the like work in its window, but not while text is typed there"

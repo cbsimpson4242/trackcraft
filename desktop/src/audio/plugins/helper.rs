@@ -307,7 +307,7 @@ impl Library {
         const RTLD_NOW: c_int = 2;
         let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW) };
         if handle.is_null() {
-            bail!("Cannot load the plugin: {}", unsafe { text(dlerror()) });
+            bail!("Cannot load the plugin: {what}", what = unsafe { text(dlerror()) });
         }
         Ok(Self(handle))
     }
@@ -316,7 +316,7 @@ impl Library {
     }
     pub fn symbol(&self, name: &CStr) -> Result<*mut c_void> {
         let p = unsafe { dlsym(self.0, name.as_ptr()) };
-        ensure!(!p.is_null(), "The file lacks {}", name.to_string_lossy());
+        ensure!(!p.is_null(), "The file lacks {name}", name = name.to_string_lossy().into_owned());
         Ok(p)
     }
 }

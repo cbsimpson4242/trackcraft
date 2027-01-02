@@ -165,7 +165,7 @@ impl Default for Piano {
 impl Piano {
     pub fn octave_name(&self) -> String {
         // The same names as in the piano roll: 60 is C4.
-        format!("C{}", self.octave)
+        told!("C{octave}", octave = self.octave)
     }
     fn base(&self) -> u8 {
         (self.octave + 1) * 12
@@ -317,12 +317,12 @@ impl Studio {
             let track = self.now.session.tracks.get(self.now.track);
             let plays = track.is_some_and(|t| t.lane.sequence.is_some() && !t.lane.mute_keys());
             self.status = match plays {
-                true => "Letters play notes   •   Z X octave, C V velocity, Esc ends".into(),
-                false => "Letters play a plain tone, as this track has no instrument".into(),
+                true => say("Letters play notes   •   Z X octave, C V velocity, Esc ends").into(),
+                false => say("Letters play a plain tone, as this track has no instrument").into(),
             };
         } else {
             self.playing.quiet();
-            self.status = "Letters are shortcuts again".into();
+            self.status = say("Letters are shortcuts again").into();
         }
         Ok(())
     }
@@ -364,13 +364,13 @@ impl Studio {
         // Every letter stays within the keys that MIDI has.
         let next = (self.playing.octave as i32 + d).clamp(0, 8) as u8;
         self.playing.octave = next;
-        self.status = format!("Letters begin at {}", self.playing.octave_name());
+        self.status = said!("Letters begin at {octave_name}", octave_name = self.playing.octave_name());
         Ok(())
     }
     pub fn piano_velocity(&mut self, d: i32) -> Result<()> {
         let next = (self.playing.velocity as i32 + d).clamp(SOFTEST as i32, 127);
         self.playing.velocity = next as u8;
-        self.status = format!("Letters play with velocity {next}");
+        self.status = said!("Letters play with velocity {next}", next);
         Ok(())
     }
     /// Move the range of the panel by octaves, or make it wider.
@@ -381,10 +381,10 @@ impl Studio {
             s.low = (s.low as i32 + low).clamp(0, most) as u8;
         });
         let s = &self.prefs.set;
-        self.status = format!(
-            "Piano panel from C{} over {}",
-            s.low as i32 - 1,
-            arrange::count(s.octaves as usize, "octave")
+        self.status = said!(
+            "Piano panel from C{what} over {with}",
+            what = s.low as i32 - 1,
+            with = arrange::count(s.octaves as usize, "octave")
         );
         Ok(())
     }
@@ -431,7 +431,7 @@ impl Studio {
             S::V => self.piano_velocity(8),
             // Every other letter waits, so that nothing happens by a slip.
             S::Q | S::R | S::I | S::B | S::N | S::M => {
-                self.status = "Letters play notes now   •   Esc gives them back".into();
+                self.status = say("Letters play notes now   •   Esc gives them back").into();
                 Ok(())
             }
             _ => return false,
@@ -455,7 +455,7 @@ impl Studio {
             Ok(cue) => self.midi.idle_cue = Some(cue),
             Err(e) => {
                 self.playing.mute = true;
-                self.status = format!("No sound   •   {e:#}");
+                self.status = said!("No sound   •   {e:#}", e);
             }
         }
     }
@@ -497,7 +497,7 @@ impl Studio {
     }
     pub(super) fn say_key(&mut self, key: u8, velocity: u8) {
         let name = name(key);
-        self.status = format!("{name}   •   Velocity {velocity}");
+        self.status = said!("{name}   •   Velocity {velocity}", name, velocity);
     }
     /// Drag across the keys. True while the pointer plays.
     pub(super) fn piano_motion(&mut self, x: f32, y: f32) -> bool {
@@ -533,7 +533,7 @@ pub fn name(key: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
-    format!("{}{}", NAMES[key as usize % 12], key as i32 / 12 - 1)
+    told!("{what}{with}", what = NAMES[key as usize % 12], with = key as i32 / 12 - 1)
 }
 /// The keys the panel shows in this place.
 pub fn shape(set: &settings::Settings, x: f32, y: f32, w: f32, h: f32) -> Keys {

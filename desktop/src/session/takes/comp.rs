@@ -4,6 +4,7 @@
 //! written out. An edit of the comp only makes the events of the regions that
 //! it changes, so everything that was done to the others stays. The other way
 //! around, events that are moved, cut or removed change the regions.
+use crate::lang::say;
 use super::*;
 use crate::session::{
     elastic::{Edit, Warp},
@@ -412,7 +413,7 @@ impl Track {
         let mut events = c.events().unwrap_or_default().to_vec();
         let print = self.print_events(&events, (at, at + len), &Progress::default())?;
         let take = Take {
-            name: "Take 1".into(),
+            name: say("Take 1").into(),
             len,
             from: Some(print.offset),
             ..Take::default()
@@ -421,7 +422,7 @@ impl Track {
         new.comp[0].take = None;
         if let Some(old) = old {
             (new.fade, new.count) = (old.fade, old.count);
-            new.takes[0].name = "Written comp".into();
+            new.takes[0].name = say("Written comp").into();
             new.takes.splice(0..0, old.takes);
         }
         events.iter_mut().for_each(|e| e.tag_mut().take = None);

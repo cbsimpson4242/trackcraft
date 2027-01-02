@@ -83,12 +83,8 @@ pub fn contents(path: &Path) -> Result<Contents> {
     frame.list_rest(&sizes, &mut out.entries);
     Ok(out)
 }
-fn some(n: usize, one: &str) -> Option<String> {
-    match n {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        n => Some(format!("{n} {one}s")),
-    }
+fn some(n: usize, one: &'static str) -> Option<String> {
+    (n > 0).then(|| crate::lang::count(n, one))
 }
 fn told(all: impl IntoIterator<Item = Option<String>>) -> String {
     let all: Vec<String> = all.into_iter().flatten().collect();
@@ -189,7 +185,7 @@ impl Session {
             out.push(Entry {
                 part: Part::Scene(j),
                 name: match scene.name.is_empty() {
-                    true => format!("Scene {}", j + 1),
+                    true => told!("Scene {number}", number = j + 1),
                     false => scene.name,
                 },
                 sort: Sort::Folder,
@@ -227,11 +223,11 @@ impl Session {
             };
             for (j, c) in l.clips.iter().enumerate().filter(|c| !c.1.is_blank()) {
                 let s = c.start / RATE as u64;
-                add(Part::Clip(i, j), c, format!("at {}:{:02}", s / 60, s % 60));
+                add(Part::Clip(i, j), c, told!("at {number}:{what:02}", number = s / 60, what = s % 60));
             }
             let slots = l.slots.iter().flatten().enumerate();
             for (j, c) in slots.filter_map(|(j, c)| Some((j, c.as_ref()?))) {
-                add(Part::Slot(i, j), c, format!("in scene {}", j + 1));
+                add(Part::Slot(i, j), c, told!("in scene {number}", number = j + 1));
             }
         }
     }
@@ -430,7 +426,7 @@ impl Session {
                 };
                 let track = self
                     .like(t)
-                    .with_context(|| format!("{} found no track to play it", t.lane.name))?;
+                    .with_context(|| told!("{name} found no track to play it", name = t.lane.name))?;
                 self.bring_slot(t, c, track, at, false)?;
             }
             out.scenes.push(at);

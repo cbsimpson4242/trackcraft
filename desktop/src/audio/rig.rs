@@ -549,7 +549,7 @@ impl Engine {
                 })
             };
             out.cells
-                .push(made().with_context(|| format!("In {}", c.title()))?);
+                .push(made().with_context(|| told!("In {what}", what = c.title()))?);
         }
         if let Some(r) = &mut out.replacer {
             let mut cells = out.cells.iter();

@@ -39,8 +39,8 @@ impl Type {
         Self::Effects,
         Self::Other,
     ];
-    pub fn name(&self) -> &str {
-        match self {
+    pub fn name(&self) -> crate::lang::Name<'_> {
+        crate::lang::Name::Word(match self {
             Self::Drums => "Drums",
             Self::Bass => "Bass",
             Self::Voice => "Voice",
@@ -48,29 +48,42 @@ impl Type {
             Self::Harmony => "Harmony",
             Self::Effects => "Effects",
             Self::Other => "Other",
-            Self::Named(n) => n,
-        }
+            Self::Named(n) => return crate::lang::Name::Own(n),
+        })
     }
     /// Two letters for where there is no room for the name.
     pub fn sign(&self) -> String {
-        let mut letters = self.name().chars();
-        let first = letters.next().into_iter().flat_map(char::to_uppercase);
-        first.chain(letters.next()).collect()
+        // Other languages choose letters that differ.
+        let own = match self {
+            Self::Named(n) => {
+                let mut letters = n.chars();
+                let first = letters.next().into_iter().flat_map(char::to_uppercase);
+                return first.chain(letters.next()).collect();
+            }
+            Self::Drums => "Dr",
+            Self::Bass => "Ba",
+            Self::Voice => "Vo",
+            Self::Melody => "Me",
+            Self::Harmony => "Ha",
+            Self::Effects => "Ef",
+            Self::Other => "Ot",
+        };
+        crate::lang::say(own).into()
     }
     /// The type that somebody types. Nothing is no type at all.
     pub fn parse(text: &str) -> Result<Option<Self>> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() || text.eq_ignore_ascii_case("none") {
+        if text.is_empty() || crate::lang::meant(&text, &["none"]).is_some() {
             return Ok(None);
         }
         let known = Self::ALL
             .into_iter()
-            .find(|t| t.name().eq_ignore_ascii_case(&text));
+            .find(|t| t.name().eq_ignore_ascii_case(&text) || t.name().to_string().to_lowercase() == text.to_lowercase());
         let new = known.unwrap_or(Self::Named(text));
         ensure!(
             new.valid(),
-            "A type has up to {MAX_NAME} characters, and no control characters"
-        );
+            "A type has up to {MAX_NAME} characters, and no control characters",
+            MAX_NAME);
         Ok(Some(new))
     }
     pub fn valid(&self) -> bool {
@@ -299,7 +312,7 @@ mod tests {
     }
     fn told(s: &Session) -> String {
         let t = s.types();
-        let one = |t: &Option<Type>| t.as_ref().map_or("-", |t| t.name()).to_owned();
+        let one = |t: &Option<Type>| t.as_ref().map_or("-".to_owned(), |t| t.name().to_string());
         let all = |t: &[Option<Type>]| t.iter().map(one).collect::<Vec<_>>().join(" ");
         format!("{} | {}", all(&t.tracks), all(&t.buses))
     }

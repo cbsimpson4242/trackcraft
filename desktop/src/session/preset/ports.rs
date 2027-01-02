@@ -7,6 +7,7 @@
 //! the user's own word for what is connected there. That is what a preset keeps.
 //! Where it is loaded, a port that the user calls the same is taken. Without one
 //! the choice is open, as on a new device.
+use crate::lang::known;
 use super::{content::Content, rig};
 use crate::audio::{
     io::{bay, volts, Jack, Side},
@@ -202,12 +203,12 @@ impl Content {
         let mut heard = std::mem::take(&mut rack.heard);
         let mut lost = heard.find_inputs(rack, inputs);
         lost.iter_mut()
-            .for_each(|n| *n = format!("the input {n}"));
+            .for_each(|n| *n = told!("the input {n}", n));
         rack.heard = heard;
         let mut find = |side: &Side, name: &str, what: &str| {
             let jack = side.find(name);
             if jack.is_none() && !name.is_empty() {
-                lost.push(format!("the {what} {name}"));
+                lost.push(told!("the {what} {name}", what = known(what), name = known(name)));
             }
             jack
         };

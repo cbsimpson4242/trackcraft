@@ -308,7 +308,7 @@ pub fn answer(t: &Tree, home: &Home, m: &Message) -> Done {
         }
         "GetApplication" => one(ours(ROOT)),
         "GetInterfaces" => one(Arg::strings(faces(n).map(|f| f.0))),
-        "GetLocale" => one("en".into()),
+        "GetLocale" => one(t.speaks.as_str().into()),
         // -------------------------------------------------------- component
         "Contains" => one(inside(i).into()),
         "GetAccessibleAtPoint" => {
@@ -426,8 +426,8 @@ fn property(t: &Tree, home: &Home, i: usize, m: &Message) -> Option<Done> {
             "Parent" if n.id == ROOT => pointer(&home.desktop.0, home.desktop.1.clone()),
             "Parent" => pointer(&home.name, path(t.nodes[n.parent].id)),
             "ChildCount" => (n.count() as i32).into(),
-            "Locale" => "en".into(),
-            "AccessibleId" => format!("{:x}", n.id).into(),
+            "Locale" => t.speaks.as_str().into(),
+            "AccessibleId" => format!("{id:x}", id = n.id).into(),
             "ToolkitName" => t.nodes[0].name.as_str().into(),
             "Version" => env!("CARGO_PKG_VERSION").into(),
             "AtspiVersion" => "2.1".into(),
@@ -599,17 +599,17 @@ pub fn events(old: Option<&Tree>, new: &Tree, name: &str) -> Vec<Message> {
             } else {
                 &mut out
             };
-            let mut say = |what: &str, any: Arg| {
+            let mut tell = |what: &str, any: Arg| {
                 out.push(event(n.id, OBJECT, "PropertyChange", what, [0, 0], any));
             };
             if was.name != n.name {
-                say("accessible-name", n.name.as_str().into());
+                tell("accessible-name", n.name.as_str().into());
             }
             if was.about != n.about {
-                say("accessible-description", n.about.as_str().into());
+                tell("accessible-description", n.about.as_str().into());
             }
             if was.role != n.role {
-                say("accessible-role", (n.role as u32).into());
+                tell("accessible-role", (n.role as u32).into());
             }
             for (s, word) in State::WORDS {
                 if !held(*s) && was.state.has(*s) != n.state.has(*s) {
@@ -715,7 +715,7 @@ fn families(old: &Tree, new: &Tree, ours: &dyn Fn(Id) -> Arg, out: &mut Vec<Mess
         let all = t.nodes[i].children.iter();
         all.map(|c| t.nodes[*c].id).collect()
     };
-    let mut say = |p: Id, what: &str, at: usize, c: Id| {
+    let mut tell = |p: Id, what: &str, at: usize, c: Id| {
         let two = [at as i32, 0];
         out.push(event(p, OBJECT, "ChildrenChanged", what, two, ours(c)));
     };
@@ -738,12 +738,12 @@ fn families(old: &Tree, new: &Tree, ours: &dyn Fn(Id) -> Arg, out: &mut Vec<Mess
         let mixed = stay(&was) != stay(&now);
         for (k, c) in was.iter().enumerate().rev() {
             if mixed || !b.contains(c) {
-                say(n.id, "remove", k, *c);
+                tell(n.id, "remove", k, *c);
             }
         }
         for (k, c) in now.iter().enumerate() {
             if mixed || !a.contains(c) {
-                say(n.id, "add", k, *c);
+                tell(n.id, "add", k, *c);
             }
         }
     }
@@ -761,15 +761,15 @@ fn typed(id: Id, a: &Text, b: &Text, out: &mut Vec<Message>) {
         let most = x.len().min(y.len()) - same;
         let tail = x.iter().rev().zip(y.iter().rev());
         let tail = tail.take(most).take_while(|(p, q)| p == q).count();
-        let mut say = |what: &str, of: &[char]| {
+        let mut tell = |what: &str, of: &[char]| {
             if !of.is_empty() {
                 let two = [same as i32, of.len() as i32];
                 let of: String = of.iter().collect();
                 out.push(event(id, OBJECT, "TextChanged", what, two, of.into()));
             }
         };
-        say("delete", &x[same..x.len() - tail]);
-        say("insert", &y[same..y.len() - tail]);
+        tell("delete", &x[same..x.len() - tail]);
+        tell("insert", &y[same..y.len() - tail]);
     }
     if a.caret != b.caret {
         let two = [b.caret as i32, 0];

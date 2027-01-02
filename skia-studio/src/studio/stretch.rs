@@ -22,7 +22,7 @@ pub const AHEAD: &str = "Stretching is worked out before it plays, so no curve c
 pub fn looked_for(words: &str) -> bool {
     let modes = Mode::ALL.iter().map(|m| m.name());
     let mut names = Setting::ALL.iter().map(|s| s.name()).chain(modes);
-    !words.trim().is_empty() && names.any(|n| envelope::matches(words, &format!("Stretch {n}")))
+    !words.trim().is_empty() && names.any(|n| envelope::matches(words, &told!("Stretch {n}", n)))
 }
 
 /// Something a mode can be told. Each has a pair of commands.
@@ -142,25 +142,25 @@ impl Setting {
     }
     pub fn value(self, w: &Warp) -> String {
         let style = w.style();
-        let yes = |x, a: &str, b: &str| if x { a } else { b }.to_string();
+        let yes = |x, a: &'static str, b: &'static str| say(if x { a } else { b }).to_string();
         match self {
             Self::Formants => yes(style.formants, "Held", "Move"),
-            Self::Formant => format!("{:+.2} st", f64::from(w.formant()) / 100.),
-            Self::Gaps => style.tail.name().into(),
+            Self::Formant => told!("{what:+.2} st", what = f64::from(w.formant()) / 100.),
+            Self::Gaps => say(style.tail.name()).into(),
             Self::Length => match style.cycle.note {
-                Some(_) => "By its note".into(),
-                None => format!("{:.1} ms", f64::from(style.cycle.length) / 10.),
+                Some(_) => say("By its note").into(),
+                None => told!("{what:.1} ms", what = f64::from(style.cycle.length) / 10.),
             },
             Self::Note => match style.cycle.note {
                 Some(n) => session::key::note_name(n, None),
-                None => "Off".into(),
+                None => say("Off").into(),
             },
-            Self::Blend => format!("{}%", style.cycle.blend),
+            Self::Blend => told!("{blend}%", blend = style.cycle.blend),
             Self::Follow => yes(style.cycle.follow, "On", "Off"),
-            Self::After => style.cutting.after.name().into(),
-            Self::Keep => format!("{}%", style.cutting.keep),
-            Self::Fade => format!("{} ms", style.fade),
-            Self::Sense => format!("{}%", style.sense),
+            Self::After => say(style.cutting.after.name()).into(),
+            Self::Keep => told!("{keep}%", keep = style.cutting.keep),
+            Self::Fade => told!("{fade} ms", fade = style.fade),
+            Self::Sense => told!("{sense}%", sense = style.sense),
         }
     }
     /// It is not as it comes.
@@ -238,7 +238,7 @@ impl Setting {
             Self::Fade => Edit::Fade(to(style.fade.into(), 1., (0., 2000.))? as u16),
             Self::Sense => Edit::Sense(to(style.sense.into(), 1., (0., 100.))? as u8),
             Self::Formants | Self::Gaps | Self::Follow | Self::After => {
-                anyhow::bail!("{} has a list of choices", self.name())
+                bail!("{what} has a list of choices", what = self.name())
             }
         }))
     }
@@ -424,11 +424,11 @@ impl Studio {
         let many = self.stretch_clips().len();
         let picks = self.event_desk().picks.len();
         match (many, self.events_shown(), picks) {
-            (2.., ..) => format!("{many} clips"),
-            (_, true, 0) => "All events".into(),
-            (_, true, 1) => "1 event".into(),
-            (_, true, n) => format!("{n} events"),
-            _ => "This clip".into(),
+            (2.., ..) => told!("{many} clips", many),
+            (_, true, 0) => say("All events").into(),
+            (_, true, 1) => say("1 event").into(),
+            (_, true, n) => told!("{n} events", n),
+            _ => say("This clip").into(),
         }
     }
     pub fn stretch_rows(&self) -> Vec<Row> {
@@ -506,7 +506,7 @@ impl Studio {
         if let Some(w) = self.stretch_map() {
             self.stretch_mark(Row::Mode(w.style().mode));
         }
-        self.status = "Up and Down mark a row   •   Enter uses it   •   Esc closes".into();
+        self.status = say("Up and Down mark a row   •   Enter uses it   •   Esc closes").into();
         Ok(())
     }
     fn stretch_close(&mut self) -> Result<()> {
@@ -539,22 +539,22 @@ impl Studio {
     }
     /// Give everything that is selected this mode.
     pub(super) fn stretch_mode(&mut self, mode: Mode) -> Result<()> {
-        let done = format!("{}   •   {}", mode.name(), mode.about());
+        let done = told!("{mode}   •   {about}", mode = mode.name(), about = mode.about());
         self.stretch_all(Edit::Mode(mode), None, done)?;
         self.stretch_mark(Row::Mode(mode));
         Ok(())
     }
     fn stretch_turn(&mut self, what: Setting, d: i32) -> Result<()> {
         if let Some(why) = self.stretch_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let w = self.stretch_map().context("Select an audio clip first")?;
         ensure!(Setting::of(w.style().mode).contains(&what), what.needs());
         let edit = what.turned(&w, d);
         let new = w.clone().styled(what.after(&w, &edit));
-        let mut done = format!("{} {}", what.name(), what.value(&new));
+        let mut done = told!("{what} {value}", what = what.name(), value = what.value(&new));
         if let (Setting::Formant, Edit::Formant(to)) = (what, &edit) {
-            done = format!("{} {:+.2} st", what.name(), f64::from(*to) / 100.);
+            done = told!("{what} {with:+.2} st", what = what.name(), with = f64::from(*to) / 100.);
         }
         self.stretch_all(edit, Some(what), done)?;
         self.stretch_mark(Row::Setting(what));
@@ -569,25 +569,25 @@ impl Studio {
         // The one it has anyway needs no word in the file.
         self.now.session.stretching = Some(mode).filter(|m| *m != Style::fresh().mode);
         self.wave.usual = self.now.session.stretching;
-        self.saying = Some("Set the stretch mode of new clips".into());
+        self.saying = Some(say("Set the stretch mode of new clips").into());
         self.commit(base);
         self.saying = None;
         self.stretch_mark(Row::Usual);
-        self.status = format!(
-            "New clips stretch in {}   •   {}",
-            mode.name(),
-            mode.about()
+        self.status = said!(
+            "New clips stretch in {mode}   •   {about}",
+            mode = mode.name(),
+            about = mode.about()
         );
         Ok(())
     }
     /// One edit of all that is selected. With a setting, only of what has it.
     fn stretch_all(&mut self, edit: Edit, only: Option<Setting>, done: String) -> Result<()> {
         if let Some(why) = self.stretch_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut clips = self.stretch_clips();
         if clips.is_empty() {
-            let done = format!("{done}   •   Ctrl+Z to undo");
+            let done = told!("{done}   •   Ctrl+Z to undo", done);
             return self.wave_warp(edit, "Stretching", done);
         }
         let has = |e: &Audio| match only {
@@ -649,7 +649,7 @@ impl Studio {
         self.wave_submit(clip::Task {
             work: Box::new(work),
             doing: "Stretching",
-            done: format!("{n} clips: {done}   •   Ctrl+Z to undo"),
+            done: told!("{n} clips: {done}   •   Ctrl+Z to undo", n, done),
             shown: None,
             tempo: None,
         })
@@ -677,7 +677,7 @@ impl Studio {
             return vec![];
         };
         let modes = all.iter().map(|w| w.1.style().mode);
-        let mode = agree(modes, |m| m.name().into());
+        let mode = agree(modes, |m| say(m.name()).into());
         let mut rows = vec![(Field::Stretch, "Mode", mode, false)];
         for s in Setting::of(first) {
             let own = all.iter().map(|w| &w.1);
@@ -695,7 +695,7 @@ impl Studio {
             Change::Add(text) => (text, true),
         };
         if let Some(why) = self.stretch_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         let mut all: Vec<(Edit, Vec<usize>)> = vec![];
@@ -713,7 +713,7 @@ impl Studio {
         }
         ensure!(!all.is_empty(), "None of the chosen events has an amount here");
         let steps = all.into_iter().map(|(e, k)| (k, Op::Warp(vec![e])));
-        let done = format!("{} changed", what.name());
+        let done = told!("{what} changed", what = what.name());
         self.events_run(steps.collect(), "Stretching", done)
     }
     /// The next edit that is handed in is about these clips.
@@ -758,7 +758,7 @@ impl Studio {
             "Something waits for stretched audio already. Esc cancels both"
         );
         self.shape.later = Some(Box::new(then));
-        self.status = "Goes on once the stretched audio is ready   •   Esc cancels".into();
+        self.status = say("Goes on once the stretched audio is ready   •   Esc cancels").into();
         Ok(true)
     }
     /// Whatever waited goes on, unless its audio did not come.

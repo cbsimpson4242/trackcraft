@@ -20,7 +20,8 @@
 //! delay is exactly one sample and results never depend on block size. "Line
 //! in" and "Line out" close longer loops in the same way.
 use super::{curves::Ways, plugins::Tap as Ear, wavetable::Own};
-use anyhow::{ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
@@ -207,12 +208,8 @@ impl Node {
             tap: None,
         }
     }
-    pub fn title(&self) -> &str {
-        if self.name.is_empty() {
-            self.kind.name()
-        } else {
-            &self.name
-        }
+    pub fn title(&self) -> crate::lang::Name<'_> {
+        crate::lang::Name::or(&self.name, self.kind.name())
     }
     /// Points of its drawn curve, or none.
     pub fn points(&self) -> usize {
@@ -379,16 +376,16 @@ impl Patch {
         self.check_remarks()?;
         ensure!(
             (1..=MAX_STACK).contains(&self.stack) && self.slots() <= MAX_SLOTS,
-            "Voices times stack may reach {MAX_SLOTS}"
-        );
+            "Voices times stack may reach {MAX_SLOTS}",
+            MAX_SLOTS);
         ensure!(
             self.nodes.len() <= MAX_NODES,
-            "A patch has up to {MAX_NODES} nodes"
-        );
+            "A patch has up to {MAX_NODES} nodes",
+            MAX_NODES);
         ensure!(
             self.cables.len() <= MAX_CABLES,
-            "A patch has up to {MAX_CABLES} cables"
-        );
+            "A patch has up to {MAX_CABLES} cables",
+            MAX_CABLES);
         let mut index = HashMap::with_capacity(self.nodes.len());
         for n in &self.nodes {
             let specs = n.kind.info().params;
@@ -399,8 +396,8 @@ impl Patch {
             ensure!(
                 n.params.len() == specs.len()
                     && n.params.iter().zip(specs).all(|(v, s)| s.accepts(*v)),
-                "{} has a value out of range",
-                n.kind.name()
+                "{kind} has a value out of range",
+                kind = n.kind.name()
             );
             let limit = -MAX_PLACE..=MAX_PLACE;
             ensure!(
@@ -416,8 +413,8 @@ impl Patch {
                     && (n.tuning.as_ref())
                         .is_none_or(|t| n.kind == Kind::PitchVoltsOut && t.valid())
                     && n.valid_ear(),
-                "{} cannot be shown",
-                n.kind.name()
+                "{kind} cannot be shown",
+                kind = n.kind.name()
             );
         }
         let mut seen = HashSet::with_capacity(self.cables.len());
@@ -620,8 +617,8 @@ impl Patch {
     pub fn add(&mut self, mut node: Node) -> Result<usize> {
         ensure!(
             self.nodes.len() < MAX_NODES,
-            "A patch has up to {MAX_NODES} nodes"
-        );
+            "A patch has up to {MAX_NODES} nodes",
+            MAX_NODES);
         let used: HashSet<u16> = self.nodes.iter().map(|n| n.id).collect();
         let free = |id: &u16| !used.contains(id);
         let first = if self.retired > 0 {

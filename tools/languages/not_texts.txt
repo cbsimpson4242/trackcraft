@@ -1,0 +1,170 @@
+; What reads like words in the code and is no text of the interface. A line that
+; begins with a semicolon is the reason for all lines below it, up to an empty one.
+; Of a whole file, only what is given to say, told!, bail! and the like counts.
+
+; Names in the files of other programs
+file desktop/src/session/interchange/als.rs
+file desktop/src/session/interchange/xml.rs
+file desktop/src/session/interchange/dawproject/
+
+; What screen readers and the message bus call things
+file skia-studio/src/studio/access/bus.rs
+file skia-studio/src/studio/access/speech.rs
+file skia-studio/src/studio/access/serve.rs
+file skia-studio/src/studio/access/tree.rs
+file skia-studio/src/studio/access/wire.rs
+
+; Names of sounds and presets. They are proper names, and files hold them
+file desktop/src/audio/sound/presets.rs
+file desktop/src/audio/instruments/presets.rs
+file desktop/src/audio/modular/factory.rs
+
+; Pages of the help about scripts and messages, which are made from the program
+file skia-studio/src/studio/control/reference.rs
+file skia-studio/src/studio/control/places.rs
+file skia-studio/src/studio/control/places/
+file skia-studio/src/studio/control/script/tables.rs
+
+; Protocols of the display systems
+file skia-studio/src/display/outgoing/
+file skia-studio/src/display/wayland.rs
+
+; Names of notes and keys
+text Gb
+text Db
+text Eb
+text Ab
+text Bb
+
+; Folders and files
+text HOME
+text Music/TrackCraft
+text Music/TrackCraft/Skia
+text Music/TrackCraft/Skia/Automation
+text Music/TrackCraft/Skia/Instruments
+text Music/TrackCraft/Skia/NoteEffects
+text Music/TrackCraft/Skia/Patches
+text Music/TrackCraft/Skia/Sounds
+text NoteEffects
+text About this project.txt
+text project.json
+text project.xml
+text CARD=
+
+; What a file calls something, or what tells a kind of file
+text TBPM
+text TKEY
+text KEY
+text DATE
+text TEMPO
+text TrackCraft automation clip
+text TrackCraft shortcuts 
+
+; Strokes of an instrument with strings, as somebody writes them down
+text DdDdDdDd
+text DuDuDuDu
+text D.dU.udu
+text D...d.du
+text DuxuDuxu
+text D.duD.duD.duD.du
+text DuduxuduDuduxudu
+text DddttxbD
+text UuuuU..x
+
+; A font
+text DejaVu Sans
+
+; Instructions of the processor
+file desktop/src/audio/pool.rs
+
+; The name of the program to other programs
+file desktop/src/audio/plugins/vst3.rs
+file desktop/src/audio/plugins/vst3_more.rs
+
+; Names of settings in files
+text vstpreset
+text plugin census
+
+; The begin of the name of a file
+text Take-
+
+; What a device of this program is called in a file of another one. Reading such
+; a file knows them again by these names
+text TrackCraft
+text TrackCraft Note Effects
+text TrackCraft Note Plug-ins
+text TrackCraft Plug-in Controllers
+text TrackCraft External Instrument
+text TrackCraft Modular
+text TrackCraft Effects
+text TrackCraft Quick Insert
+text TrackCraft Motion
+text TrackCraft Envelope
+text TrackCraft Room Send
+text TrackCraft Sidechain
+text TrackCraft Modulators
+text Section\s
+text Key:\s
+
+; A mistake of the program itself
+text expected the name of a kind
+
+; What the system calls something
+text DISPLAY
+text Liberation Sans
+
+; The languages that the program makes up
+
+; By these names the tree for screen readers knows its own parts
+text start search
+text template search
+text inside search
+text found search
+text curve choice
+text comment text
+text entry text
+text shortcut wait
+text lane choice
+text palette search
+text shortcut search
+
+; Names of texts in the files of the help
+text range
+text many
+text choice
+text normal
+text only
+text no-key
+text following
+text follow
+text panel-rest
+text find
+text count
+text value
+text key
+text more
+text leave
+
+; Names of commands, one after another
+text view.arrange tempo.curve
+text view.arrange arrange.takes
+text view.arrange clips.pattern
+text view.arrange lanes.open
+text view.arrange tool.pointer
+text go.notes notes.tools
+text go.notes layers.show
+text go.automation automation.choose
+text view.mix mixer.lanes
+text view.mix mixer.tall
+text view.mix mixer.pictures
+text view.mix mixer.knobs
+
+; The form of the written manual, and a folder
+text Skia
+text body{font}h1,h2,h3{line-height:1.2}h2{border-top:1px solid #bbb;padding-top:1em}section{margin}dt{font-weight:bold;margin-top:.7em}dd{margin}.range,.kind{color}kbd{border}table{border-collapse:collapse;width:100%}td,th{text-align:left;vertical-align:top;padding:.25em .8em .25em 0;border-bottom:1px solid #ddd}@media(prefers-color-scheme:dark){body{color}a{color}.range,.kind{color}td,th{border-color:#444}h2{border-color:#555}}
+
+; What languages call themselves, and where the desktop says which it wants
+text Deutsch
+text Español
+text LANG
+text LANGUAGE

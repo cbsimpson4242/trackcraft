@@ -19,7 +19,7 @@ pub(super) const SPECS: &[Spec] = &[
     pick("Tracking", &["Fast", "Normal", "Careful"], 1),
     log("Lowest", 25., 500., 70., Hz),
     log("Highest", 200., 4000., 1200., Hz),
-    pick("Combine", &["Add", "Ring mod"], 0),
+    pick("Combine", &[crate::lang::twice::MATHS_ADD, "Ring mod"], 0),
     lin("Follow level", 0., 1., 1., Percent),
     log("Attack", 0.5, 200., 5., Ms),
     log("Release", 5., 2000., 80., Ms),

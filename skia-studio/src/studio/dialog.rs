@@ -3,7 +3,7 @@
 //! that uses them. What it is for decides what happens then. It is worked like
 //! a list, so Up and Down go through it. Drawn by `workspace/dialog.rs`.
 use super::{commands::Step, *};
-use crate::bridge::Spot;
+use crate::{bridge::Spot, lang::Show};
 
 /// What a form is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,9 +56,9 @@ pub struct Item {
     pub field: Field,
 }
 impl Item {
-    pub fn text(label: &str, text: String, hint: &'static str, limit: usize) -> Self {
+    pub fn text(label: impl Show, text: String, hint: &'static str, limit: usize) -> Self {
         Self {
-            label: label.into(),
+            label: label.show().into_owned(),
             about: "",
             field: Field::Text {
                 fresh: !text.is_empty(),
@@ -68,16 +68,16 @@ impl Item {
             },
         }
     }
-    pub fn switch(label: &str, on: bool, about: &'static str) -> Self {
+    pub fn switch(label: impl Show, on: bool, about: &'static str) -> Self {
         Self {
-            label: label.into(),
+            label: label.show().into_owned(),
             about,
             field: Field::Switch(on),
         }
     }
-    pub fn pick(label: &str, choices: Vec<String>, at: usize, about: &'static str) -> Self {
+    pub fn pick(label: impl Show, choices: Vec<String>, at: usize, about: &'static str) -> Self {
         Self {
-            label: label.into(),
+            label: label.show().into_owned(),
             about,
             field: Field::Pick { choices, at },
         }
@@ -99,10 +99,10 @@ pub struct Dialog {
     pub sure: bool,
 }
 impl Dialog {
-    pub fn new(purpose: Purpose, title: &str, items: Vec<Item>, action: &'static str) -> Self {
+    pub fn new(purpose: Purpose, title: impl Show, items: Vec<Item>, action: &'static str) -> Self {
         Self {
             purpose,
-            title: title.into(),
+            title: title.show().into_owned(),
             lines: vec![],
             items,
             shows: vec![],
@@ -225,7 +225,7 @@ impl Studio {
             Step::Accept => return self.dialog_use(),
             Step::Close => {
                 self.desk.dialog = None;
-                self.status = "Cancelled".into();
+                self.status = say("Cancelled").into();
             }
             _ => {}
         }
@@ -285,7 +285,7 @@ impl Studio {
                 Ok(())
             }
             Err(e) => {
-                f.note = format!("{e:#}");
+                f.note = told!("{e:#}", e);
                 self.desk.dialog = Some(f);
                 Err(e)
             }

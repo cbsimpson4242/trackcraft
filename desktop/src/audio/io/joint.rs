@@ -10,6 +10,7 @@
 //! A card that goes away is looked for every few seconds. The others play on
 //! meanwhile, and its own channels are silent. If it was the one with the
 //! clock, another one gives it until it is back.
+use crate::lang::say;
 use super::{
     rig::{Open, Parts, Shape, System, To},
     *,
@@ -325,9 +326,10 @@ impl Set {
             return;
         }
         let name = &self.all[n].part.device;
-        self.news.push_back(format!(
-            "{name} is not there: {why:#}   •   The other devices go on without it"
-        ));
+        self.news.push_back(told!(
+            "{name} is not there: {why:#}   •   The other devices go on without it",
+            name,
+            why));
         self.all[n].lost = Some((format!("{why:#}"), again));
     }
     /// Have the right one lead.
@@ -403,7 +405,7 @@ impl Set {
         if runs && self.all[n].lost.take().is_some() {
             let name = &self.all[n].part.device;
             self.news
-                .push_back(format!("{name} is back and takes part again"));
+                .push_back(told!("{name} is back and takes part again", name));
         }
     }
     /// An input that came back at another rate than it had cannot be read.
@@ -462,7 +464,7 @@ impl Joint {
 }
 impl System for Joint {
     fn name(&self) -> String {
-        "the set of devices".into()
+        say("the set of devices").into()
     }
     fn duplex(&self) -> bool {
         true

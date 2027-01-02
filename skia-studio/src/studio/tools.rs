@@ -366,14 +366,14 @@ impl Studio {
                 true => self.blocks_about(),
                 false => own.about(),
             };
-            self.status = format!("{}   •   {about}", own.name());
+            self.status = said!("{own}   •   {about}", own = own.name(), about);
             return Ok(());
         }
-        self.status = format!(
-            "{} in {}   •   {}",
-            tool.name(),
-            editor.name(),
-            hint(editor, tool)
+        self.status = said!(
+            "{tool} in {editor}   •   {hint}",
+            tool = tool.name(),
+            editor = editor.name(),
+            hint = hint(editor, tool)
         );
         Ok(())
     }
@@ -603,12 +603,12 @@ impl Studio {
             Stroke::View(g) => self.view_undone(g),
             Stroke::Listen(l) => {
                 self.listen_done(l);
-                self.status = "Silent again".into();
+                self.status = say("Silent again").into();
                 return true;
             }
             Stroke::Spray(_) => {}
         }
-        self.status = "Cancelled. Nothing changed".into();
+        self.status = say("Cancelled. Nothing changed").into();
         true
     }
     /// The shape of the pointer, where an editor or a tool has a say.
@@ -668,7 +668,7 @@ impl Studio {
     /// nothing there is no failure: it is said, and nothing changes.
     pub(super) fn tool_use(&mut self, second: bool) -> Result<()> {
         if let Err(e) = self.tool_used(second) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
         Ok(())
     }
@@ -742,15 +742,15 @@ impl Studio {
     /// well, on the track of the clip.
     pub(super) fn notes_mark(&mut self, a: u32, b: u32) -> Result<()> {
         let n = self.midi.roll.count();
-        let chosen = format!("{} selected", roll::plural(n));
+        let chosen = told!("{what} selected", what = roll::plural(n));
         let Some((from, to)) = self.notes_span(a as f64, b as f64) else {
-            self.status = format!("{chosen}   •   This part has no place in the arrangement");
+            self.status = said!("{chosen}   •   This part has no place in the arrangement", chosen);
             return Ok(());
         };
         self.arrange.range = (from < to).then_some((from, to));
         self.arrange.mark_on(Some(vec![self.now.track]));
         self.arrange.on = arrange::On::Time;
-        self.status = format!("{chosen}   •   Their time is marked in the arrangement too");
+        self.status = said!("{chosen}   •   Their time is marked in the arrangement too", chosen);
         Ok(())
     }
 }

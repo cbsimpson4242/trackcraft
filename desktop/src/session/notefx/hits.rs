@@ -8,7 +8,7 @@ pub(super) const BOUNCE: &[Spec] = &[
     choice("Timing", TIMING),
     rate("First gap", SLOWEST, EIGHTH),
     spec("First time", (20, 4000), 300, 10, Show::Milliseconds),
-    percent("Bounce", (10, 95), 70),
+    percent(crate::lang::twice::BALL_BOUNCE, (10, 95), 70),
     percent("Velocity loss", (0, 100), 100),
     spec("Shortest gap", (5, 500), 30, 5, Show::Milliseconds),
     spec("Most bounces", (1, 64), 32, 1, Show::Number),

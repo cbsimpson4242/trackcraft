@@ -248,8 +248,8 @@ impl Studio {
     /// fitted, which says so itself.
     fn tempo_says(&mut self, text: String) {
         self.status = match self.wave.coming_tempo(self.now.id) {
-            Some(_) => format!("{text}   •   Fitting audio"),
-            None => format!("{text}   •   Ctrl+Z to undo"),
+            Some(_) => said!("{text}   •   Fitting audio", text),
+            None => said!("{text}   •   Ctrl+Z to undo", text),
         };
     }
     /// Nothing is recorded or performed.
@@ -289,10 +289,10 @@ impl Studio {
                 let s = self.time_base();
                 let frame = tempo::frame(&s.sections(), tempo::beat_of(points[i].at));
                 let (bar, beat, _) = s.section(frame).spell(frame);
-                format!(" from {bar}.{beat}")
+                told!(" from {bar}.{beat}", bar, beat)
             }
         };
-        self.tempo_says(format!("{bpm} BPM{place}"));
+        self.tempo_says(told!("{bpm} BPM{place}", bpm, place));
         Ok(())
     }
     /// The tempo that a controller moves: the one in force at the playhead.
@@ -312,7 +312,7 @@ impl Studio {
         let bpm = song::plain(value).clamp(Bpm::MIN.f64(), Bpm::MAX.f64());
         let bpm = Bpm::near((bpm * 10.).round() / 10.);
         self.tempo.turned = Some((bpm, Instant::now()));
-        self.status = format!("{bpm} BPM");
+        self.status = said!("{bpm} BPM", bpm);
         Ok(())
     }
     pub(super) fn tempo_settled(&mut self, now: Instant) -> Result<()> {
@@ -355,8 +355,8 @@ impl Studio {
         let bar = tempo::last_line(&map, at, Section::measure);
         let number = tempo::at(&map, bar).count(bar).0;
         let title = match new {
-            true => format!("Meter from bar {number}"),
-            false => "Meter".into(),
+            true => told!("Meter from bar {number}", number),
+            false => say("Meter").into(),
         };
         let note = "Such as 7/8. From 1 to 32 beats of 1, 2, 4, 8, 16 or 32";
         self.enter(What::Meter(at, new), &title, now, note);
@@ -386,7 +386,7 @@ impl Studio {
         let from = &now.meters()[now.meter_at(tempo::frame(&map, b))];
         let frame = tempo::frame(&map, tempo::beat_of(from.at));
         let bar = tempo::at(&map, frame).bar;
-        self.tempo_says(format!("{over}/{under} from bar {bar}"));
+        self.tempo_says(told!("{over}/{under} from bar {bar}", over, under, bar));
         Ok(())
     }
     /// The meter of the section at the playhead, in more beats or shorter ones.
@@ -398,7 +398,7 @@ impl Studio {
         self.tempo_edit(Some(Step::Meter), "Meter", |s| {
             s.section_meter(at, over, under).map(|_| ())
         })?;
-        self.tempo_says(format!("{over}/{under} from the start of this section"));
+        self.tempo_says(told!("{over}/{under} from the start of this section", over, under));
         Ok(())
     }
     fn unit_step(under: u8, by: i32) -> u8 {
@@ -443,12 +443,12 @@ impl Studio {
         let bar = s
             .section(tempo::frame(&s.sections(), tempo::beat_of(m.at)))
             .bar;
-        self.tempo_says(format!("{}/{} from bar {bar}", m.over, m.under));
+        self.tempo_says(told!("{over}/{under} from bar {bar}", over = m.over, under = m.under, bar));
         Ok(())
     }
     pub fn meter_remove(&mut self, at: u64) -> Result<()> {
         self.tempo_edit(None, "Remove meter", |s| s.remove_meter(at).map(|_| ()))?;
-        self.tempo_says("Meter change removed".into());
+        self.tempo_says(say("Meter change removed").into());
         Ok(())
     }
     /// A point at the playhead, on the curve.
@@ -459,7 +459,7 @@ impl Studio {
         let bpm = self.time_base().bpm_at(at);
         self.envelope_song();
         self.envelope.selected = vec![at];
-        self.tempo_says(format!("{bpm} BPM from here on"));
+        self.tempo_says(told!("{bpm} BPM from here on", bpm));
         Ok(())
     }
     pub fn tempo_remove(&mut self) -> Result<()> {
@@ -468,7 +468,7 @@ impl Studio {
         self.tempo_edit(None, "Remove tempo point", |s| {
             s.remove_point(at).map(|_| ())
         })?;
-        self.tempo_says("Tempo point removed".into());
+        self.tempo_says(say("Tempo point removed").into());
         Ok(())
     }
     /// Move to the next tempo in a line, or jump there.
@@ -479,8 +479,8 @@ impl Studio {
         let ramp = !s.points()[s.point_at(at)].ramp;
         self.tempo_edit(None, "Tempo ramp", |s| s.set_ramp(at, ramp).map(|_| ()))?;
         self.tempo_says(match ramp {
-            true => "The tempo moves smoothly to the next point".into(),
-            false => "The tempo stands still until the next point".into(),
+            true => say("The tempo moves smoothly to the next point").into(),
+            false => say("The tempo stands still until the next point").into(),
         });
         Ok(())
     }
@@ -490,7 +490,7 @@ impl Studio {
         self.tempo_free()?;
         let at = self.cursor;
         self.tempo_edit(None, "Add section", |s| s.add_section(at))?;
-        self.tempo_says("A section begins here".into());
+        self.tempo_says(say("A section begins here").into());
         Ok(())
     }
     /// Take the changes of tempo and meter away that began the one here.
@@ -498,7 +498,7 @@ impl Studio {
         self.tempo_free()?;
         let at = self.cursor;
         self.tempo_edit(None, "Remove section", |s| s.remove_section(at))?;
-        self.tempo_says("The section before goes on".into());
+        self.tempo_says(say("The section before goes on").into());
         Ok(())
     }
     /// To the next change of tempo or meter, or the one before.
@@ -524,7 +524,7 @@ impl Studio {
             self.start_playing()?;
         }
         let s = self.now.session.section(at);
-        self.status = format!("Bar {}   •   {}", s.count(at).0, s.words());
+        self.status = said!("Bar {count}   •   {words}", count = s.count(at).0, words = s.words());
         Ok(())
     }
     pub fn tempo_lane_toggle(&mut self) -> Result<()> {
@@ -669,7 +669,7 @@ impl Studio {
                 self.meter_ask(at, true)
             }
             Part::Strip => {
-                self.status = "Double-click adds a meter change at this bar".into();
+                self.status = say("Double-click adds a meter change at this bar").into();
                 Ok(())
             }
             Part::Head => self.tempo_page(),
@@ -732,9 +732,9 @@ impl Studio {
             Ok(to) => {
                 let to = tempo::frame(&s.sections(), tempo::beat_of(to));
                 self.tempo.held = Some((i, to));
-                self.status = "Let go to begin the meter at this bar".into();
+                self.status = say("Let go to begin the meter at this bar").into();
             }
-            Err(e) => self.status = format!("{e:#}"),
+            Err(e) => self.status = said!("{e:#}", e),
         }
         self.drag.as_mut().unwrap().changed = true;
     }
@@ -760,7 +760,7 @@ impl Studio {
         };
         let to = Bpm::near(to.clamp(Bpm::MIN.f64(), Bpm::MAX.f64()));
         self.tempo.speed = Some(to);
-        self.status = format!("{to} BPM   •   Ctrl moves by hundredths");
+        self.status = said!("{to} BPM   •   Ctrl moves by hundredths", to);
         self.drag.as_mut().unwrap().changed = true;
         true
     }

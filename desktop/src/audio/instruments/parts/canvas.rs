@@ -5,7 +5,7 @@ use crate::audio::{
     instruments::{Kind, Patch},
     modular::{self, Cable, Node, MAX_VOICES as MOST},
 };
-use anyhow::{ensure, Result};
+use anyhow::Result;
 
 /// A setting of the instrument on the canvas.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,8 +116,8 @@ impl Bench {
 pub fn convert(p: &Patch, moved: impl Fn(&str) -> bool) -> Result<Converted> {
     ensure!(
         p.kind == Kind::Parts,
-        "Only the {} can become a patch",
-        Kind::Parts.name()
+        "Only the {what} can become a patch",
+        what = Kind::Parts.name()
     );
     let mut set = Set::default();
     set.read(&mut Reader::new(p.values(), 120., Rate::FILE));

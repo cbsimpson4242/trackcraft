@@ -92,7 +92,7 @@ pub(super) fn lane(d: &mut Draw<'_>, v: &View<'_>, roll: &Roll, f: &Frame, a: Ar
             let name = info.map_or(t.label.clone(), |i| i.name);
             (name, v.studio.carried_ends(t))
         }
-        None => ("Setting".into(), None),
+        None => (say("Setting").into(), None),
     };
     let room = a.x - 18.;
     let text = fit(d, &name, 10., room);
@@ -300,7 +300,7 @@ fn points(d: &mut Draw<'_>, g: &Canvas, h: &Holder, t: &Trace, chosen: &[u64], m
         }
         d.rect(x - ux, y - uy, 2. * ux, 2. * uy, 0., HOT);
         if std::mem::take(&mut tell) {
-            let label = format!("{}  {}", amount_name((p.value * 2. - 1.) * t.amount), time_name(t, p.at));
+            let label = told!("{amount_name}  {time_name}", amount_name = amount_name((p.value * 2. - 1.) * t.amount), time_name = time_name(t, p.at));
             let w = d.measure(&label, 10.) + 10.;
             let x = match x + 9. + w < a.x + a.w {
                 true => x + 9.,
@@ -345,7 +345,7 @@ pub(crate) fn cells(v: &View<'_>, s: &Shown) -> [Cell; 18] {
     let any = s.all.iter().any(|h| !h.carry.is_empty());
     let key = |k: Key, name: &'static str, on: bool| (Part::Do(k), name, String::new(), on);
     let same = match s.all.len() {
-        n if n > 1 && t.is_some() => format!("{} of {n}", s.same.len()),
+        n if n > 1 && t.is_some() => told!("{same} of {n}", same = s.same.len(), n),
         _ => String::new(),
     };
     let copied = match desk.copies() {
@@ -358,12 +358,12 @@ pub(crate) fn cells(v: &View<'_>, s: &Shown) -> [Cell; 18] {
         key(Key::Drop, "Remove", false),
         (Part::Knob(Dial::Amount), "Amount", of(&|t| amount_name(t.amount)), false),
         (Part::Knob(Dial::Length), "Length", of(&length_name), false),
-        (Part::Do(Key::Clock), "Time", of(&|t| if t.seconds { "Seconds" } else { "Beats" }.into()), t.is_some_and(|t| t.seconds)),
-        (Part::Do(Key::Loop), "At its end", of(&|t| if t.loops { "Loops" } else { "Holds" }.into()), t.is_some_and(|t| t.loops)),
-        (Part::Do(Key::Steady), "Repeats", if !any { dash() } else if steady { "Go on".into() } else { "Restart".into() }, steady),
-        (Part::Do(Key::Figure(1)), "Curve", of(&|t| figure_name(t).into()), false),
-        (Part::Do(Key::Shape(1)), "Shape", shape.map_or_else(dash, |s| shape_name(s).into()), false),
-        (Part::Knob(Dial::Bend), "Bend", point.map_or_else(dash, |p| format!("{:+.0}%", p.shape.amount() * 100. + 0.)), false),
+        (Part::Do(Key::Clock), "Time", of(&|t| lang::say(if t.seconds { "Seconds" } else { "Beats" }).into()), t.is_some_and(|t| t.seconds)),
+        (Part::Do(Key::Loop), "At its end", of(&|t| lang::say(if t.loops { "Loops" } else { "Holds" }).into()), t.is_some_and(|t| t.loops)),
+        (Part::Do(Key::Steady), "Repeats", if !any { dash() } else if steady { say("Go on").into() } else { say("Restart").into() }, steady),
+        (Part::Do(Key::Figure(1)), "Curve", of(&|t| say(figure_name(t)).into()), false),
+        (Part::Do(Key::Shape(1)), "Shape", shape.map_or_else(dash, |s| say(shape_name(s)).into()), false),
+        (Part::Knob(Dial::Bend), "Bend", point.map_or_else(dash, |p| told!("{shape:+.0}%", shape = p.shape.amount() * 100. + 0.)), false),
         (Part::Knob(Dial::Value), "Point", point.zip(t).map_or_else(dash, |(p, t)| amount_name((p.value * 2. - 1.) * t.amount)), false),
         key(Key::Add, "Add point", false),
         (Part::Do(Key::Same), "Same on all", same, false),
@@ -499,7 +499,7 @@ pub(super) fn chooser(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     let voices = list.iter().any(|i| i.alone);
     let text = match voices {
-        true => format!("{}   •   A dot: every note moves it on its own", arrange::count(count, "setting")),
+        true => told!("{what}   •   A dot: every note moves it on its own", what = arrange::count(count, "setting")),
         false => arrange::count(count, "setting"),
     };
     let text = fit(d, &text, 11., right - x - field - 26.);
@@ -558,7 +558,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 let label = s.all.iter().find_map(|h| h.carry.trace(to)).map_or("", |t| &t.label);
                 v.studio.carried_name(to, label).0
             });
-            return format!("Show the curve for {}", name.unwrap_or_default());
+            return told!("Show the curve for {name}", name = name.unwrap_or_default());
         }
         Part::Knob(k) => match k {
             Dial::Amount => "How far the curve moves its setting, as a share of the range: drag up or down",
@@ -570,7 +570,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::Turn(_) => "More settings",
         Part::List | Part::Do(_) => "",
     };
-    text.into()
+    say(text).into()
 }
 
 #[cfg(test)]

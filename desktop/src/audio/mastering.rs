@@ -116,7 +116,13 @@ impl std::fmt::Display for Progress {
             1 => "Writing",
             _ => "Checking",
         };
-        write!(f, "{stage} {}%", self.percent.load(Relaxed))
+        write!(f, "{} {}%", crate::lang::say(stage), self.percent.load(Relaxed))
+    }
+}
+crate::shows!(Progress);
+impl crate::lang::Show for Arc<Progress> {
+    fn show(&self) -> std::borrow::Cow<'_, str> {
+        (**self).show()
     }
 }
 
@@ -354,8 +360,8 @@ fn new_file(path: &Path, spec: Spec) -> Result<()> {
     let ext = spec.format.extension();
     ensure!(
         path.extension().is_some_and(|s| s == ext),
-        "Choose a .{ext} file"
-    );
+        "Choose a .{ext} file",
+        ext);
     ensure!(!path.try_exists()?, "Choose a new file name");
     Ok(())
 }
@@ -392,7 +398,7 @@ fn render_with(
     // The error would otherwise keep the unfinished file alive.
     temp.persist_noclobber(path)
         .map_err(|e| e.error)
-        .with_context(|| format!("Could not create {}", path.display()))?;
+        .with_context(|| told!("Could not create {path}", path = path.display()))?;
     File::open(dir)?.sync_all()?;
     Ok(report)
 }
@@ -413,8 +419,8 @@ pub(super) fn write(
     let ext = spec.format.extension();
     ensure!(
         path.extension().is_some_and(|s| s == ext),
-        "Choose a .{ext} file"
-    );
+        "Choose a .{ext} file",
+        ext);
     ensure!(!path.try_exists()?, "Choose a new file name");
     let dir = parent(path);
     let temp = NamedTempFile::new_in(dir)?;
@@ -435,7 +441,7 @@ pub(super) fn write(
     progress.step(Stage::Check, 1, 1)?;
     temp.persist_noclobber(path)
         .map_err(|e| e.error)
-        .with_context(|| format!("Could not create {}", path.display()))?;
+        .with_context(|| told!("Could not create {path}", path = path.display()))?;
     File::open(dir)?.sync_all()?;
     Ok(report)
 }

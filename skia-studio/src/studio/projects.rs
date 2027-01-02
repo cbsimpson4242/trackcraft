@@ -172,18 +172,18 @@ pub(super) fn stem(path: &Path) -> String {
 }
 pub(super) fn bytes(n: u64) -> String {
     match n {
-        n if n >= 1 << 30 => format!("{:.2} GB", n as f64 / (1u64 << 30) as f64),
-        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1 << 20) as f64),
-        n => format!("{} kB", n.div_ceil(1024)),
+        n if n >= 1 << 30 => told!("{what:.2} GB", what = n as f64 / (1u64 << 30) as f64),
+        n if n >= 1 << 20 => told!("{what:.1} MB", what = n as f64 / (1 << 20) as f64),
+        n => told!("{size} kB", size = n.div_ceil(1024)),
     }
 }
 pub fn ago(at: SystemTime) -> String {
     let secs = SystemTime::now().duration_since(at).unwrap_or_default();
     match secs.as_secs() {
-        0..=59 => "just now".into(),
-        s @ 60..=3599 => format!("{} min ago", s / 60),
-        s @ 3600..=86_399 => format!("{} h ago", s / 3600),
-        s => format!("{} ago", count((s / 86_400) as usize, "day")),
+        0..=59 => say("just now").into(),
+        s @ 60..=3599 => told!("{number} min ago", number = s / 60),
+        s @ 3600..=86_399 => told!("{number} h ago", number = s / 3600),
+        s => told!("{count} ago", count = count((s / 86_400) as usize, "day")),
     }
 }
 /// The title of a project whose file name carries the time it was saved.
@@ -203,7 +203,7 @@ pub(super) fn plain(title: &str) -> String {
     let ok = |c: char| c.is_alphanumeric() || " -_.()".contains(c);
     let s: String = title.chars().filter(|c| ok(*c)).take(60).collect();
     match s.trim().trim_start_matches('.') {
-        "" => "Untitled".into(),
+        "" => say("Untitled").into(),
         s => s.into(),
     }
 }
@@ -403,7 +403,7 @@ impl Studio {
                     self.shelf.slots.remove(k);
                     self.shelf.at -= usize::from(k < self.shelf.at);
                 }
-                Some(next.with_context(|| format!("{} was not opened", p.display()))?)
+                Some(next.with_context(|| told!("{what} was not opened", what = p.display()))?)
             }
             _ => None,
         };
@@ -412,12 +412,12 @@ impl Studio {
         let next = match (next, slot) {
             (Some(next), _) => next,
             (None, Slot::Open(next)) => *next,
-            _ => anyhow::bail!("This tab is gone"),
+            _ => bail!("This tab is gone"),
         };
         self.swap(next);
         self.shelf.at = k;
         self.arrive();
-        self.status = format!("{}   •   Space to play", self.title);
+        self.status = said!("{title}   •   Space to play", title = self.title);
         Ok(())
     }
     /// The project now on show has been away, or is new.
@@ -463,8 +463,8 @@ impl Studio {
     pub(super) fn tab_room(&self) -> Result<()> {
         ensure!(
             self.untouched() || self.shelf.slots.len() < MOST_TABS,
-            "Up to {MOST_TABS} projects can be open. Close one first"
-        );
+            "Up to {MOST_TABS} projects can be open. Close one first",
+            MOST_TABS);
         Ok(())
     }
     /// An open project, on show or not.
@@ -518,7 +518,7 @@ impl Studio {
     }
     /// Show the tab that a project file is open in. False if there is none.
     pub(super) fn show_open(&mut self, path: &Path) -> Result<bool> {
-        let path = fs::canonicalize(path).with_context(|| format!("No file {}", path.display()))?;
+        let path = fs::canonicalize(path).with_context(|| told!("No file {path}", path = path.display()))?;
         let same = |s: &Slot| match s {
             Slot::Here => self.file.as_ref() == Some(&path),
             Slot::Open(a) => a.file.as_ref() == Some(&path),
@@ -526,7 +526,7 @@ impl Studio {
         };
         if let Some(k) = self.shelf.slots.iter().position(same) {
             self.tab_show(k)?;
-            self.status = format!("{} is open already", self.title);
+            self.status = said!("{title} is open already", title = self.title);
             return Ok(true);
         }
         Ok(false)
@@ -549,7 +549,7 @@ impl Studio {
         self.tab_open(next)?;
         self.shelf.size = path.metadata().ok().map(|m| m.len());
         self.remember(&path);
-        self.status = format!("Opened {}", path.display());
+        self.status = said!("Opened {path}", path = path.display());
         Ok(())
     }
     /// Close a tab. One with changes asks first.
@@ -561,12 +561,12 @@ impl Studio {
         }
         if tab.dirty {
             let lines = vec![match self.tab_file(k) {
-                Some(p) => format!("It has changes that are not in {} yet.", saving::short(&p)),
-                None => "It has never been saved.".to_string(),
+                Some(p) => told!("It has changes that are not in {what} yet.", what = saving::short(&p)),
+                None => say("It has never been saved.").to_string(),
             }];
             self.ask(Ask {
                 matter: Matter::Close(k),
-                title: format!("Close {}?", tab.title),
+                title: told!("Close {title}?", title = tab.title),
                 lines,
                 choices: vec!["Save", "Discard changes", "Cancel"],
                 at: 0,
@@ -602,13 +602,13 @@ impl Studio {
                 if let Some(p) = self.file.take() {
                     self.shelf.closed.push(p);
                 }
-                let mut next = Self::from_session(Session::default(), "Untitled".into());
+                let mut next = Self::from_session(Session::default(), say("Untitled").into());
                 self.pass_to(&mut next);
                 next.layout = self.layout.clone();
                 next.panel.dock = self.panel.dock;
                 *self = next;
                 self.arrive();
-                self.status = "Closed. This is a new project".into();
+                self.status = say("Closed. This is a new project").into();
                 return Ok(());
             }
             let near = if k + 1 < self.shelf.slots.len() {
@@ -626,7 +626,7 @@ impl Studio {
         self.shelf.at -= usize::from(k < self.shelf.at);
         self.shelf.closed.extend(gone);
         self.note_open();
-        self.status = "Project closed".into();
+        self.status = say("Project closed").into();
         Ok(())
     }
     pub(super) fn close_answer(&mut self, k: usize, n: usize) -> Result<()> {
@@ -651,7 +651,7 @@ impl Studio {
             }
             _ => {
                 self.closing = false;
-                self.status = "Still open".into();
+                self.status = say("Still open").into();
                 Ok(())
             }
         }
@@ -748,7 +748,7 @@ impl Studio {
         if let Some(r) = self.shelf.report.take() {
             let text = r.lock().ok().and_then(|mut r| r.take());
             if let Some(text) = text {
-                self.status = text;
+                self.status = text.into();
             }
         }
         if std::mem::take(&mut self.leaving) {
@@ -823,7 +823,7 @@ impl Studio {
             Err(_) if !path.exists() => {}
             Err(e) => {
                 // Kept as it is, for whoever wants to repair it.
-                self.status = format!("{} unreadable: {e:#}", path.display());
+                self.status = said!("{path} unreadable: {e:#}", path = path.display(), e);
                 return;
             }
         }
@@ -844,13 +844,13 @@ impl Studio {
                 let k = 1 + last.unwrap_or(0);
                 let done = self.tab_show(k).and_then(|()| self.tab_drop(0));
                 match done {
-                    Ok(()) => self.status = "Opened the projects of the last session".into(),
-                    Err(e) => self.status = format!("{e:#}"),
+                    Ok(()) => self.status = say("Opened the projects of the last session").into(),
+                    Err(e) => self.status = said!("{e:#}", e),
                 }
             }
         } else if let (true, Some(name)) = (fresh, s.template.clone()) {
             if let Err(e) = self.template_open(&name) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
             self.start_first();
         } else if fresh {
@@ -868,7 +868,7 @@ impl Studio {
             })
         };
         if let Err(e) = write() {
-            self.status = format!("Settings not saved: {e:#}");
+            self.status = said!("Settings not saved: {e:#}", e);
         }
     }
     /// Remember which files are open.
@@ -946,7 +946,7 @@ impl Studio {
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("tcs")))
             .map(|p| (stem(&p), p))
             .collect();
-        out.sort_by_key(|t| t.0.to_lowercase());
+        out.sort_by_cached_key(|t| lang::order(&t.0));
         out
     }
     /// Which template new projects begin with: the next one, or none.
@@ -960,8 +960,8 @@ impl Studio {
         let next = (at as i32 + d).rem_euclid(all.len() as i32 + 1) as usize;
         self.shelf.settings.template = next.checked_sub(1).map(|i| all[i].0.clone());
         self.status = match &self.shelf.settings.template {
-            Some(n) => format!("New projects start from {n}"),
-            None => "New projects start empty".into(),
+            Some(n) => said!("New projects start from {n}", n),
+            None => say("New projects start empty").into(),
         };
         self.keep_settings();
         Ok(())
@@ -983,7 +983,7 @@ impl Studio {
                 let title = version_of(&path).map_or(stem(&path), |v| v.1);
                 Some(Version {
                     title: if title.is_empty() {
-                        "Untitled".into()
+                        say("Untitled").into()
                     } else {
                         title
                     },
@@ -1053,7 +1053,7 @@ impl Studio {
         ensure!(!self.busy(), "Wait for the current file to finish");
         ensure!(!self.capturing(), "Stop recording first");
         self.snapshot_now()?;
-        self.status = "Snapshot written   •   Snapshots lists them all".into();
+        self.status = say("Snapshot written   •   Snapshots lists them all").into();
         Ok(())
     }
     fn snapshot_now(&mut self) -> Result<()> {
@@ -1089,7 +1089,7 @@ impl Studio {
                 (Ok(old.lost(p)), work)
             }
             Err(e) => (
-                Err(anyhow::anyhow!("{title}")),
+                Err(anyhow!("{title}", title)),
                 std::thread::spawn(|| Err(e)),
             ),
         };
@@ -1116,7 +1116,7 @@ impl Studio {
                 Err(e) => e.to_string(),
             };
             let done = b.work.join();
-            if let Err(e) = done.unwrap_or_else(|_| Err(anyhow::anyhow!("The writer stopped"))) {
+            if let Err(e) = done.unwrap_or_else(|_| Err(anyhow!("The writer stopped"))) {
                 // It is tried again when the project is next shown or left.
                 if self.key == key {
                     self.panel.uncopied();
@@ -1128,7 +1128,7 @@ impl Studio {
                         }
                     }
                 }
-                result = Err(e.context(format!("No snapshot of {title}")));
+                result = Err(e.context(told!("No snapshot of {title}", title)));
             } else {
                 // It may have been saved or closed meanwhile.
                 let unsaved = self.project_of(key).is_some_and(|a| a.dirty());
@@ -1147,12 +1147,12 @@ impl Studio {
         next.title = version_of(path)
             .map(|v| v.1)
             .filter(|t| !t.is_empty())
-            .unwrap_or("Untitled".into());
+            .unwrap_or(say("Untitled").into());
         // It is in no file of its own yet.
         next.file = None;
         next.saved = u64::MAX;
         self.tab_open(next)?;
-        self.status = format!("Recovered {}   •   Save As keeps it", path.display());
+        self.status = said!("Recovered {path}   •   Save As keeps it", path = path.display());
         Ok(())
     }
 
@@ -1162,7 +1162,7 @@ impl Studio {
         ensure!(!self.capturing(), "Stop recording first");
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.shelf.page = true;
-        self.status = "Notes, templates and snapshots   •   F1 returns to Session".into();
+        self.status = say("Notes, templates and snapshots   •   F1 returns to Session").into();
         Ok(())
     }
     pub(super) fn info_set(&mut self, n: usize, text: &str) -> Result<()> {
@@ -1177,7 +1177,7 @@ impl Studio {
     }
     pub fn collect_ask(&mut self) -> Result<()> {
         ensure!(!self.busy(), "Wait for the current file to finish");
-        let name = format!("{} collected", plain(&self.title));
+        let name = told!("{plain} collected", plain = plain(&self.title));
         let note = "Writes one file with all audio in it, and reads it back to check";
         self.enter(What::Collect, "Collect and save as", name, note);
         Ok(())
@@ -1188,7 +1188,7 @@ impl Studio {
         let (s, id) = (self.now.session.clone(), self.now.id);
         let report = Arc::<Mutex<Option<String>>>::default();
         self.shelf.report = Some(report.clone());
-        self.status = "Collecting…".into();
+        self.status = say("Collecting…").into();
         self.job = Some(std::thread::spawn(move || {
             s.save(&path, false)?;
             let text = verify(&s, &path)?;
@@ -1209,7 +1209,7 @@ impl Studio {
         let i = &self.now.session.info;
         let set = |t: &str| {
             if t.is_empty() {
-                "Type".into()
+                say("Type").into()
             } else {
                 t.to_string()
             }
@@ -1231,14 +1231,14 @@ impl Studio {
             tool(
                 "Files",
                 "Size on disk",
-                self.shelf.size.map_or("Not saved".into(), bytes),
+                self.shelf.size.map_or(say("Not saved").into(), bytes),
                 false,
             ),
             tool(
                 "Files",
                 "Plug-ins outside",
                 match outside.len() {
-                    0 => "None".into(),
+                    0 => say("None").into(),
                     n => n.to_string(),
                 },
                 !outside.is_empty(),
@@ -1259,7 +1259,7 @@ impl Studio {
             tool(
                 "Templates",
                 "New projects start",
-                s.template.clone().unwrap_or("Empty".into()),
+                s.template.clone().unwrap_or(say("Empty").into()),
                 s.template.is_some(),
             ),
             tool(
@@ -1281,8 +1281,8 @@ impl Studio {
         .into_iter()
         .chain(s.recent.iter().take(SHOWN).map(|p| {
             let gone = !p.is_file();
-            let value = if gone { "Missing" } else { "Open" };
-            tool("Recent", &stem(p), value, false)
+            let value = if gone { "Missing" } else { crate::lang::twice::arm::IS_OPEN };
+            tool("Recent", stem(p), value, false)
         }))
         .collect()
     }
@@ -1306,16 +1306,16 @@ impl Studio {
             4 => self.collect_ask(),
             5 => {
                 self.status = match &self.file {
-                    Some(p) => p.display().to_string(),
-                    None => "This project is not in a file yet".into(),
+                    Some(p) => p.display().to_string().into(),
+                    None => say("This project is not in a file yet").into(),
                 };
                 Ok(())
             }
             6 => {
                 let all = outside(&self.now.session);
                 self.status = match all.is_empty() {
-                    true => "Everything this project needs is in its file".into(),
-                    false => format!("Needed besides the file: {}", all.join(", ")),
+                    true => say("Everything this project needs is in its file").into(),
+                    false => said!("Needed besides the file: {all}", all = all.join(", ")),
                 };
                 Ok(())
             }
@@ -1333,7 +1333,7 @@ impl Studio {
                 let path = recent.get(k - 16).context("This list has changed")?.clone();
                 if d < 0 {
                     self.forget_recent(&path);
-                    self.status = format!("{} is off the list. The file stays", stem(&path));
+                    self.status = said!("{stem} is off the list. The file stays", stem = stem(&path));
                     return Ok(());
                 }
                 self.open_recent(&path)
@@ -1347,8 +1347,8 @@ impl Studio {
     pub(super) fn open_recent(&mut self, path: &Path) -> Result<()> {
         ensure!(
             path.is_file(),
-            "{} is missing. It was moved, renamed or deleted",
-            path.display()
+            "{path} is missing. It was moved, renamed or deleted",
+            path = path.display()
         );
         self.open_project(path)
     }
@@ -1388,8 +1388,8 @@ fn verify(s: &Session, path: &Path) -> Result<String> {
     for (a, b) in s.tracks.iter().zip(&t.tracks) {
         ensure!(
             a.lane == b.lane,
-            "Settings of {} differ in the copy",
-            a.lane.name
+            "Settings of {name} differ in the copy",
+            name = a.lane.name
         );
         ensure!(a.bank.len() == b.bank.len(), "The copy lacks samples");
         let samples = a.bank.iter().zip(&b.bank);
@@ -1402,12 +1402,15 @@ fn verify(s: &Session, path: &Path) -> Result<String> {
     let size = bytes(path.metadata()?.len());
     let all = outside(s);
     let rest = match all.is_empty() {
-        true => "nothing else is needed".into(),
-        false => format!("plug-ins stay outside: {}", all.join(", ")),
+        true => say("nothing else is needed").into(),
+        false => told!("plug-ins stay outside: {all}", all = all.join(", ")),
     };
-    Ok(format!(
-        "Collected and checked   •   {size}, {} with {seconds:.0} s of audio   •   {rest}",
-        count(files, "sound")
+    Ok(told!(
+        "Collected and checked   •   {size}, {count} with {seconds:.0} s of audio   •   {rest}",
+        size,
+        count = count(files, "sound"),
+        seconds,
+        rest
     ))
 }
 

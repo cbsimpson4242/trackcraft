@@ -3,7 +3,8 @@
 //! reader takes: values with their signatures, messages in both byte orders,
 //! and a connection over a local socket. Nothing here knows the program.
 //! Everything that comes in is checked against its length before it is read.
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use std::{
     io::{BufReader, Read, Write},
     os::{
@@ -622,7 +623,7 @@ impl Ear {
 }
 impl Line {
     pub fn open(address: &str) -> Result<(Self, Ear)> {
-        let mut last = anyhow::anyhow!("The address of the message bus names no local socket");
+        let mut last = anyhow!("The address of the message bus names no local socket");
         for place in places(address) {
             match place.and_then(Self::at) {
                 Ok(both) => return Ok(both),

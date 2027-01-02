@@ -12,7 +12,7 @@ use crate::{
     bridge::{Spot, Tab as Page},
     workspace::palette::{editor_rows, editor_shelf, palette_rows},
 };
-use anyhow::Context as _;
+use crate::lang::Context as _;
 
 const LONGEST: usize = 60;
 const RECENT: usize = 12;
@@ -69,7 +69,16 @@ fn rate(word: &[char], text: &[char]) -> Option<i32> {
 }
 /// Score of a whole search against one entry, or None if a word fits nowhere.
 /// The name counts most, then the category, the keys and the description.
+/// In another language than English, what a text is called there counts as well.
 pub fn score(query: &str, name: &str, category: &str, keys: &str, about: &str) -> Option<i32> {
+    let here = scored(query, name, category, keys, about);
+    let Some(name) = lang::english(name) else {
+        return here;
+    };
+    let place = lang::english(category);
+    here.max(scored(query, &name, place.as_deref().unwrap_or(category), keys, ""))
+}
+fn scored(query: &str, name: &str, category: &str, keys: &str, about: &str) -> Option<i32> {
     let low = |s: &str| s.to_lowercase();
     let chars = |s: &str| low(s).chars().collect::<Vec<_>>();
     let query = low(query.trim());
@@ -257,7 +266,7 @@ impl Studio {
             if let Run::Knob(knob, _) = c.run {
                 let mut chips = self.grid_chips().into_iter();
                 if let Some(chip) = chips.find(|c| c.knob == knob) {
-                    about = format!("{}   •   {about}", chip.value);
+                    about = told!("{value}   •   {about}", value = chip.value, about);
                 }
             }
             if let Run::Control(s, group, label, _) = c.run {
@@ -265,14 +274,14 @@ impl Studio {
                     Some(k) => {
                         let value = &self.panel.tools[k].value;
                         if value.contains(char::is_alphanumeric) {
-                            about = format!("{value}   •   {about}");
+                            about = told!("{value}   •   {about}", value, about);
                         }
                     }
                     // Other pages open with the control in focus, unchanged.
                     None if why.is_none() => {
                         about = match sheet == Some(s) {
-                            true => format!("On another section   •   {about}"),
-                            false => format!("On the {}   •   {about}", s.name()),
+                            true => told!("On another section   •   {about}", about),
+                            false => told!("On the {what}   •   {about}", what = s.name(), about),
                         };
                     }
                     None => {}
@@ -280,14 +289,14 @@ impl Studio {
             }
             Entry {
                 name: c.name.to_string(),
-                category: c.category.into(),
+                category: say(c.category).into(),
                 about,
                 keys: self
                     .desk
                     .map
                     .keys(i)
                     .first()
-                    .map_or(String::new(), Chord::to_string),
+                    .map_or(String::new(), Chord::label),
                 why,
                 pick: Pick::Command(i),
             }
@@ -319,7 +328,7 @@ impl Studio {
         };
         let changing = |t: &&crate::bridge::Tool| {
             let known = controls::find(sheet, t.group, &t.label);
-            !known.is_some_and(|c| c.named()) && !matches!(t.label.as_str(), "" | "-" | "—")
+            !known.is_some_and(|c| c.named()) && !matches!(&*t.label, "" | "-" | "—")
         };
         let tools = self.panel.tools.iter().filter(changing);
         tools
@@ -327,15 +336,15 @@ impl Studio {
                 let about = controls::find(sheet, t.group, &t.label);
                 let about = about.map_or("", |c| c.about());
                 Entry {
-                    name: format!("{}: {}", t.group, t.label),
-                    category: sheet.name().into(),
+                    name: told!("{group}: {label}", group = t.group, label = t.label),
+                    category: say(sheet.name()).into(),
                     about: match t.value.as_str() {
-                        "" => about.into(),
-                        value => format!("{value}   •   {about}"),
+                        "" => say(about).into(),
+                        value => format!("{}   •   {}", known(value).show(), known(about).show()),
                     },
                     keys: String::new(),
                     why: self.capturing().then_some("Stop recording first"),
-                    pick: Pick::Tool(t.group, t.label.clone()),
+                    pick: Pick::Tool(t.group, t.label.to_string()),
                 }
             })
             .collect()
@@ -348,8 +357,8 @@ impl Studio {
         for (i, t) in s.tracks.iter().enumerate() {
             out.push(Entry {
                 name: t.lane.name.clone(),
-                category: format!("Track {}", i + 1),
-                about: "Select this track and scroll to it".into(),
+                category: told!("Track {number}", number = i + 1),
+                about: say("Select this track and scroll to it").into(),
                 keys: String::new(),
                 why: taking,
                 pick: Pick::Track(i, t.lane.name.clone()),
@@ -363,8 +372,8 @@ impl Studio {
         for f in &s.cues {
             out.push(Entry {
                 name: f.name.clone(),
-                category: "Markers".into(),
-                about: format!("At {}   •   Move the playhead there", s.position(f.frame)),
+                category: say("Markers").into(),
+                about: told!("At {position}   •   Move the playhead there", position = s.position(f.frame)),
                 keys: String::new(),
                 why: taking.or(live),
                 pick: Pick::Marker(f.frame),
@@ -372,9 +381,9 @@ impl Studio {
         }
         for (i, a) in sections.iter().enumerate() {
             out.push(Entry {
-                name: format!("Section {} at bar {}", i + 1, a.count(a.frame).0),
-                category: format!("Marker {}", i + 1),
-                about: format!("{}   •   Move the playhead there", a.words()),
+                name: told!("Section {number} at bar {count}", number = i + 1, count = a.count(a.frame).0),
+                category: told!("Marker {number}", number = i + 1),
+                about: told!("{words}   •   Move the playhead there", words = a.words()),
                 keys: String::new(),
                 why: taking.or(live),
                 pick: Pick::Marker(a.frame),
@@ -389,14 +398,14 @@ impl Studio {
             let n = s.tracks.iter().filter(|t| t.lane.slot(j).is_some()).count();
             out.push(Entry {
                 name: match s.scene(j).name {
-                    name if name.is_empty() => format!("Scene {}", j + 1),
-                    name => format!("Scene {} {name}", j + 1),
+                    name if name.is_empty() => told!("Scene {number}", number = j + 1),
+                    name => told!("Scene {number} {name}", number = j + 1, name),
                 },
-                category: "Clip launcher".into(),
+                category: say("Clip launcher").into(),
                 about: match n {
-                    0 => "Empty   •   Show it in the launcher".into(),
-                    1 => "1 clip   •   Show it in the launcher".into(),
-                    n => format!("{n} clips   •   Show it in the launcher"),
+                    0 => say("Empty   •   Show it in the launcher").into(),
+                    1 => say("1 clip   •   Show it in the launcher").into(),
+                    n => told!("{n} clips   •   Show it in the launcher", n),
                 },
                 keys: String::new(),
                 why: None,
@@ -405,8 +414,8 @@ impl Studio {
         }
         // Projects that were open lately, for a search by name.
         for mut e in self.list_entries(Scope::Recent) {
-            e.category = "Recent project".into();
-            e.about = format!("Open {}", e.about);
+            e.category = say("Recent project").into();
+            e.about = told!("Open {about}", about = e.about);
             out.push(e);
         }
         out
@@ -451,7 +460,7 @@ impl Studio {
             let e = &p.rows[p.at];
             let name = e.name.clone();
             if let Some(why) = e.why {
-                anyhow::bail!("{name}: {why}");
+                bail!("{name}: {why}", name, why);
             }
             if scope == Scope::Pins {
                 // Often more than one is wanted.
@@ -482,7 +491,7 @@ impl Studio {
             {
                 e.why = Some(why);
             }
-            anyhow::bail!("{}: {why}", now.name);
+            bail!("{name}: {why}", name = now.name, why);
         }
         self.desk.palette = None;
         self.hover = None;
@@ -502,7 +511,7 @@ impl Studio {
             }
             Pick::Track(i, name) => {
                 self.show_track(i)?;
-                self.status = format!("Track {} selected   •   {name}", i + 1);
+                self.status = said!("Track {number} selected   •   {name}", number = i + 1, name);
                 Ok(())
             }
             Pick::Marker(frame) => {
@@ -513,7 +522,7 @@ impl Studio {
                 self.cursor = frame.min(self.now.session.end());
                 let last = self.now.session.end().saturating_sub(self.span);
                 self.start = frame.saturating_sub(self.span / 8).min(last);
-                self.status = "Playhead at the marker".into();
+                self.status = say("Playhead at the marker").into();
                 if play {
                     self.start_playing()?;
                 }
@@ -524,9 +533,9 @@ impl Studio {
                 self.action(Tab(Page::Tools(9)))?;
                 self.grid_scene(j);
                 let key = self.desk.map.label("launcher.scene");
-                self.status = format!("Scene {} chosen", j + 1);
+                self.status = said!("Scene {number} chosen", number = j + 1);
                 if !key.is_empty() {
-                    self.status += &format!("   •   {key} launches it");
+                    self.status += &told!("   •   {key} launches it", key);
                 }
                 Ok(())
             }
@@ -802,8 +811,8 @@ impl Studio {
                 .filter(inside)
                 .filter_map(|i| {
                     let c = &reg.list[i];
-                    let keys: Vec<_> = map.keys(i).iter().map(Chord::to_string).collect();
-                    let s = score(&e.query, &c.name, c.category, &keys.join(", "), &c.about)?;
+                    let keys: Vec<_> = map.keys(i).iter().map(Chord::label).collect();
+                    let s = score(&e.query, &c.name.text(), say(c.category), &keys.join(", "), &c.about.text())?;
                     Some((std::cmp::Reverse(s), i))
                 })
                 .collect();
@@ -841,7 +850,7 @@ impl Studio {
         if let Some(e) = &mut self.desk.editor {
             e.mode = Mode::Browse;
             if cancelled && command.is_some() {
-                e.note = "Cancelled. Nothing changed".into();
+                e.note = say("Cancelled. Nothing changed").into();
                 return true;
             }
             if command.is_none() && !cancelled {
@@ -877,10 +886,10 @@ impl Studio {
                 String::new()
             }
             Ok(Bound::Done) => match chord {
-                Some(k) => format!("{k} now runs {name}. {}", self.neighbours(command, k)),
-                None => format!("{name} has its default keys"),
+                Some(k) => told!("{k} now runs {name}. {neighbours}", k, name, neighbours = self.neighbours(command, k)),
+                None => told!("{name} has its default keys", name),
             },
-            Err(e) => format!("{e:#}"),
+            Err(e) => told!("{e:#}", e),
         };
         if let Some(e) = &mut self.desk.editor {
             e.note = note;
@@ -896,12 +905,12 @@ impl Studio {
         if c.context == Context::Global {
             let other = others.find(|o| !o.context.fixed());
             other.map_or(String::new(), |o| {
-                format!("{} keeps it for {}", o.context.name(), o.name)
+                told!("{context} keeps it for {name}", context = o.context.name(), name = o.name)
             })
         } else {
             let other = others.find(|o| o.context == Context::Global);
             other.map_or(String::new(), |o| {
-                format!("{} keeps it outside the {}", o.name, c.context.name())
+                told!("{name} keeps it outside the {context}", name = o.name, context = c.context.name())
             })
         }
     }
@@ -920,7 +929,7 @@ impl Studio {
                 Step::Accept => return self.editor_answer(),
                 Step::Close => {
                     e.mode = Mode::Browse;
-                    e.note = "Cancelled. Nothing changed".into();
+                    e.note = say("Cancelled. Nothing changed").into();
                 }
                 _ => {}
             }
@@ -979,7 +988,7 @@ impl Studio {
         match k {
             0..=3 => {
                 let Some(i) = e.selected() else {
-                    e.note = "Choose an action first".into();
+                    e.note = say("Choose an action first").into();
                     return Ok(());
                 };
                 let c = &registry().list[i];
@@ -991,8 +1000,8 @@ impl Studio {
                     2 => {
                         let result = self.desk.map.clear(i);
                         e.note = match result {
-                            Ok(()) => format!("{} has no key now", c.name),
-                            Err(err) => format!("{err:#}"),
+                            Ok(()) => told!("{name} has no key now", name = c.name),
+                            Err(err) => told!("{err:#}", err),
                         };
                         self.editor_list();
                     }
@@ -1010,7 +1019,7 @@ impl Studio {
             5 => e.mode = Mode::ResetAll { at: 1 },
             6 => {
                 let result = self.perform(index("help.write-keys"));
-                let note = result.map_or_else(|e| format!("{e:#}"), |_| self.status.clone());
+                let note = result.map_or_else(|e| told!("{e:#}", e), |_| self.status.to_string());
                 if let Some(e) = &mut self.desk.editor {
                     e.note = note;
                 }
@@ -1022,8 +1031,8 @@ impl Studio {
             }
             8 => {
                 let note = match e.selected() {
-                    Some(i) => self.pins_toggle(i).map_or_else(|e| format!("{e:#}"), |()| self.status.clone()),
-                    None => "Choose an action first".into(),
+                    Some(i) => self.pins_toggle(i).map_or_else(|e| told!("{e:#}", e), |()| self.status.to_string()),
+                    None => say("Choose an action first").into(),
                 };
                 if let Some(e) = &mut self.desk.editor {
                     e.note = note;
@@ -1050,17 +1059,17 @@ impl Studio {
             } => match choices.get(at) {
                 Some(&SWAP) => self.editor_bind(command, chord, add, Clash::Swap),
                 Some(&TAKE) => self.editor_bind(command, chord, add, Clash::Take),
-                _ => e.note = "Cancelled. Nothing changed".into(),
+                _ => e.note = say("Cancelled. Nothing changed").into(),
             },
             Mode::ResetAll { at: 0 } => {
                 let result = map.reset_all();
                 e.note = result.map_or_else(
-                    |e| format!("{e:#}"),
-                    |_| "Every action has its default keys".into(),
+                    |e| told!("{e:#}", e),
+                    |_| say("Every action has its default keys").into(),
                 );
                 self.editor_list();
             }
-            _ => e.note = "Cancelled. Nothing changed".into(),
+            _ => e.note = say("Cancelled. Nothing changed").into(),
         }
         Ok(())
     }
@@ -1084,7 +1093,7 @@ impl Studio {
         if !e.typing() {
             if spot != Spot::Panel {
                 e.mode = Mode::Browse;
-                e.note = "Cancelled. Nothing changed".into();
+                e.note = say("Cancelled. Nothing changed").into();
             }
             return Ok(());
         }

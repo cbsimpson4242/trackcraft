@@ -1036,8 +1036,8 @@ fn a_stack_has_twelve_spreads_and_two_that_are_drawn() -> Result<()> {
     let mut a = app(Kind::Stack)?;
     let labels = |a: &Studio| -> Vec<String> {
         let all = a.panel.tools.iter().map(|t| t.label.clone());
-        all.filter(|l| ["Voice", "Point", "Exponent", "Points"].contains(&l.as_str()))
-            .collect()
+        all.filter(|l| ["Voice", "Point", "Exponent", "Points"].contains(&&**l))
+            .map(String::from).collect()
     };
     assert_eq!((a.sway_stack(), labels(&a)), (8, ["Exponent", "Points", "Voice"].map(String::from).to_vec()));
     for (i, name) in spreads::NAMES.iter().enumerate() {
@@ -1052,7 +1052,7 @@ fn a_stack_has_twelve_spreads_and_two_that_are_drawn() -> Result<()> {
         assert_eq!(list(&a)[0] != own, free, "{name}");
         assert_eq!(a.undo.len() - steps, usize::from(free), "{name}");
         if !free {
-            let why = hit.err().map_or(a.status.clone(), |e| e.to_string());
+            let why = hit.err().map_or(a.status.to_string(), |e| e.to_string());
             assert!(why.contains("Drawn curve"), "{name}: {why}");
             assert_eq!(stacked(&own, 8).len(), 8);
         }

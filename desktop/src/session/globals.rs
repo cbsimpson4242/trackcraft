@@ -41,7 +41,7 @@ impl Globals {
     /// What a knob is called: its own name, or its number.
     pub fn name(&self, i: usize) -> String {
         match self.knobs.get(i).map(|k| k.name.as_str()) {
-            None | Some("") => format!("Knob {}", i + 1),
+            None | Some("") => told!("Knob {number}", number = i + 1),
             Some(name) => name.into(),
         }
     }

@@ -150,24 +150,24 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             0 => rows::NEUTRAL,
             n => tint(n, 0),
         };
-        let kind = format!("Folder, {n} track{}", if n == 1 { "" } else { "s" });
+        let kind = counted!(n, "Folder, {n} track", "Folder, {n} tracks");
         (f.name.clone(), kind, c, level)
     } else if let Some((i, t)) = current(v) {
         let mut kind = match instrument(t) {
-            _ if t.lane.mute_keys() => "no instrument".into(),
+            _ if t.lane.mute_keys() => say("no instrument").into(),
             _ if collected(t).is_some() => {
                 let name = collected(t).unwrap_or_default();
                 // Abbreviations and names of the user stay as they are.
                 let own = t.lane.rigged().is_some_and(|r| !r.name.is_empty());
                 match own || name.starts_with("FM") || name.starts_with("XY") {
                     true => name.into(),
-                    false => name.to_lowercase(),
+                    false => lang::lower(name),
                 }
             }
-            Some(Instrument::Patch) | None => "audio".into(),
-            Some(Instrument::Drums) => "drum kit".into(),
-            Some(Instrument::Sampler) => "sampler".into(),
-            Some(Instrument::Synth) => format!("{:?} synth", t.lane.voice).to_lowercase(),
+            Some(Instrument::Patch) | None => say("audio").into(),
+            Some(Instrument::Drums) => say("drum kit").into(),
+            Some(Instrument::Sampler) => say("sampler").into(),
+            Some(Instrument::Synth) => told!("{voice} synth", voice = lang::small(&t.lane.voice)),
         };
         if let Some(s) = &t.lane.sequence {
             let (n, what) = match t.lane.phrased() {
@@ -178,9 +178,9 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 ),
                 false => (s.bars as usize, "bar"),
             };
-            kind += &format!(", {n} {what}{}", if n == 1 { "" } else { "s" });
+            kind += &format!(", {}", lang::count(n, what));
         }
-        let kind = format!("Track {}, {kind}", i + 1);
+        let kind = told!("Track {number}, {kind}", number = i + 1, kind);
         (t.lane.name.clone(), kind, hue(v, i), peak(v, i))
     } else {
         d.rect(0., y, w, 3., 0., EDGE);
@@ -215,10 +215,12 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
         d.rect(5., y, w - 12., line_h(), 3., FIELD);
     }
     let cy = y + line_h() / 2.;
-    d.text(12., cy, 11., &r.label, MID);
     let right = w - 14.;
-    let left = 12. + d.measure(&r.label, 11.) + 10.;
-    let value = if r.mixed { "Mixed" } else { &r.value };
+    let value = if r.mixed { say("Mixed") } else { &r.value };
+    let part = share(d, &r.label, value, (11., 11.), right - 12. - if r.color.is_some() { 20. } else { 0. }, 10.);
+    let label = fit(d, &r.label, 11., part);
+    d.text(12., cy, 11., &label, MID);
+    let left = 12. + d.measure(&label, 11.) + 10.;
     let mut end = right;
     if let Some(t) = r.color {
         let c = match t {
@@ -243,7 +245,7 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
         (_, true) => HOT,
         _ => TEXT,
     };
-    let text = fit(d, value, 11., (end - left).max(20.));
+    let text = fit(d, own(value), 11., (end - left).max(20.));
     d.right(end, cy, 11., &text, ink);
     d.hit(a, 4., y, w - 10., line_h());
 }

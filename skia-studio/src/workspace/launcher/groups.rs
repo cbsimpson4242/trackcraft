@@ -31,14 +31,14 @@ fn doing(v: &View<'_>, tracks: Range<usize>, row: usize) -> (String, bool) {
     let owned = tracks.clone().any(|i| live.holds(i)) || live.owns(row);
     let waits = tracks.clone().any(|i| live.waits(i)) || live.queued(row);
     if playing == 0 && sounds(&row) {
-        return ("Automation".into(), true);
+        return (lang::say("Automation").into(), true);
     }
     match (all, playing) {
-        (0, _) => ("Empty".into(), false),
-        (_, 0) if waits => ("Starting".into(), false),
-        (_, 0) if owned => ("Stopped".into(), false),
-        (_, 0) => ("Arrangement".into(), false),
-        _ => (format!("{playing} of {all} playing"), true),
+        (0, _) => (lang::say("Empty").into(), false),
+        (_, 0) if waits => (lang::say("Starting").into(), false),
+        (_, 0) if owned => (lang::say("Stopped").into(), false),
+        (_, 0) => (lang::say("Arrangement").into(), false),
+        _ => (told!("{playing} of {all} playing", playing, all), true),
     }
 }
 
@@ -172,10 +172,10 @@ pub(super) fn scene(
             _ => None,
         };
         let word = match now {
-            Now::Queued => "Queued".to_string(),
-            Now::Stopping => "Stopping".into(),
-            Now::Recording => "Recording".into(),
-            _ => format!("{n} clip{}", if n == 1 { "" } else { "s" }),
+            Now::Queued => lang::say("Queued").to_string(),
+            Now::Stopping => lang::say("Stopping").into(),
+            Now::Recording => lang::say("Recording").into(),
+            _ => counted!(n, "{n} clip", "{n} clips"),
         };
         let short = if word.contains(' ') {
             n.to_string()
@@ -183,7 +183,7 @@ pub(super) fn scene(
             word[..4].into()
         };
         let texts = match turn {
-            Some([long, _]) => [format!("{word} {long}"), long],
+            Some([long, _]) => [told!("{word} {long}", word, long), long],
             None => [word, short],
         };
         // The folder's own automation is told apart from the clips.
@@ -243,18 +243,18 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             let empty = s.folder_tracks(id).all(|i| s.slot_free(i, j));
             if let (Some(x), true) = (own, empty) {
                 let does = sweeps::told(v, (Rail::Bus(f.bus), j), x);
-                return format!("Scene {}, {name}: {does}", j + 1);
+                return told!("Scene {number}, {name}: {does}", number = j + 1, name, does);
             }
             if empty {
-                return format!("{name} has no clip in scene {}", j + 1);
+                return told!("{name} has no clip in scene {number}", name, number = j + 1);
             }
             let to = "drag to the ruler or a track to write it there";
-            format!("Launch scene {} on the tracks of {name} only, {to}", j + 1)
+            told!("Launch scene {number} on the tracks of {name} only, {to}", number = j + 1, name, to)
         }
-        Part::GroupLabel(_) => format!("Select the scenes of {name}"),
-        Part::GroupFold(_) if f.folded => format!("Show the tracks of {name}"),
-        Part::GroupFold(_) => format!("Hide the tracks of {name}"),
-        Part::GroupStop(_) => format!("Stop the launched clips of {name}"),
-        _ => format!("Return the tracks of {name} to the arrangement"),
+        Part::GroupLabel(_) => told!("Select the scenes of {name}", name),
+        Part::GroupFold(_) if f.folded => told!("Show the tracks of {name}", name),
+        Part::GroupFold(_) => told!("Hide the tracks of {name}", name),
+        Part::GroupStop(_) => told!("Stop the launched clips of {name}", name),
+        _ => told!("Return the tracks of {name} to the arrangement", name),
     }
 }

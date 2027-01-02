@@ -106,18 +106,19 @@ pub fn manual(texts: &Texts, map: &keymap::Keymap) -> (String, String) {
     let mut area = "";
     let topics = search::topics(texts);
     for t in &topics {
-        if t.area != area {
+        if texts.area(&t.id) != area {
             if !area.is_empty() {
                 toc += "</ul>\n";
             }
-            area = &t.area;
+            area = texts.area(&t.id);
+            let name = known(area).show().into_owned();
             txt += &format!(
                 "\n\n{}\n{}\n",
-                area.to_uppercase(),
-                "-".repeat(area.chars().count())
+                name.to_uppercase(),
+                "-".repeat(name.chars().count())
             );
-            html += &format!("<h2>{}</h2>\n", escape(area));
-            toc += &format!("<h3>{}</h3>\n<ul>\n", escape(area));
+            html += &format!("<h2>{}</h2>\n", escape(&name));
+            toc += &format!("<h3>{}</h3>\n<ul>\n", escape(&name));
         }
         let a = texts.article(&Place::topic(&t.id));
         let head = escape(&a.title);
@@ -168,20 +169,20 @@ pub fn manual(texts: &Texts, map: &keymap::Keymap) -> (String, String) {
                 }
                 Piece::Command { at, about } => {
                     let c = &registry().list[*at];
-                    row(&mut txt, &mut html, &c.name, &keys(map, *at), about);
+                    row(&mut txt, &mut html, &c.name.text(), &keys(map, *at), about);
                 }
                 Piece::Control { control, at } => {
                     let of = |i: usize| registry().list[i].about.to_string();
                     let mut about = match (control.about(), at) {
                         ("", Some(i)) => of(*i),
-                        (text, _) => text.to_string(),
+                        (text, _) => say(text).to_string(),
                     };
                     if let Some(right) = control.right() {
                         about += &format!(". {right}");
                     }
                     let key = at.map(|i| keys(map, i)).unwrap_or_default();
                     let name = match control.named() {
-                        true => control.label.to_string(),
+                        true => say(control.label).to_string(),
                         false => texts.word("each"),
                     };
                     row(&mut txt, &mut html, &name, &key, &about);
@@ -234,7 +235,7 @@ pub fn reference(texts: &Texts, map: &keymap::Keymap) -> (String, String) {
             }
             Entry::Command(i) => {
                 let c = &registry().list[i];
-                let key = map.keys(i).iter().map(Chord::to_string);
+                let key = map.keys(i).iter().map(Chord::label);
                 let key = key.collect::<Vec<_>>().join(", ");
                 let cap = match key.is_empty() {
                     true => String::new(),
@@ -242,12 +243,12 @@ pub fn reference(texts: &Texts, map: &keymap::Keymap) -> (String, String) {
                 };
                 let shown = if key.is_empty() { "-".into() } else { key };
                 txt.push('\n');
-                wrap(&mut txt, &format!("{}: {shown}", c.name), "", "    ");
-                wrap(&mut txt, &c.about, "    ", "    ");
+                wrap(&mut txt, &format!("{}: {shown}", c.name.text()), "", "    ");
+                wrap(&mut txt, &c.about.text(), "    ", "    ");
                 html += &format!(
                     "<tr><th>{}</th><td>{cap}</td><td>{}</td></tr>\n",
-                    escape(&c.name),
-                    escape(&c.about)
+                    escape(&c.name.text()),
+                    escape(&c.about.text())
                 );
             }
             _ => {}
@@ -291,7 +292,7 @@ impl Studio {
                 Ok(file.write_all(text.as_bytes())?)
             })?;
         }
-        self.status = format!("Manual and keys written   •   {}", folder.display());
+        self.status = said!("Manual and keys written   •   {folder}", folder = folder.display());
         Ok(())
     }
 }

@@ -138,11 +138,11 @@ impl Sheet {
         }
     }
     fn mark(&self, key: &str) -> Id {
-        mark(&format!("{}{key}", self.scope))
+        mark(&format!("{scope}{key}", scope = self.scope))
     }
     pub fn known(&self, key: &str) -> Option<usize> {
         let own = self.keys.get(&self.mark(key));
-        let top = || self.keys.get(&mark(&format!("{}{key}", self.top)));
+        let top = || self.keys.get(&mark(&format!("{top}{key}", top = self.top)));
         own.or_else(top).copied()
     }
     /// A fader is in a row of the arrangement or on a strip of the mixer. It
@@ -164,7 +164,7 @@ impl Sheet {
     pub fn rooms(&mut self, all: &[Room]) -> usize {
         all.iter().fold(self.frame, |at, r| self.room(at, r))
     }
-    pub fn node(&self, key: &str, role: Role, name: impl Into<String>) -> Node {
+    pub fn node(&self, key: &str, role: Role, name: impl Into<crate::lang::Said>) -> Node {
         Node::new(self.mark(key), role, name)
     }
     pub fn put(&mut self, parent: usize, mut n: Node, way: Way) -> usize {
@@ -220,7 +220,7 @@ impl Sheet {
         list
     }
     /// A field that text is typed into.
-    pub fn entry(&mut self, parent: usize, key: &str, name: &str, text: &str) -> usize {
+    pub fn entry(&mut self, parent: usize, key: &str, name: impl Into<crate::lang::Said>, text: &str) -> usize {
         let caret = text.chars().count();
         self.caret(parent, key, name, text, caret, false)
     }
@@ -228,7 +228,7 @@ impl Sheet {
         &mut self,
         parent: usize,
         key: &str,
-        name: &str,
+        name: impl Into<crate::lang::Said>,
         text: &str,
         caret: usize,
         marked: bool,
@@ -250,7 +250,7 @@ impl Sheet {
         }
     }
     /// Text that is only read.
-    pub fn label(&mut self, parent: usize, key: &str, text: &str) -> usize {
+    pub fn label(&mut self, parent: usize, key: &str, text: impl Into<crate::lang::Said>) -> usize {
         let n = self.node(key, Role::Label, text);
         self.put(parent, n, Way::None)
     }
@@ -297,7 +297,7 @@ impl Sheet {
             Role::Toggle => {}
             Role::Slider | Role::Spin => {
                 if c.value.is_empty() || c.value == "—" {
-                    c.value = "none".into();
+                    c.value = say("none").into();
                 }
                 if n.number.is_none() {
                     // A choice. It needs a number that changes with it, or it
@@ -309,7 +309,7 @@ impl Sheet {
                 }
                 n.value = c.value;
             }
-            _ if !c.value.is_empty() => n.name = format!("{}, {}", n.name, c.value),
+            _ if !c.value.is_empty() => n.name = told!("{name}, {value}", name = n.name, value = c.value),
             _ => {}
         }
         n.acts = match c.steps {
@@ -467,7 +467,7 @@ impl Studio {
                 let session::folders::Row::Folder(k) = self.arrange.rows.get(i)?.row else {
                     return None;
                 };
-                format!("folder {}", self.now.session.folders.get(k)?.id)
+                format!("folder {id}", id = self.now.session.folders.get(k)?.id)
             }
             Action::Arrange(arrange::Part::Takes(takes::Part::Take(i, j, k))) => {
                 format!("take {i} {j} {k}")
@@ -483,25 +483,25 @@ impl Studio {
             Action::Library(part) => match part {
                 browser::Part::Row(n) if self.browser.inside.is_some() => {
                     let i = self.browser.inside.as_ref()?;
-                    format!("inside {}", i.top + n as usize)
+                    format!("inside {top}", top = i.top + n as usize)
                 }
                 browser::Part::Field if self.browser.inside.is_some() => "inside search".into(),
-                browser::Part::Row(n) => format!("found {}", self.browser.top + n as usize),
+                browser::Part::Row(n) => format!("found {top}", top = self.browser.top + n as usize),
                 browser::Part::Field => "found search".into(),
                 browser::Part::Input(n) => format!("input {n}"),
                 browser::Part::Value(k, n) => {
                     let top = self.browser.values.get(k as usize)?.1;
-                    format!("value {k} {}", top + n as usize)
+                    format!("value {k} {top}", top = top + n as usize)
                 }
                 _ => return None,
             },
             Action::Curves(curves::Part::Row(n)) => {
                 let top = self.desk.board.as_ref()?.top.get();
-                format!("picture {}", top * curves::COLUMNS + n as usize)
+                format!("picture {what}", what = top * curves::COLUMNS + n as usize)
             }
             Action::Help(help::Part::Row(n)) => {
                 let top = self.desk.help.manual.as_ref()?.top;
-                format!("chapter {}", top + n as usize)
+                format!("chapter {top}", top = top + n as usize)
             }
             Action::Help(help::Part::Link(n)) => format!("link {n}"),
             Action::Nest(nest::Part::Row(i)) => format!("device row {i}"),
@@ -557,7 +557,7 @@ impl Studio {
     fn tell_control(&self, s: &mut Sheet, a: Action, c: Card, h: Option<&Hit>) -> usize {
         let way = match a {
             Tool(i) => match self.panel.tools.get(i) {
-                Some(t) => Way::Tool(t.group, t.label.clone()),
+                Some(t) => Way::Tool(t.group, t.label.to_string()),
                 None => Way::None,
             },
             a => Way::Hit(a),
@@ -578,7 +578,7 @@ impl Studio {
             if !about.is_empty() && !about.ends_with(['.', '!', '?']) {
                 about.push('.');
             }
-            about = format!("{about} Lowering it {more}.").trim().into();
+            about = told!("{about} Lowering it {more}.", about, more).trim().into();
         }
         let key = match &way {
             Way::Tool(group, label) => format!("tool {group}/{label}"),

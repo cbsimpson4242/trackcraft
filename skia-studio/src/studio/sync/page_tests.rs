@@ -59,7 +59,7 @@ fn the_page_turns_a_session_on_and_off_and_keeps_the_choice() -> Result<()> {
     // Every reading says what it is.
     let all: Vec<_> = a.panel.tools.iter().map(|t| t.label.clone()).collect();
     let away = ["Take part", "MIDI clock and code", "Back to session"];
-    for label in all.iter().filter(|l| !away.contains(&l.as_str())) {
+    for label in all.iter().filter(|l| !away.contains(&&***l)) {
         a.status.clear();
         press(&mut a, label, 1)?;
         assert!(!a.status.is_empty(), "{label}");

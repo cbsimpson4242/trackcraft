@@ -18,10 +18,10 @@ pub(super) struct Editor {
 }
 
 fn seconds(frame: u64) -> String {
-    format!("{:.3}s", frame as f64 / RATE as f64)
+    told!("{what:.3}s", what = frame as f64 / RATE as f64)
 }
 fn trim(x: f64) -> String {
-    let s = format!("{x:.2}");
+    let s = told!("{x:.2}", x);
     s.trim_end_matches('0').trim_end_matches('.').into()
 }
 
@@ -71,7 +71,7 @@ impl Studio {
             }
         };
         let marker = self.elastic_marker(start, &w);
-        let place = marker.map_or("None".into(), |m| seconds(m.1));
+        let place = marker.map_or(say("None").into(), |m| seconds(m.1));
         let beats = self.elastic_beats(start, &w);
         let source = beats * 60. * RATE as f64 / w.source_len() as f64;
         let cents = w.cents();
@@ -107,7 +107,7 @@ impl Studio {
             tool(
                 "Move",
                 "Marker",
-                marker.map_or("None".into(), |m| {
+                marker.map_or(say("None").into(), |m| {
                     format!("{}/{}", m.0 + 1, w.markers().len())
                 }),
                 marker.is_some(),
@@ -118,15 +118,15 @@ impl Studio {
             tool(
                 "Pitch",
                 "Semitones",
-                format!("{:+}", cents as f64 / 100.),
+                told!("{what:+}", what = cents as f64 / 100.),
                 cents != 0,
             ),
-            tool("Pitch", "Cents", format!("{cents:+}"), cents != 0),
+            tool("Pitch", "Cents", told!("{cents:+}", cents), cents != 0),
             tool("Pitch", "Length", seconds(w.len()), false),
             tool(
                 "Pitch",
                 "Speed",
-                format!("{:.1}%", w.source_len() as f64 * 100. / w.len() as f64),
+                told!("{what:.1}%", what = w.source_len() as f64 * 100. / w.len() as f64),
                 w.source_len() != w.len(),
             ),
             tool("Tempo", "Source BPM", trim(source), false),
@@ -135,7 +135,7 @@ impl Studio {
             tool(
                 "Tempo",
                 "Fit to tempo",
-                format!("{:.2} BPM", self.now.session.bpm_at(start)),
+                told!("{bpm_at:.2} BPM", bpm_at = self.now.session.bpm_at(start)),
                 w.beats().is_some(),
             ),
             tool(
@@ -145,13 +145,13 @@ impl Studio {
                 style.mode != Mode::Stretch,
             ),
             tool("Sound", option, value, on),
-            tool("Sound", "Slice fade", format!("{} ms", style.fade), false),
-            tool("Sound", "Sensitivity", format!("{}%", style.sense), false),
+            tool("Sound", "Slice fade", told!("{fade} ms", fade = style.fade), false),
+            tool("Sound", "Sensitivity", told!("{sense}%", sense = style.sense), false),
             tool("Onsets", "Follow tempo", "Detect", false),
             tool(
                 "Onsets",
                 "Quantize",
-                format!("{} {}%", self.wave.grid_name(), self.wave.strength),
+                told!("{grid_name} {strength}%", grid_name = self.wave.grid_name(), strength = self.wave.strength),
                 false,
             ),
             tool("Onsets", "Slice to clips", "Onsets", false),
@@ -190,10 +190,11 @@ impl Studio {
                 let n = w.markers().len();
                 let i = (i as i64 + d as i64).rem_euclid(n as i64) as usize;
                 self.elastic.marker = i;
-                self.status = format!(
-                    "Warp marker {} of {n} • {}",
-                    i + 1,
-                    seconds(start + w.markers()[i].1)
+                self.status = said!(
+                    "Warp marker {number} of {n} • {seconds}",
+                    number = i + 1,
+                    n,
+                    seconds = seconds(start + w.markers()[i].1)
                 );
                 return Ok(());
             }
@@ -235,10 +236,10 @@ impl Studio {
                 }
                 .clamp(0.01, 100_000.);
                 self.elastic.beats = Some((self.now.track, self.now.clip, beats));
-                self.status = format!(
-                    "{} beats at {} BPM • Fit to tempo applies it",
-                    trim(beats),
-                    trim(beats / bpm)
+                self.status = said!(
+                    "{what} beats at {with} BPM • Fit to tempo applies it",
+                    what = trim(beats),
+                    with = trim(beats / bpm)
                 );
                 return Ok(());
             }
@@ -262,14 +263,14 @@ impl Studio {
                     0..=9 => 100,
                     n => n - 10,
                 };
-                self.status = format!("Quantize strength {}%", self.wave.strength);
+                self.status = said!("Quantize strength {strength}%", strength = self.wave.strength);
                 return Ok(());
             }
             22 => return self.wave_slice(if up { Slices::Onsets } else { Slices::Grid }),
             23 => return self.wave_kit(if up { Slices::Onsets } else { Slices::Grid }),
-            _ => anyhow::bail!("Unknown stretch control"),
+            _ => bail!("Unknown stretch control"),
         };
-        self.wave_warp(edit.clone(), "Stretching", "Updated   •   Ctrl+Z to undo")?;
+        self.wave_warp(edit.clone(), "Stretching", say("Updated   •   Ctrl+Z to undo"))?;
         match edit {
             Edit::Add(at) => {
                 let (start, w, _) = self.elastic_clip()?;

@@ -16,7 +16,7 @@ const PAGES: [&str; 6] = ["Track", "Bus", "Dynamics", "Effects", "Meters", "List
 pub(super) const LISTENERS: usize = 5;
 const NAMES: [&str; 12] = [
     "Group", "Return", "Drums", "Bass", "Music", "Vocals", "Effects", "Reverb", "Delay",
-    "Parallel", "Key", "Bus",
+    "Parallel", crate::lang::twice::KEYED_BY, "Bus",
 ];
 
 /// What the page is looking at. Undo can shrink the routing, so every index
@@ -82,7 +82,7 @@ fn cycle(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
 fn percent(v: f32) -> String {
-    format!("{:.0}%", v * 100.)
+    told!("{number:.0}%", number = v * 100.)
 }
 /// Move in whole hundredths so repeated clicks land back where they began.
 fn nudge(v: f32, d: i32, min: f32, max: f32) -> f32 {
@@ -94,32 +94,32 @@ fn scale(v: f32, d: i32, min: f32, max: f32) -> f32 {
 }
 fn decibels(v: f32) -> String {
     if v < 1e-3 {
-        "-inf dB".into()
+        say("-inf dB").into()
     } else {
-        format!("{:.1} dB", 20. * v.log10())
+        told!("{level:.1} dB", level = 20. * v.log10())
     }
 }
 fn show_key(s: &Session, key: Key) -> String {
     match key {
-        Key::None => "None".into(),
+        Key::None => say("None").into(),
         // Only what has a source of its own has these.
-        Key::Input(jack) => format!("Input {}", jack.label()),
-        Key::Own => "Own chain".into(),
+        Key::Input(jack) => told!("Input {jack}", jack = jack.label()),
+        Key::Own => say("Own chain").into(),
         Key::Bus(id) => s
             .routing
             .bus(id)
-            .map_or("Missing".into(), |b| b.name.clone()),
+            .map_or(say("Missing").into(), |b| b.name.clone()),
         Key::Track(id) => s
             .tracks
             .iter()
             .find(|t| t.lane.routing.id == id)
-            .map_or("Missing".into(), |t| t.lane.name.clone()),
+            .map_or(say("Missing").into(), |t| t.lane.name.clone()),
     }
 }
 /// Name a new bus after how many there are, without repeating a name.
 fn fresh(r: &Routing, word: &str) -> String {
     (1..)
-        .map(|n| format!("{word} {n}"))
+        .map(|n| told!("{word} {n}", word = known(word), n))
         .find(|name| r.buses.iter().all(|b| b.name != *name))
         .unwrap()
 }
@@ -140,7 +140,7 @@ fn choose<T: Copy + PartialEq>(
             return Ok(());
         }
     }
-    anyhow::bail!("Nothing else can be chosen without feedback")
+    bail!("Nothing else can be chosen without feedback")
 }
 fn choose_output(s: &mut Session, owner: Owner, ports: &[Output], d: i32) -> Result<()> {
     let mut all = vec![Output::Master];
@@ -163,8 +163,8 @@ fn edit_send(s: &mut Session, owner: Owner, bus: u16, k: usize, d: i32) -> Resul
             ensure!(d > 0, "Left click to add this send");
             ensure!(
                 sends.len() < routing::MAX_SENDS,
-                "Up to {} sends",
-                routing::MAX_SENDS
+                "Up to {what} sends",
+                what = routing::MAX_SENDS
             );
             sends.push(Send {
                 bus,
@@ -176,7 +176,7 @@ fn edit_send(s: &mut Session, owner: Owner, bus: u16, k: usize, d: i32) -> Resul
         (2, Some(i)) => {
             sends.remove(i);
         }
-        _ => anyhow::bail!("Add this send first"),
+        _ => bail!("Add this send first"),
     }
     Ok(())
 }
@@ -186,7 +186,7 @@ fn send_tools(group: &'static str, sends: &[Send], bus: Option<u16>) -> [Tool; 3
         tool(
             group,
             "Level",
-            send.map_or("Add".into(), |s| percent(s.level)),
+            send.map_or(say("Add").into(), |s| percent(s.level)),
             send.is_some_and(|s| s.level > 0.),
         ),
         tool(
@@ -245,7 +245,7 @@ impl Studio {
 
     fn route_name(&self, o: Output) -> String {
         match o {
-            Output::Off => "Off".into(),
+            Output::Off => say("Off").into(),
             o => self.output_name(o),
         }
     }
@@ -269,8 +269,8 @@ impl Studio {
         let page = e.page % PAGES.len();
         let at = e.bus(r);
         let bus = at.map(|i| &r.buses[i]);
-        let name = |b: Option<&Bus>| b.map_or("None".to_string(), |b| b.name.clone());
-        let none = || "None".to_string();
+        let name = |b: Option<&Bus>| b.map_or(say("None").to_string(), |b| b.name.clone());
+        let none = || say("None").to_string();
         let meters = self.play.as_ref().map(|p| p.routing());
         let level = |i: usize| {
             meters.map_or("—".to_string(), |m| {
@@ -330,7 +330,7 @@ impl Studio {
                     tool(
                         "Bus",
                         "Pan",
-                        bus.map_or_else(none, |b| format!("{:+.0}", b.pan * 100.)),
+                        bus.map_or_else(none, |b| told!("{pan:+.0}", pan = b.pan * 100.)),
                         false,
                     ),
                     tool("Bus", "Name", name(bus), false),
@@ -347,7 +347,7 @@ impl Studio {
                     tool(
                         "Bus state",
                         "Move",
-                        at.map_or_else(none, |i| format!("{} of {}", i + 1, r.buses.len())),
+                        at.map_or_else(none, |i| told!("{number} of {buses}", number = i + 1, buses = r.buses.len())),
                         false,
                     ),
                     tool("Bus state", "Reset mix", "", false),
@@ -374,24 +374,24 @@ impl Studio {
                     ),
                     tool(
                         "Sidechain",
-                        "Key",
+                        crate::lang::twice::arm::KEYED_BY,
                         show(&|d| show_key(s, d.key)),
                         d.is_some_and(|d| d.key != Key::None),
                     ),
                     tool(
                         "Sidechain",
                         "Key tap",
-                        show(&|d| if d.pre { "Pre fader" } else { "Post fader" }.into()),
+                        show(&|d| say(if d.pre { "Pre fader" } else { "Post fader" }).into()),
                         d.is_some_and(|d| d.pre),
                     ),
                     tool(
                         "Sidechain",
                         "Mode",
                         show(&|d| {
-                            match d.mode {
+                            say(match d.mode {
                                 Mode::Compress => "Compress",
                                 Mode::Gate => "Gate",
-                            }
+                            })
                             .into()
                         }),
                         false,
@@ -399,38 +399,38 @@ impl Studio {
                     tool(
                         "Response",
                         "Threshold",
-                        show(&|d| format!("{:.0} dB", d.threshold_db)),
+                        show(&|d| told!("{threshold_db:.0} dB", threshold_db = d.threshold_db)),
                         false,
                     ),
                     tool(
                         "Response",
                         "Ratio",
-                        show(&|d| format!("{:.1}:1", d.ratio)),
+                        show(&|d| told!("{ratio:.1}:1", ratio = d.ratio)),
                         false,
                     ),
                     tool(
                         "Response",
                         "Range",
-                        show(&|d| format!("{:.0} dB", d.range_db)),
+                        show(&|d| told!("{range_db:.0} dB", range_db = d.range_db)),
                         false,
                     ),
                     tool("Response", "Reset response", "", false),
                     tool(
                         "Timing",
                         "Attack",
-                        show(&|d| format!("{:.1} ms", d.attack_ms)),
+                        show(&|d| told!("{attack_ms:.1} ms", attack_ms = d.attack_ms)),
                         false,
                     ),
                     tool(
                         "Timing",
                         "Release",
-                        show(&|d| format!("{:.0} ms", d.release_ms)),
+                        show(&|d| told!("{release_ms:.0} ms", release_ms = d.release_ms)),
                         false,
                     ),
                     tool(
                         "Timing",
                         "Reduction",
-                        reduction.map_or("—".into(), |v| format!("{v:.1} dB")),
+                        reduction.map_or("—".into(), |v| told!("{v:.1} dB", v)),
                         reduction.is_some_and(|v| v > 0.1),
                     ),
                     tool("Timing", "Remove key", "", false),
@@ -454,13 +454,13 @@ impl Studio {
                     tool(
                         "Bus effects",
                         "Module",
-                        module.map_or_else(none, |(i, _, m)| format!("{} {}", i + 1, m.title())),
+                        module.map_or_else(none, |(i, _, m)| told!("{number} {what}", number = i + 1, what = m.title())),
                         false,
                     ),
                     tool(
                         "Bus effects",
                         "Type",
-                        module.map_or("None".into(), |(.., m)| m.title()),
+                        module.map_or(say("None").into(), |(.., m)| m.title()),
                         false,
                     ),
                     tool("Bus effects", "Add or remove module", count, false),
@@ -482,7 +482,7 @@ impl Studio {
                     tool(
                         "Chain",
                         "Move module",
-                        module.map_or_else(none, |(i, ..)| format!("{} of {count}", i + 1)),
+                        module.map_or_else(none, |(i, ..)| told!("{number} of {count}", number = i + 1, count)),
                         false,
                     ),
                     tool(
@@ -500,7 +500,7 @@ impl Studio {
                     let b = r.buses.get(self.first_meter() + i);
                     let mut t = tool(
                         ["Levels", "More levels", "Other levels"][i / 4],
-                        &name(b),
+                        name(b),
                         b.map_or(String::new(), |_| level(self.first_meter() + i)),
                         b.is_some() && at == Some(self.first_meter() + i),
                     );
@@ -672,7 +672,7 @@ impl Studio {
                 };
                 return self.source_tool(session::listening::Who::Channel(owner), d);
             }
-            (2, 14) => self.status = "Reduction shows while playing".into(),
+            (2, 14) => self.status = say("Reduction shows while playing").into(),
             (2, _) => {
                 let owner = if e.on_bus {
                     Owner::Bus(bus?)

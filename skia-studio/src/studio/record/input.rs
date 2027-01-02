@@ -10,15 +10,15 @@ impl Studio {
         match input {
             Input::Mono(n) => self.jack_name(true, Jack::Mono(n)),
             Input::Pair(n) => self.jack_name(true, Jack::Pair(n)),
-            Input::Master => "Master".into(),
-            Input::None => "None".into(),
+            Input::Master => say("Master").into(),
+            Input::None => say("None").into(),
             Input::Track(id) => {
                 let t = s.tracks.iter().find(|t| t.lane.routing.id == id);
-                t.map_or("Missing track".into(), |t| t.lane.name.clone())
+                t.map_or(say("Missing track").into(), |t| t.lane.name.clone())
             }
             Input::Bus(id) => {
                 let b = s.routing.bus(id);
-                b.map_or("Missing bus".into(), |b| b.name.clone())
+                b.map_or(say("Missing bus").into(), |b| b.name.clone())
             }
         }
     }
@@ -30,7 +30,7 @@ impl Studio {
         if t.lane.records(Holds::Audio) {
             let input = self.input_name(t.lane.record.input);
             return match t.lane.records(Holds::Notes) {
-                true => format!("{} + {input}", self.notes_name(i)),
+                true => told!("{notes_name} + {input}", notes_name = self.notes_name(i), input),
                 false => input,
             };
         }
@@ -43,19 +43,19 @@ impl Studio {
         };
         if let Some(k) = self.notes_from(i) {
             let name = &self.now.session.tracks[k].lane.name;
-            return format!("Plug-ins of {name}");
+            return told!("Plug-ins of {name}", name);
         }
         let from = &t.lane.midi.input;
         if from.off {
-            return "No notes".into();
+            return say("No notes").into();
         }
         let port = match &from.port {
-            None => "All ports".into(),
+            None => say("All ports").into(),
             Some(id) => self.port_name(id),
         };
         match from.channel {
             None => port,
-            Some(c) => format!("{port}, ch {}", c + 1),
+            Some(c) => told!("{port}, ch {number}", port, number = c + 1),
         }
     }
     /// How many inputs there are to choose from.
@@ -114,10 +114,10 @@ impl Studio {
             s.tracks[i].lane.record.input = input;
             Ok(())
         })?;
-        self.status = format!(
-            "{} records {}",
-            self.now.session.tracks[i].lane.name,
-            self.source_name(i)
+        self.status = said!(
+            "{name} records {source_name}",
+            name = self.now.session.tracks[i].lane.name,
+            source_name = self.source_name(i)
         );
         Ok(())
     }
@@ -191,10 +191,10 @@ impl Studio {
                 Ok(())
             })?;
         }
-        self.status = format!(
-            "{} records {}",
-            self.now.session.tracks[i].lane.name,
-            self.source_name(i)
+        self.status = said!(
+            "{name} records {source_name}",
+            name = self.now.session.tracks[i].lane.name,
+            source_name = self.source_name(i)
         );
         Ok(())
     }
@@ -216,8 +216,10 @@ impl Studio {
             _ => "audio",
         };
         let alone = t.lane.records(Holds::Notes) && (!t.takes_notes() || t.lane.mute_keys());
-        self.status = format!("{} records {what}", t.lane.name)
-            + if alone { "   •   No instrument plays them yet" } else { "" };
+        self.status = said!("{name} records {what}", name = t.lane.name, what);
+        if alone {
+            self.status += say("   •   No instrument plays them yet");
+        }
         Ok(())
     }
     /// The same in words.
@@ -254,9 +256,9 @@ impl Studio {
             Ok(())
         })?;
         self.status = match (next, self.panel.listen) {
-            (Monitor::Off, _) => "This input is not heard".into(),
-            (_, false) => "Turn on Monitor on the Takes page to hear inputs. Use headphones".into(),
-            (m, _) => format!("Monitor {}   •   Use headphones", m.name()),
+            (Monitor::Off, _) => say("This input is not heard").into(),
+            (_, false) => say("Turn on Monitor on the Takes page to hear inputs. Use headphones").into(),
+            (m, _) => said!("Monitor {what}   •   Use headphones", what = m.name()),
         };
         Ok(())
     }
@@ -380,11 +382,11 @@ impl Studio {
         if failed {
             self.tape.thru = None;
             self.tape.refused = Some(want.clone());
-            self.status = "The monitor lost its output. Recording is not touched by that".into();
+            self.status = say("The monitor lost its output. Recording is not touched by that").into();
         }
         if have.as_ref() != Some(&wished) && self.tape.refused.as_ref() != Some(&want) {
             if let Err(e) = self.monitor_open(&want) {
-                self.status = format!("Inputs are not heard: {e:#}");
+                self.status = said!("Inputs are not heard: {e:#}", e);
                 self.tape.refused = Some(want.clone());
             }
         }
@@ -394,7 +396,7 @@ impl Studio {
             if self.tape.seen != Some(now) && self.drag.is_none() {
                 self.tape.seen = Some(now);
                 if let Err(e) = thru.follow(s) {
-                    self.status = format!("The monitor plays as before: {e:#}");
+                    self.status = said!("The monitor plays as before: {e:#}", e);
                 }
             }
         }

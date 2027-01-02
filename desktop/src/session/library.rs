@@ -14,6 +14,7 @@ use super::{
     *,
 };
 use crate::audio::plugins;
+use crate::lang;
 use std::{fs, time::UNIX_EPOCH};
 
 pub mod book;
@@ -160,11 +161,33 @@ impl Item {
         }
         self.text = text;
     }
+    /// What a search looks at besides in the language in use: the words that
+    /// came with the program, in small letters. The name is first.
+    pub(super) fn local_text(&self) -> String {
+        let a = &self.about;
+        let mut text = self.called().to_lowercase();
+        for part in std::iter::once(&a.category).chain(&a.tags).chain(&self.devices) {
+            let said = lang::known(part).words();
+            if !said.is_empty() {
+                text.push('\n');
+                text.push_str(&said.to_lowercase());
+            }
+        }
+        text
+    }
     /// Take over what the user has noted.
     pub fn note(&mut self, mark: &Mark) {
         (self.favourite, self.uses, self.used) = (mark.favourite, mark.uses, mark.used);
         if !self.describes_itself() {
             mark.about.lay_over(&mut self.about);
+        }
+    }
+    /// Its name on the screen. What comes with the program has one in every
+    /// language, and the name in `about` stays the one for looking it up.
+    pub fn called(&self) -> lang::Words<'_> {
+        match self.origin {
+            Origin::File(_) => lang::own(&self.about.name).words(),
+            _ => lang::known(&self.about.name).words(),
         }
     }
     /// The words in small letters, for sorting.

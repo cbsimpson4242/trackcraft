@@ -92,9 +92,9 @@ impl Studio {
                 let plugin = l.plugin.as_ref().is_some_and(|p| p.instrument());
                 if let (Some(q), true) = (&l.sequence, l.rig.is_none() && !plugin) {
                     let name = match &q.patch {
-                        Some(p) => p.kind.name().into(),
-                        None if q.sample.is_some() => "Sampler".into(),
-                        None => format!("{:?}", q.instrument),
+                        Some(p) => say(p.kind.name()).into(),
+                        None if q.sample.is_some() => say("Sampler").into(),
+                        None => lang::choice(&q.instrument),
                     };
                     let ahead = |s: &Insert| !matches!(s.slot, Slot::Player(_));
                     let at = x.inserts.iter().position(ahead).unwrap_or(x.inserts.len());
@@ -220,12 +220,13 @@ impl Studio {
         let slot = goal.inserts.get(usize::from(to)).map(|i| i.slot);
         let (there, at) = self.insert_spot(goal.lane, slot);
         let (from, to): (Rack, Rack) = ((a, way), (b, there));
-        let label = format!("Move {name}");
+        let label = told!("Move {name}", name);
         let (new, lost) = self.arrange_change(&label, |s| s.carry_across(from, id, to, at))?;
         if lost > 0 {
-            self.status = format!(
-                "{label}   •   {} could not follow",
-                arrange::count(lost, "route or curve")
+            self.status = said!(
+                "{label}   •   {what} could not follow",
+                label,
+                what = arrange::count(lost, "route or curve")
             );
         }
         self.mixer_select(usize::from(m))?;
@@ -263,7 +264,7 @@ impl Studio {
     pub fn insert_aside(&mut self, d: i32) -> Result<()> {
         let n = self.mixer.at;
         let Spot::Insert(k) = self.mixer.spot else {
-            anyhow::bail!(NONE);
+            bail!(NONE);
         };
         let all = self.mixer.count();
         let at = self.mixer.place(n).context(NONE)?;

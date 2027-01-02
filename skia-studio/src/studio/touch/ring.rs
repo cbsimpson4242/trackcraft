@@ -213,7 +213,7 @@ impl Ring {
 }
 /// An action as it is drawn.
 pub struct Item {
-    pub name: &'static str,
+    pub name: std::borrow::Cow<'static, str>,
     pub why: Option<&'static str>,
 }
 /// Position of a command whose name is kept in the settings.
@@ -248,7 +248,7 @@ impl Studio {
         let item = |n: usize| {
             let i = self.ring_command(r.under, from + n);
             Item {
-                name: &registry().list[i].name,
+                name: registry().list[i].name.text(),
                 why: self.ring_why(r, i),
             }
         };
@@ -438,7 +438,7 @@ impl Studio {
             left: false,
             device,
         });
-        self.status = format!("{}   •   Slide to an action and lift, or tap one", under.name());
+        self.status = said!("{under}   •   Slide to an action and lift, or tap one", under = under.name());
     }
     /// The same for the pointer, where it is now, or for what has the keys.
     pub(in crate::studio) fn ring_here(&mut self) -> Result<()> {
@@ -523,8 +523,8 @@ impl Studio {
         };
         let i = self.ring_command(r.under, n + if r.more { AROUND } else { 0 });
         let c = &registry().list[i];
-        let says = self.ring_why(r, i).unwrap_or(&c.about);
-        self.status = format!("{}   •   {says}", c.name);
+        let says = self.ring_why(r, i).map_or_else(|| c.about.text(), |why| say(why).into());
+        self.status = said!("{name}   •   {says}", name = c.name, says);
     }
     /// It lifts: what it points at is done. In the middle the ring stays open.
     pub(super) fn ring_lift(&mut self, c: &Contact) -> Option<Result<()>> {
@@ -557,7 +557,7 @@ impl Studio {
         let i = self.ring_command(r.under, n + if r.more { AROUND } else { 0 });
         let c = &registry().list[i];
         if let Some(why) = self.ring_why(&r, i) {
-            anyhow::bail!("{}: {why}", c.name);
+            bail!("{name}: {why}", name = c.name, why);
         }
         if let Some(k) = r.device {
             let pages = c.id.starts_with("sound.") || c.id == "go.device";
@@ -633,7 +633,7 @@ impl Studio {
             s.ring.retain(|_, own| !own.is_empty());
         });
         let i = self.ring_command(under, n);
-        self.status = format!("{}, {}   •   {}", under.name(), side(n), registry().list[i].name);
+        self.status = said!("{under}, {side}   •   {name}", under = under.name(), side = side(n), name = registry().list[i].name);
     }
     /// A command was picked in the palette: whether a ring waited for it.
     pub(in crate::studio) fn ring_picked(&mut self, i: usize) -> bool {
@@ -650,7 +650,7 @@ pub fn side(n: usize) -> String {
         "Up", "Up right", "Right", "Down right", "Down", "Down left", "Left", "Up left",
     ];
     let more = if n % ALL >= AROUND { ", second half" } else { "" };
-    format!("{}{more}", SIDES[n % AROUND])
+    told!("{what}{more}", what = SIDES[n % AROUND], more)
 }
 /// Places of a ring in both halves.
 pub const PLACES: usize = ALL;

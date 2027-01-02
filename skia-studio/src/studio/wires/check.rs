@@ -3,6 +3,7 @@
 //! it, whether that is there, and what to do where it is not. Nothing is changed
 //! from here. A click on a line says all of it.
 use super::*;
+use std::borrow::Cow;
 use std::time::Duration;
 use audio::io::{
     checkup::{self, Limit, Look, Real as System, Seen},
@@ -61,24 +62,24 @@ impl Checked {
 #[derive(Debug, PartialEq)]
 pub(super) struct Line {
     group: &'static str,
-    label: String,
+    label: Cow<'static, str>,
     value: String,
     bad: bool,
     says: String,
 }
 fn line(
     group: &'static str,
-    label: impl Into<String>,
-    value: impl Into<String>,
+    label: impl Into<Cow<'static, str>>,
+    value: impl crate::lang::Show,
     bad: bool,
-    says: impl Into<String>,
+    says: impl crate::lang::Show,
 ) -> Line {
     Line {
         group,
         label: label.into(),
-        value: value.into(),
+        value: value.show().into_owned(),
         bad,
-        says: says.into(),
+        says: says.show().into_owned(),
     }
 }
 const UNKNOWN: &str = "Not told";
@@ -86,16 +87,16 @@ const SILENT: &str = "The system does not say";
 
 fn bytes(n: u64) -> String {
     match n {
-        n if n >= 1 << 30 => format!("{} GB", n >> 30),
-        n if n >= 1 << 20 => format!("{} MB", n >> 20),
-        n => format!("{} KB", n >> 10),
+        n if n >= 1 << 30 => told!("{what} GB", what = n >> 30),
+        n if n >= 1 << 20 => told!("{what} MB", what = n >> 20),
+        n => told!("{what} KB", what = n >> 10),
     }
 }
 /// A limit in words, and whether it is lower than what is wanted.
 fn limit(l: Option<Limit>, least: u64, text: fn(u64) -> String) -> (String, bool) {
     match l {
-        None => (UNKNOWN.into(), false),
-        Some(None) => ("None".into(), false),
+        None => (say(UNKNOWN).into(), false),
+        Some(None) => (say("None").into(), false),
         Some(Some(n)) => (text(n), n < least),
     }
 }
@@ -120,14 +121,14 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
         (None, false) => line(URGENT, "Your right to it", UNKNOWN, false, SILENT),
         (_, true) => {
             let value = match s.privileged {
-                true => "Yes".into(),
-                false => format!("Up to {most}"),
+                true => say("Yes").into(),
+                false => told!("Up to {most}", most),
             };
             let says = "This user may let audio threads go ahead of everything else";
             line(URGENT, "Your right to it", value, false, says)
         }
         (_, false) => {
-            let says = format!("Audio threads wait in line with everything else. {ASK}");
+            let says = told!("Audio threads wait in line with everything else. {ASK}", ASK);
             line(URGENT, "Your right to it", "No", true, says)
         }
     };
@@ -146,7 +147,7 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
             line(URGENT, "Threads that mix", "Had it", false, says)
         }
         (0, Some(false)) => {
-            let says = format!("The system did not give it to them. {ASK}");
+            let says = told!("The system did not give it to them. {ASK}", ASK);
             line(URGENT, "Threads that mix", "Refused", true, says)
         }
         (1, _) if ahead == 0 => line(
@@ -157,13 +158,13 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
             "A mix on one core works far ahead of the speakers and needs no real-time priority",
         ),
         (n, _) if ahead < n => {
-            let says = format!("{} of {n} threads do not have it. {ASK}", n - ahead);
-            let value = format!("{ahead} of {n} have it");
+            let says = told!("{number} of {n} threads do not have it. {ASK}", number = n - ahead, n, ASK);
+            let value = told!("{ahead} of {n} have it", ahead, n);
             line(URGENT, "Threads that mix", value, true, says)
         }
         (n, _) => {
             let says = "All threads that mix go ahead of everything else";
-            line(URGENT, "Threads that mix", format!("All {n} have it"), false, says)
+            line(URGENT, "Threads that mix", told!("All {n} have it", n), false, says)
         }
     };
     let device: Vec<u32> = s.threads.iter().filter(|t| calls(&t.0)).map(|t| t.1).collect();
@@ -172,7 +173,7 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
             true => "has it as well",
             false => "is an ordinary one, since it only copies what is ready",
         };
-        threads.says += &format!("   •   The thread that serves the device {kind}");
+        threads.says += &told!("   •   The thread that serves the device {kind}", kind);
     }
     let guests = match guests {
         None => line(
@@ -187,19 +188,20 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
             line(URGENT, "Plug-in processes", "Have it", false, says)
         }
         Some(false) => {
-            let says = format!("The mix may have to wait long for a plug-in. {ASK}");
+            let says = told!("The mix may have to wait long for a plug-in. {ASK}", ASK);
             line(URGENT, "Plug-in processes", "Refused", true, says)
         }
     };
-    let (value, bad) = limit(s.run, RUN, |n| format!("{} ms", n as f64 / 1000.));
+    let (value, bad) = limit(s.run, RUN, |n| told!("{what} ms", what = n as f64 / 1000.));
     let says = match (s.run, bad) {
-        (None, _) => SILENT.into(),
-        (_, true) => format!(
+        (None, _) => say(SILENT).into(),
+        (_, true) => told!(
             "The system ends a program whose urgent thread runs longer than {value} without a \
-             pause. Allow {} ms or more in the limits of the system",
-            RUN / 1000
+             pause. Allow {what} ms or more in the limits of the system",
+            value,
+            what = RUN / 1000
         ),
-        _ => "A mix may take as long as it needs".into(),
+        _ => say("A mix may take as long as it needs").into(),
     };
     [right, threads, guests, line(URGENT, "Longest run", value, bad, says)]
 }
@@ -207,20 +209,21 @@ fn priority(s: &Seen, (mix, guests): Granted) -> [Line; 4] {
 fn limits(s: &Seen) -> [Line; 4] {
     let (locked, low) = limit(s.locked, LOCKED, bytes);
     let memory = match (s.locked, low) {
-        (None, _) => SILENT.into(),
-        (_, true) => format!(
+        (None, _) => say(SILENT).into(),
+        (_, true) => told!(
             "Sound servers keep their memory from being moved to the disk, and may refuse to \
-             start or have gaps with {locked}. Allow {} or no limit for locked memory in the \
+             start or have gaps with {locked}. Allow {bytes} or no limit for locked memory in the \
              limits of the system. Straight to the sound card it is not needed",
-            bytes(LOCKED)
+            locked,
+            bytes = bytes(LOCKED)
         ),
-        _ => "There is enough memory that may be locked for a sound server".into(),
+        _ => say("There is enough memory that may be locked for a sound server").into(),
     };
     let full = matches!(s.files, Some(Some(n)) if n < 1_024 || s.open as u64 > n / 2);
     let files = match s.files {
-        None => UNKNOWN.into(),
-        Some(None) => format!("{}, no limit", s.open),
-        Some(Some(n)) => format!("{} of {n}", s.open),
+        None => say(UNKNOWN).into(),
+        Some(None) => told!("{open}, no limit", open = s.open),
+        Some(Some(n)) => told!("{open} of {n}", open = s.open, n),
     };
     let open = match (s.files, full) {
         (None, _) => SILENT,
@@ -232,12 +235,12 @@ fn limits(s: &Seen) -> [Line; 4] {
     };
     let (count, few) = limit(s.processes, PROCESSES, |n| n.to_string());
     let crowd = match (s.processes, few) {
-        (None, _) => SILENT.into(),
-        (_, true) => format!(
+        (None, _) => say(SILENT).into(),
+        (_, true) => told!(
             "Every plug-in is a process with threads of its own, and some may not start. Allow \
-             {PROCESSES} or more in the limits of the system"
-        ),
-        _ => "There is room for the processes of many plug-ins".into(),
+             {PROCESSES} or more in the limits of the system",
+            PROCESSES),
+        _ => say("There is room for the processes of many plug-ins").into(),
     };
     let nodes = match (s.nodes, s.shut) {
         (0, _) => line(
@@ -254,7 +257,7 @@ fn limits(s: &Seen) -> [Line; 4] {
         (all, shut) => line(
             LIMITS,
             "Sound cards",
-            format!("{shut} of {all} closed"),
+            told!("{shut} of {all} closed", shut, all),
             true,
             "This user may not open them. Add it to the group for audio that most systems have, \
              then log in again",
@@ -286,14 +289,14 @@ fn machine(s: &Seen) -> [Line; 3] {
             "Power saving",
             "On",
             true,
-            format!(
+            told!(
                 "The processor slows down when it has little to do, and is late to speed up \
                  ({names}). If there are gaps with small buffers, choose performance in the \
-                 power settings of the desktop"
-            ),
+                 power settings of the desktop",
+                names),
         ),
         (_, false) => {
-            let says = format!("The processor is fast at once ({names})");
+            let says = told!("The processor is fast at once ({names})", names);
             line(MACHINE, "Power saving", "Off", false, says)
         }
     };
@@ -302,16 +305,16 @@ fn machine(s: &Seen) -> [Line; 3] {
         Some(c @ ("hpet" | "acpi_pm" | "jiffies" | "refined-jiffies")) => line(
             MACHINE,
             "Clock of the system",
-            c,
+            own(c),
             true,
-            format!(
+            told!(
                 "Reading {c} is slow, and every mix reads the time often. The processor has a \
-                 faster one: look in the messages of the system's start why it is not used"
-            ),
+                 faster one: look in the messages of the system's start why it is not used",
+                c = own(c)),
         ),
         Some(c) => {
-            let says = format!("{c} is quick to read");
-            line(MACHINE, "Clock of the system", c, false, says)
+            let says = told!("{c} is quick to read", c = own(c));
+            line(MACHINE, "Clock of the system", own(c), false, says)
         }
     };
     let timer = match s.grain {
@@ -319,7 +322,7 @@ fn machine(s: &Seen) -> [Line; 3] {
         Some(n) if n > GRAIN => line(
             MACHINE,
             "Timer",
-            format!("{:.1} ms", n as f64 * 1e-6),
+            told!("{what:.1} ms", what = n as f64 * 1e-6),
             true,
             "Threads wake up late by as much as this. The system was built or started without \
              timers of high resolution. Use one that has them",
@@ -346,7 +349,7 @@ fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 3] {
                 Some(n) => line(
                     DEVICE,
                     "Sample rate",
-                    format!("{real}, not {}", audio::khz(n)),
+                    told!("{real}, not {what}", real, what = audio::khz(n)),
                     true,
                     "The device does not run at the rate that you asked for, so it is resampled. \
                      Choose another rate, or end the program that has set this one",
@@ -373,7 +376,7 @@ fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 3] {
                 Some(n) => line(
                     DEVICE,
                     "Block size",
-                    format!("{}, not {n}", o.block),
+                    told!("{block}, not {n}", block = o.block, n),
                     true,
                     "A quarter of the buffer is taken at a time, and this device takes something \
                      else, so the latency is another one. Choose a buffer size that it has",
@@ -381,7 +384,7 @@ fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 3] {
                 None => line(
                     DEVICE,
                     "Block size",
-                    format!("{} samples", o.block),
+                    told!("{block} samples", block = o.block),
                     false,
                     "The device takes blocks of the size that was asked for",
                 ),
@@ -393,7 +396,7 @@ fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 3] {
         .holders
         .iter()
         .take(4)
-        .map(|h| format!("{} has {}", h.program, h.card))
+        .map(|h| told!("{program} has {card}", program = h.program, card = h.card))
         .collect();
     let all = names.join(", ");
     let shut = r.output.is_none();
@@ -411,8 +414,8 @@ fn device(s: &Seen, io: &AudioConfig, r: &Report) -> [Line; 3] {
             h.program.clone(),
             shut,
             match shut {
-                true => format!("{all}. End what holds the device that you want, or play through it if it is a sound server"),
-                false => format!("{all}. The device of this program is open all the same"),
+                true => told!("{all}. End what holds the device that you want, or play through it if it is a sound server", all),
+                false => told!("{all}. The device of this program is open all the same", all),
             },
         ),
     };
@@ -433,18 +436,18 @@ impl Studio {
         let bad = all.iter().filter_map(|(id, name, _)| {
             let Some(why) = ports.trouble(id) else {
                 let gone = !ports.present(id) && used(id);
-                let says = format!("{name} is used for something, but it is not connected");
+                let says = told!("{name} is used for something, but it is not connected", name);
                 return gone.then(|| line(PORTS, name.clone(), "Not there", false, says));
             };
-            let says = format!("{name}: {why}. Another program may have it, or this user may not open it");
+            let says = told!("{name}: {why}. Another program may have it, or this user may not open it", name = known(name), why = known(why));
             Some(line(PORTS, name.clone(), "Not open", true, says))
         });
         let mut lines: Vec<Line> = bad.take(LIST).collect();
         if lines.is_empty() {
             let used = all.iter().filter(|p| used(&p.0)).count();
             let value = match (all.len(), used) {
-                (0, _) => "None there".to_string(),
-                (n, used) => format!("{used} of {n} in use"),
+                (0, _) => say("None there").to_string(),
+                (n, used) => told!("{used} of {n} in use", used, n),
             };
             let says = "Every MIDI port that is used for something is open";
             lines.push(line(PORTS, "All of them", value, false, says));
@@ -455,7 +458,7 @@ impl Studio {
         let (c, r) = (&self.wires.check, &self.wires.report);
         let gaps = match (&c.test, &c.told) {
             (Some(t), _) => {
-                let value = format!("{:.0} of {SECONDS} s", t.done() * SECONDS as f32);
+                let value = told!("{done:.0} of {SECONDS} s", done = t.done() * SECONDS as f32, SECONDS);
                 line(CHECK, "Gaps in the test", value, false, "The test is under way")
             }
             (None, None) => line(
@@ -466,18 +469,19 @@ impl Studio {
                 "Start the silent test to find out whether the device runs without gaps",
             ),
             (None, Some(Err(e))) => {
-                line(CHECK, "Gaps in the test", "No result", true, format!("No result: {e}"))
+                line(CHECK, "Gaps in the test", "No result", true, told!("No result: {e}", e))
             }
             (None, Some(Ok(q))) => {
-                let late = format!("A thread was woken {:.1} ms too late at most", q.late);
+                let late = told!("A thread was woken {late:.1} ms too late at most", late = q.late);
                 let (value, says) = match q.gaps {
-                    0 => ("None".into(), format!("No gap in {SECONDS} seconds. {late}")),
+                    0 => (say("None").into(), told!("No gap in {SECONDS} seconds. {late}", SECONDS, late)),
                     n => (
                         n.to_string(),
-                        format!(
+                        told!(
                             "The device ran dry in {SECONDS} seconds. {late}. Choose a larger \
-                             buffer, and look at the lines that are marked here"
-                        ),
+                             buffer, and look at the lines that are marked here",
+                            SECONDS,
+                            late),
                     ),
                 };
                 line(CHECK, "Gaps in the test", value, q.gaps > 0, says)
@@ -498,16 +502,16 @@ impl Studio {
         let lines = self.check_now();
         let bad = lines.iter().filter(|l| l.bad).count();
         let found = match bad {
-            0 => "All is well".to_string(),
-            1 => "1 to look at".into(),
-            n => format!("{n} to look at"),
+            0 => say("All is well").to_string(),
+            1 => say("1 to look at").into(),
+            n => told!("{n} to look at", n),
         };
         all.push(tool(CHECK, "Look again", found, bad > 0));
         let runs = self.wires.check.testing();
         let test = if runs { "Stop" } else { "Start" };
         all.push(tool(CHECK, "Silent test", test, runs));
         for l in lines {
-            all.push(tool(l.group, &l.label, l.value, l.bad));
+            all.push(tool(l.group, l.label, l.value, l.bad));
         }
     }
     fn check_look(&mut self) {
@@ -527,8 +531,8 @@ impl Studio {
         // What it says about priority is read while its thread is still there.
         self.check_look();
         self.wires.check.test = None;
-        self.wires.check.told = Some(told.map_err(|e| format!("{e:#}")));
-        self.status = self.check_says(CHECK, "Gaps in the test").unwrap_or_default();
+        self.wires.check.told = Some(told.map_err(|e| told!("{e:#}", e)));
+        self.status = self.check_says(CHECK, "Gaps in the test").unwrap_or_default().into();
     }
     fn check_says(&self, group: &str, label: &str) -> Option<String> {
         let mut all = self.check_now().into_iter();
@@ -540,29 +544,29 @@ impl Studio {
             (CHECK, "Look again") => {
                 self.check_look();
                 let all = self.check_now();
-                let bad: Vec<&str> = all.iter().filter(|l| l.bad).map(|l| &*l.label).collect();
+                let bad: Vec<Cow<str>> = all.iter().filter(|l| l.bad).map(|l| l.label.show()).collect();
                 self.status = match bad.is_empty() {
-                    true => "Nothing here is in the way of sound".into(),
-                    false => format!(
-                        "Worth a look: {}   •   Click a line to read what to do",
-                        bad.join(", ")
+                    true => say("Nothing here is in the way of sound").into(),
+                    false => said!(
+                        "Worth a look: {bad}   •   Click a line to read what to do",
+                        bad = bad.join(", ")
                     ),
                 };
             }
             (CHECK, "Silent test") => {
                 if self.wires.check.test.take().is_some() {
-                    self.status = "The silent test is stopped".into();
+                    self.status = say("The silent test is stopped").into();
                     return Ok(());
                 }
                 ensure!(!self.capturing(), commands::TAKING);
                 ensure!(self.play.is_none(), "Stop playback before the test");
                 self.wires.check.told = None;
                 self.wires.check.test = Some(Silent::start(&self.rig())?);
-                self.status = format!("Testing for {SECONDS} seconds   •   Nothing is heard");
+                self.status = said!("Testing for {SECONDS} seconds   •   Nothing is heard", SECONDS);
             }
             _ => {
                 let says = self.check_says(group, label).context("Control changed")?;
-                self.status = format!("{label}   •   {says}");
+                self.status = said!("{label}   •   {says}", label = known(label), says = says);
             }
         }
         Ok(())

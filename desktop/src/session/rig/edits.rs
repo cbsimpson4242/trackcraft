@@ -2,6 +2,7 @@
 //! Changes to the containers of a track that keep every address right: into a
 //! cell and back out, an instrument into a container and out of it, and cells
 //! from one container to another.
+use crate::lang::say;
 use super::*;
 use crate::audio::{
     modulation::Home,
@@ -292,7 +293,7 @@ impl Track {
         }
         let q = l.sequence.as_ref();
         let patch = q.and_then(|q| q.patch.as_ref());
-        patch.map_or_else(|| "Synth".into(), |p| p.kind.name().into())
+        patch.map_or_else(|| say("Synth").into(), |p| say(p.kind.name()).into())
     }
     /// Let the only instrument in the container play on the track again.
     /// Returns how many curves and modulators had nowhere to go.
@@ -513,8 +514,8 @@ impl Track {
         let r = r.context("There is no container here")?;
         ensure!(
             r.cells.len() > *r.kind.room().start(),
-            "This container keeps its {}",
-            match r.kind {
+            "This container keeps its {what}",
+            what = match r.kind {
                 Kind::Corners => "four corners",
                 _ => "instrument",
             }

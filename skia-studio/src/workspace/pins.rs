@@ -7,7 +7,8 @@ use crate::studio::{commands::registry, pins::Part};
 pub const PINS: f32 = 30.;
 
 /// How a button is wide with this name on it.
-fn wide(d: &Draw<'_>, name: &str) -> f32 {
+fn wide(d: &Draw<'_>, name: impl Show) -> f32 {
+    let name = &name.said();
     let least = room::or(44., room::LEAST + 10.);
     (d.measure(name, 11.) + 20.).clamp(least, 168.).ceil()
 }
@@ -20,7 +21,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let (ky, kh) = (y + room::or(4., 2.), h - room::or(7., 3.));
     let small = room::or(24., room::LEAST);
     let all = bar.commands();
-    let names: Vec<&str> = all.iter().map(|i| &*registry().list[*i].name).collect();
+    let names: Vec<_> = all.iter().map(|i| registry().list[*i].name.text()).collect();
     let widths: Vec<f32> = names.iter().map(|n| wide(d, n) + 4.).collect();
     // The button that adds others is always there, at the end of the row.
     let (left, right) = (8., w - 8. - small);
@@ -64,7 +65,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         }
         let held = v.studio.pins_held() == Some(all[k] as u16);
         key(d, x, ky, bw, kh, held, LIT, heat(v, a));
-        let name = fit(d, names[k], 11., bw - 12.);
+        let name = fit(d, lang::own(&names[k]), 11., bw - 12.);
         let off = v.studio.command_blocked(all[k]).is_some();
         let ink = if held { HOT } else if off { DIM } else { TEXT };
         d.center(x + bw / 2., ky + kh / 2., 11., &name, ink);

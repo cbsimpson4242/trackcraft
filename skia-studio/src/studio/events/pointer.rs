@@ -332,7 +332,7 @@ impl Studio {
                             let i = w.markers().iter().position(|m| m.0 == source);
                             let i = i.context("Select a warp marker")?;
                             let step = vec![(vec![k], Op::Warp(vec![Edit::Remove(i)]))];
-                            self.events_run(step, "Stretching", "Marker removed".into())
+                            self.events_run(step, "Stretching", "Marker removed")
                         }
                         false => self.events_pin(&s, at, Some((k, source))),
                     };
@@ -427,7 +427,7 @@ impl Studio {
                 }
                 None if twice => {
                     let step = vec![(vec![k], Op::Onsets(Mark::Add(grab.at as u64)))];
-                    self.events_run(step, "Listening", "Onset added".into())?;
+                    self.events_run(step, "Listening", "Onset added")?;
                     return Ok(None);
                 }
                 None => {
@@ -438,7 +438,7 @@ impl Studio {
             Zone::Body(_) if twice => {
                 let at = self.events_snap(s, grab.at).max(0) as u64;
                 let op = Op::Split(vec![at], self.events_auto());
-                self.events_run(vec![(vec![k], op)], "Splitting", "Event split".into())?;
+                self.events_run(vec![(vec![k], op)], "Splitting", "Event split")?;
                 return Ok(None);
             }
             Zone::Body(_) if m.ctrl && m.alt => Hold::Slide,
@@ -543,7 +543,7 @@ impl Studio {
         let to = e.start as f64 + Warp::of(e)?.time_of(source as f64).round();
         let edit = Edit::Pin(source, (s.zero() + to as i64).max(0) as u64);
         self.events.picks = vec![k];
-        let done = "Marker added   •   Drag it to stretch".to_string();
+        let done = say("Marker added   •   Drag it to stretch").to_string();
         self.events_run(vec![(vec![k], Op::Warp(vec![edit]))], "Stretching", done)
     }
 
@@ -564,7 +564,7 @@ impl Studio {
                     d.changed |= touched;
                 }
             }
-            Err(e) => self.status = format!("{e:#}"),
+            Err(e) => self.status = said!("{e:#}", e),
         }
         true
     }
@@ -617,7 +617,7 @@ impl Studio {
                 all.extend(&picks);
                 all.sort_unstable();
                 all.dedup();
-                self.status = format!("{} events chosen", all.len());
+                self.status = said!("{all} events chosen", all = all.len());
                 self.events.picks = all;
                 return Ok(false);
             }
@@ -639,7 +639,7 @@ impl Studio {
                 // The sound follows the hand.
                 self.events_live(base, &vec![(picks, Op::Slide(-by.round() as i64))])?;
                 let ms = by * 1000. / RATE as f64;
-                self.status = format!("The audio moved {ms:+.0} ms inside its events");
+                self.status = said!("The audio moved {ms:+.0} ms inside its events", ms);
             }
             Hold::Gain => {
                 self.events_dial(Dial::Gain, base, dy / if fine { 20. } else { 4. })?;
@@ -658,7 +658,7 @@ impl Studio {
                 self.events_live(base, &vec![(picks, Op::Fade { out, len, shape })])?;
                 let side = if out { "out" } else { "in" };
                 let len = len.min(e.len) * 1000 / RATE as u64;
-                self.status = format!("Fade {side} {len} ms   •   {}", shape.name());
+                self.status = said!("Fade {side} {len} ms   •   {shape}", side, len, shape = shape.name());
             }
             Hold::Stretch(left) => {
                 let e = one()?;
@@ -673,7 +673,7 @@ impl Studio {
                 self.events.ghost = Some((a, b));
                 self.events.later = Some((vec![(picks, Op::Stretch { left, by })], "Stretching"));
                 let speed = e.len as f64 * 100. / (b - a).max(1) as f64;
-                self.status = format!("Stretched to {speed:.1}% of its speed, the rest stays");
+                self.status = said!("Stretched to {speed:.1}% of its speed, the rest stays", speed);
             }
             Hold::Point(i) => {
                 let v = g.stage.value(y);
@@ -682,7 +682,7 @@ impl Studio {
                 let i = self.events.point.unwrap_or(i);
                 let now = self.events_scene()?;
                 let points = self.events_with(&now, g.event, at, Some((Some(i), v)))?;
-                self.status = format!("{} {}", self.events.lane.name(), self.events.lane.text(v));
+                self.status = said!("{lane} {text}", lane = self.events.lane.name(), text = self.events.lane.text(v));
                 self.events_draw(g.event, points)?;
             }
             Hold::Mark(from) => {
@@ -690,7 +690,7 @@ impl Studio {
                 self.events.mark = Some(to);
                 let op = Op::Onsets(Mark::Move(from, to));
                 self.events.later = Some((vec![(vec![g.event], op)], "Listening"));
-                self.status = "Onset moved".into();
+                self.status = say("Onset moved").into();
             }
             Hold::Pin(source) => {
                 let to = self.events_snap(&s, at);
@@ -698,7 +698,7 @@ impl Studio {
                 let edit = Edit::Pin(source, (s.zero() + to).max(0) as u64);
                 let op = Op::Warp(vec![edit]);
                 self.events.later = Some((vec![(vec![g.event], op)], "Stretching"));
-                self.status = "Marker moved".into();
+                self.status = say("Marker moved").into();
             }
         }
         Ok(true)

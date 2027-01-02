@@ -1971,8 +1971,8 @@ impl Vst3 {
             };
             ensure!(
                 (p.v().setup)(p.0, &mut setup) == OK,
-                "The plugin cannot run at {}",
-                wanted.rate.name()
+                "The plugin cannot run at {rate}",
+                rate = wanted.rate.name()
             );
             for (direction, list) in buses.iter().enumerate() {
                 // The main bus, and whichever of the others is connected.
@@ -2531,7 +2531,7 @@ impl Vst3 {
                     let code = unsafe { (u.v().program)(u.0, id, i, name.as_mut_ptr()) };
                     let name = match wide(&name) {
                         text if code == OK && !text.is_empty() => text,
-                        _ => format!("Program {}", i + 1),
+                        _ => told!("Program {what}", what = i + 1),
                     };
                     let value = i as f64 / param.steps as f64;
                     out.push(presets::Preset {

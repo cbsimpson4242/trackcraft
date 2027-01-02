@@ -415,7 +415,7 @@ impl Session {
             let old = t.content(p)?;
             let mut next = old.clone();
             next.bars = to(old.ticks()).div_ceil(BAR).max(1);
-            ensure!(next.bars <= MAX_BARS, "A clip holds {MAX_BARS} bars");
+            ensure!(next.bars <= MAX_BARS, "A clip holds {MAX_BARS} bars", MAX_BARS);
             for n in &mut next.notes {
                 (n.tick, n.len) = (to(n.tick), to(n.len).max(1));
             }
@@ -605,8 +605,8 @@ impl Session {
             let rounds = Path::of(&t.sequence()?, t.lane.swing, c).rounds();
             ensure!(
                 rounds <= MAX_ROUNDS as f64,
-                "A clip can repeat up to {MAX_ROUNDS} times. Choose a longer loop or a shorter clip"
-            );
+                "A clip can repeat up to {MAX_ROUNDS} times. Choose a longer loop or a shorter clip",
+                MAX_ROUNDS);
         }
         Ok(())
     }
@@ -897,7 +897,7 @@ impl Session {
             }
             out.push(start);
         }
-        bail!("Up to {MAX_COPIES} copies at once")
+        bail!("Up to {MAX_COPIES} copies at once", MAX_COPIES)
     }
     fn trim_ends(&mut self, clips: Picks, until: u64) {
         for &(i, j) in clips {

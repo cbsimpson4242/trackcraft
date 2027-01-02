@@ -156,7 +156,7 @@ fn grid_keys(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
     d.poly(&[(mx + 5., cy - 4.), (mx + 5., cy + 4.), (mx, cy)], ink);
     // The value itself turns to the next division.
     let at = x + arrow + 1.;
-    let name = fit(d, &v.studio.snap_name(), 11., wide - 6.);
+    let name = fit(d, v.studio.snap_name(), 11., wide - 6.);
     let ink = small(d, v, command("snap.division"), (at, y, wide, h), false);
     d.center(
         at + wide / 2.,
@@ -445,8 +445,8 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) -> f
     button(d, v, Action::Snap, x, cy, wide, kh, "", v.snap, true);
     let x = grid_keys(d, v, x + wide + 1., cy, kh) + GAP + 4.;
     let said = match v.studio.tool_of(editor) {
-        Some(tool) => format!("{}   •   {}", tool.name(), hint(editor, tool)),
-        None => "A note tool of its own is in hand".into(),
+        Some(tool) => told!("{tool}   •   {hint}", tool = tool.name(), hint = hint(editor, tool)),
+        None => say("A note tool of its own is in hand").into(),
     };
     let said = fit(d, &said, 11., w - x - 14.);
     d.text(x, y + bar_h() / 2., 11., &said, MID);

@@ -41,7 +41,7 @@ impl Studio {
                 self.envelope.mode = 0;
                 (self.now.track, self.now.clip) = (first, 0);
             }
-            self.status = format!("{} selected", count(tracks.len(), "track"));
+            self.status = said!("{count} selected", count = count(tracks.len(), "track"));
         }
         let a = &mut self.arrange;
         a.on = On::Tracks;
@@ -53,7 +53,7 @@ impl Studio {
         let Some(f) = self.now.session.folder(id) else {
             return;
         };
-        self.status = format!("{} selected", f.name);
+        self.status = said!("{name} selected", name = f.name);
         let a = &mut self.arrange;
         a.folder = Some(id);
         a.on = On::Tracks;
@@ -89,7 +89,7 @@ impl Studio {
                     self.arrange.clips.clear();
                     self.arrange.on = On::Tracks;
                     let name = &self.now.session.tracks[i].lane.name;
-                    self.status = format!("Track {} selected   •   {name}", i + 1);
+                    self.status = said!("Track {number} selected   •   {name}", number = i + 1, name);
                 }
                 Row::Folder(k) => self.pick_folder(self.now.session.folders[k].id),
             }
@@ -102,7 +102,7 @@ impl Studio {
                 lanes.dedup();
                 self.now.track = i;
                 self.now.clip = 0;
-                self.status = format!("Time marked on {}", count(lanes.len(), "track"));
+                self.status = said!("Time marked on {count}", count = count(lanes.len(), "track"));
                 self.arrange.mark_on(Some(lanes));
             } else {
                 let mut tracks = self.chosen().0;
@@ -124,7 +124,7 @@ impl Studio {
             self.pick_folder(id);
         }
         self.arrange_refresh();
-        self.status = format!("{name} {}", if on { "folded" } else { "unfolded" });
+        self.status = said!("{name} {what}", name, what = if on { "folded" } else { "unfolded" });
         Ok(())
     }
     /// Fold or unfold the chosen folder, or the one around the chosen track.
@@ -148,14 +148,14 @@ impl Studio {
         all.iter_mut().for_each(|f| f.folded = on);
         self.arrange_refresh();
         let words = if on { "folded" } else { "unfolded" };
-        self.status = format!("All folders {words}");
+        self.status = said!("All folders {words}", words);
         Ok(())
     }
     /// Put the chosen tracks into a new folder. A chosen folder goes into one.
     pub fn group_tracks(&mut self) -> Result<()> {
         let (tracks, folders) = self.chosen();
         let n = self.now.session.folders.len() + 1;
-        let name = format!("Folder {n}");
+        let name = told!("Folder {n}", n);
         let like = self.usual_piece(Kind::Folder).ok().flatten();
         let id = self.arrange_change("Group tracks", |s| match folders.first() {
             Some(inner) => {
@@ -193,7 +193,7 @@ impl Studio {
         })?;
         self.pick_folder(id);
         if self.now.session.folder(id).is_some_and(|f| f.bus == 0) {
-            self.status = "Grouped without a bus, as all buses are in use".into();
+            self.status = say("Grouped without a bus, as all buses are in use").into();
         }
         self.reveal_row(self.focus_row());
         Ok(())
@@ -363,8 +363,8 @@ impl Studio {
         };
         let here = self.now.track;
         let label = match folder {
-            Some(_) => "Move folder".to_string(),
-            None => format!("Move {}", count(tracks.len(), "track")),
+            Some(_) => say("Move folder").to_string(),
+            None => told!("Move {count}", count = count(tracks.len(), "track")),
         };
         let map = self.arrange_change(&label, |s| match folder {
             Some(id) => s.move_folder(id, to),
@@ -375,7 +375,7 @@ impl Studio {
         self.now.clip = 0;
         if folder.is_none() {
             self.pick_tracks(tracks.iter().map(|i| map[*i]).collect());
-            self.status = format!("{label}   •   Ctrl+Z to undo");
+            self.status = said!("{label}   •   Ctrl+Z to undo", label);
         }
         self.reveal_row(self.focus_row());
         Ok(())
@@ -383,7 +383,7 @@ impl Studio {
     /// Move the chosen rows one place up or down, into and out of folders.
     pub fn move_chosen(&mut self, d: i32) -> Result<()> {
         self.editable()?;
-        let to = self.next_place(d).map_err(|why| anyhow::anyhow!(why))?;
+        let to = self.next_place(d).map_err(|why| anyhow!(why))?;
         self.move_rows(self.focus_row(), to)
     }
     /// Where the chosen rows would go, or why they cannot.
@@ -484,13 +484,13 @@ impl Studio {
                     .session
                     .folder(*id)
                     .context("Select a track first")?;
-                format!("folder {} with {}", f.name, count(reached.len(), "track"))
+                told!("folder {name} with {count}", name = f.name, count = count(reached.len(), "track"))
             }
             None if tracks.len() == 1 => self.now.session.tracks[tracks[0]].lane.name.clone(),
             None => count(tracks.len(), "track"),
         };
         let first = reached.first().copied().unwrap_or(0);
-        self.arrange_change(&format!("Delete {what}"), |s| {
+        self.arrange_change(&told!("Delete {what}", what), |s| {
             s.remove_rows(&tracks, &folders)
         })?;
         let left = self.now.session.tracks.len();
@@ -509,8 +509,8 @@ impl Studio {
         let (tracks, folders) = self.chosen();
         let n = self.reached().len();
         let label = match folders.is_empty() {
-            true => format!("Duplicate {}", count(n, "track")),
-            false => "Duplicate folder".into(),
+            true => told!("Duplicate {count}", count = count(n, "track")),
+            false => say("Duplicate folder").into(),
         };
         let folder = folders.first().copied();
         let at = self.arrange_change(&label, |s| s.duplicate_rows(&tracks, folder))?;
@@ -530,15 +530,15 @@ impl Studio {
             self.pick_tracks((at..at + n).collect());
         }
         self.reveal_row(self.focus_row());
-        self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.status = said!("{label}   •   Ctrl+Z to undo", label);
         Ok(())
     }
     pub fn copy_tracks(&mut self) -> Result<()> {
         let (tracks, folders) = self.chosen();
         let lifted = self.now.session.lift_tracks(&tracks, &folders)?;
-        self.status = format!(
-            "{} copied with everything on it",
-            count(lifted.tracks.len(), "track")
+        self.status = said!(
+            "{count} copied with everything on it",
+            count = count(lifted.tracks.len(), "track")
         );
         self.copied_from_here(Copied::Tracks(lifted));
         Ok(())
@@ -546,22 +546,22 @@ impl Studio {
     pub fn paste_copied_tracks(&mut self) -> Result<()> {
         match self.shelf.copied.clone() {
             Some((home, Copied::Tracks(t))) => self.paste_tracks(&t, home == self.key),
-            _ => anyhow::bail!("Copy a track first"),
+            _ => bail!("Copy a track first"),
         }
     }
     /// Below the row with the focus, in the same folder.
     pub(super) fn paste_tracks(&mut self, what: &Tracks, home: bool) -> Result<()> {
         let place = self.below_focus();
         let n = what.tracks.len();
-        let label = format!("Paste {}", count(n, "track"));
+        let label = told!("Paste {count}", count = count(n, "track"));
         let (at, lost) = self.arrange_change(&label, |s| s.drop_tracks(what, place, home))?;
         self.arrange.folder = None;
         (self.now.track, self.now.clip) = (at, 0);
         self.pick_tracks((at..at + n).collect());
         self.reveal_row(Row::Track(at + n - 1));
         self.status = match lost.is_empty() {
-            true => format!("{label}   •   Ctrl+Z to undo"),
-            false => format!("{label}   •   Left behind: {}", lost.join(", ")),
+            true => said!("{label}   •   Ctrl+Z to undo", label),
+            false => said!("{label}   •   Left behind: {lost}", label, lost = lost.join(", ")),
         };
         Ok(())
     }
@@ -570,21 +570,21 @@ impl Studio {
         let t = self.now.session.tracks.get(self.now.track);
         let all = Carried::of(&t.context(commands::NO_TRACKS)?.lane).named(&self.now.session);
         ensure!(all.count() > 0, "This track has no devices");
-        self.status = format!("{} copied", count(all.count(), "device"));
+        self.status = said!("{count} copied", count = count(all.count(), "device"));
         self.copied_from_here(Copied::Devices(Box::new(all)));
         Ok(())
     }
     pub fn paste_copied_devices(&mut self) -> Result<()> {
         match self.shelf.copied.clone() {
             Some((from, Copied::Devices(list))) => self.paste_devices(&list, from == self.key),
-            _ => anyhow::bail!("Copy devices first"),
+            _ => bail!("Copy devices first"),
         }
     }
     /// After the devices that are there.
     pub(super) fn paste_devices(&mut self, new: &Carried, home: bool) -> Result<()> {
         let tracks = self.reached();
         ensure!(!tracks.is_empty(), "Select a track first");
-        let label = format!("Paste {}", count(new.count(), "device"));
+        let label = told!("Paste {count}", count = count(new.count(), "device"));
         let lost = self.arrange_change(&label, |s| {
             if home {
                 let mut lost = vec![];
@@ -598,7 +598,7 @@ impl Studio {
             for i in tracks {
                 let own = new.put(&mut s.tracks[i].lane)?;
                 let ring = s.unring(audio::automation::Owner::Track(i)).into_iter();
-                let ring = ring.map(|n| format!("the source {n}, which would feed back"));
+                let ring = ring.map(|n| told!("the source {n}, which would feed back", n));
                 for text in own.into_iter().chain(ring) {
                     if !lost.contains(&text) {
                         lost.push(text);
@@ -608,7 +608,7 @@ impl Studio {
             Ok(lost)
         })?;
         if !lost.is_empty() {
-            self.status = format!("{label}   •   Left behind: {}", lost.join(", "));
+            self.status = said!("{label}   •   Left behind: {lost}", label, lost = lost.join(", "));
         }
         Ok(())
     }

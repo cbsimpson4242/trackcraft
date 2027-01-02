@@ -4,6 +4,7 @@
 //! One clip is one JSON file with everything in it. It says nothing about the
 //! project or the computer that it is from. Everything that lists, reads or
 //! writes them goes through `Library`.
+use crate::lang::own;
 use super::{bake::Rule, *};
 use std::path::PathBuf;
 
@@ -119,7 +120,7 @@ impl Library {
         out
     }
     pub fn load(&self, name: &str) -> Result<Saved> {
-        let file = File::open(self.path(name)).with_context(|| format!("There is no {name}"))?;
+        let file = File::open(self.path(name)).with_context(|| told!("There is no {name}", name = own(name)))?;
         let saved: Saved = serde_json::from_reader(BufReader::new(file.take(LARGEST)))
             .context("This is not an automation clip")?;
         saved.check()?;

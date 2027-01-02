@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a finished file holds: format, rate, depth, dither and the encoders.
 //! Loudness and peaks are taken from the samples that were delivered.
+use crate::lang::say;
 use super::{super::*, aiff, flac, packed, tags::Tags, Progress, Stage};
 use std::{fmt, io::Seek, io::SeekFrom, io::Write, process::Command, process::Stdio};
 use trackcraft_native::{
@@ -163,7 +164,7 @@ impl Codecs {
     }
     fn ask(program: Option<&Path>) -> Self {
         let Some(program) = program else {
-            return Self(Err("needs FFmpeg, which is not installed".into()));
+            return Self(Err(say("needs FFmpeg, which is not installed").into()));
         };
         let result = Command::new(program)
             .args(["-nostdin", "-hide_banner", "-encoders"])
@@ -176,7 +177,7 @@ impl Codecs {
                 .filter_map(|l| l.split_whitespace().nth(1))
                 .map(String::from)
                 .collect()),
-            _ => Err("needs FFmpeg, but the installed one does not run".into()),
+            _ => Err(say("needs FFmpeg, but the installed one does not run").into()),
         })
     }
     pub fn check(&self, format: Format) -> Result<()> {
@@ -188,9 +189,10 @@ impl Codecs {
             Ok(list) if list.iter().any(|e| e == encoder) => Ok(()),
             Ok(_) => bail!(
                 "The installed FFmpeg has no {name} encoder ({encoder}). Choose WAV or FLAC, \
-                 or install an FFmpeg with {encoder}"
-            ),
-            Err(why) => bail!("{name} {why}. Choose WAV or FLAC, or install FFmpeg"),
+                 or install an FFmpeg with {encoder}",
+                name,
+                encoder),
+            Err(why) => bail!("{name} {why}. Choose WAV or FLAC, or install FFmpeg", name, why),
         }
     }
 }
@@ -356,22 +358,22 @@ impl Spec {
         let f = self.format;
         ensure!(
             f.rates().contains(&self.rate),
-            "{} cannot hold {} kHz",
-            f.name(),
-            f64::from(self.rate) / 1000.
+            "{what} cannot hold {with} kHz",
+            what = f.name(),
+            with = f64::from(self.rate) / 1000.
         );
         if f.lossy() {
             ensure!(
                 f.qualities().contains(&self.quality),
-                "Unsupported {} quality",
-                f.name()
+                "Unsupported {what} quality",
+                what = f.name()
             );
         } else {
             ensure!(
                 f.depths().contains(&self.bits),
-                "{} cannot hold {} bits",
-                f.name(),
-                self.bits
+                "{what} cannot hold {bits} bits",
+                what = f.name(),
+                bits = self.bits
             );
         }
         Ok(())
@@ -382,8 +384,10 @@ impl Spec {
     }
     /// "24-bit", or "32-bit float" where the other kind exists as well.
     pub fn depth_name(&self) -> String {
-        let float = self.bits == 32 && self.float();
-        format!("{}-bit{}", self.bits, if float { " float" } else { "" })
+        match self.bits == 32 && self.float() {
+            true => told!("{bits}-bit float", bits = self.bits),
+            false => told!("{bits}-bit", bits = self.bits),
+        }
     }
 }
 impl fmt::Display for Spec {
@@ -392,11 +396,12 @@ impl fmt::Display for Spec {
         if self.format.lossy() {
             write!(f, "{}", self.format.quality_name(self.quality))?;
         } else {
-            write!(f, "{}-bit", self.bits)?;
+            f.write_str(&told!("{bits}-bit", bits = self.bits))?;
         }
-        write!(f, " {} kHz", f64::from(self.rate) / 1000.)
+        f.write_str(&crate::lang::decimal(format!(" {} kHz", f64::from(self.rate) / 1000.)))
     }
 }
+crate::shows!(Spec, true);
 
 /// What the finished file measures.
 #[derive(Debug, Clone, Copy)]
@@ -449,7 +454,7 @@ impl Printer {
         };
         let sink = match (path, spec.format) {
             (None, f) => {
-                ensure!(!f.packed(), "Measuring {} needs a file", f.name());
+                ensure!(!f.packed(), "Measuring {what} needs a file", what = f.name());
                 Sink::None
             }
             (Some(p), Format::Wav) => Sink::Wav(Wav {
@@ -570,7 +575,7 @@ impl Printer {
 }
 fn sync(out: Out) -> Result<()> {
     out.into_inner()
-        .map_err(|e| anyhow!("Could not finish the file: {e}"))?
+        .map_err(|e| anyhow!("Could not finish the file: {e}", e = e.error()))?
         .sync_all()?;
     Ok(())
 }
@@ -600,8 +605,10 @@ fn measure(path: &Path, spec: Spec, frames: u64, progress: &Progress) -> Result<
     decoder.finish()?;
     ensure!(
         heard.abs_diff(frames) <= u64::from(spec.rate) / 10,
-        "The {} encoder returned {heard} frames instead of {frames}",
-        spec.format.name()
+        "The {format} encoder returned {heard} frames instead of {frames}",
+        format = spec.format.name(),
+        heard,
+        frames
     );
     Ok(level(&mut meter, frames))
 }

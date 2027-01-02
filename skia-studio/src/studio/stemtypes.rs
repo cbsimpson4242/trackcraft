@@ -87,7 +87,7 @@ impl Studio {
     /// Mark what is selected, or take its mark away.
     pub fn stem_mark(&mut self, to: Option<Type>) -> Result<()> {
         let target = self.stem_target().context("Select a track first")?;
-        let name = to.as_ref().map(|t| t.name().to_owned());
+        let name = to.as_ref().map(|t| t.name().to_string());
         self.arrange_change("Stem type", |s| match target {
             Target::Bus(id) => s.set_bus_type(id, to),
             Target::Rows(rows) => {
@@ -96,10 +96,10 @@ impl Studio {
             }
         })?;
         self.status = match (name, self.stem_here()) {
-            (Some(name), _) => format!("Stem type is {name}   •   Ctrl+Z to undo"),
-            (None, None) => "No stem type   •   Ctrl+Z to undo".into(),
+            (Some(name), _) => said!("Stem type is {name}   •   Ctrl+Z to undo", name),
+            (None, None) => say("No stem type   •   Ctrl+Z to undo").into(),
             (None, Some(t)) => {
-                format!("Its stem type is now that of what it is in: {}", t.name())
+                said!("Its stem type is now that of what it is in: {what}", what = t.name())
             }
         };
         Ok(())
@@ -108,7 +108,7 @@ impl Studio {
         ensure!(self.stem_target().is_some(), "Select a track first");
         let now = self
             .stem_own()
-            .map_or(String::new(), |t| t.name().to_owned());
+            .map_or(String::new(), |t| t.name().to_string());
         self.enter(
             entry::What::StemType,
             "Stem type",
@@ -123,9 +123,9 @@ impl Studio {
     /// A mark as the inspector shows it.
     pub(super) fn stem_told(&self, own: &Option<Type>) -> String {
         match (own, self.stem_here().filter(|_| own.is_none())) {
-            (Some(t), _) => t.name().to_owned(),
-            (None, Some(t)) => format!("As outside: {}", t.name()),
-            _ => "None".into(),
+            (Some(t), _) => t.name().to_string(),
+            (None, Some(t)) => told!("As outside: {what}", what = t.name()),
+            _ => say("None").into(),
         }
     }
     /// The next choice for a mark: none, the usual types, and the names that
@@ -167,10 +167,10 @@ impl Studio {
         let name = of.name();
         match what {
             All::Select => {
-                ensure!(!members.tracks.is_empty(), "No track is of the type {name}");
+                ensure!(!members.tracks.is_empty(), "No track is of the type {name}", name = name);
                 let many = members.tracks.len();
                 self.pick_tracks(members.tracks);
-                self.status = format!("{name}   •   {} selected", count(many, "track"));
+                self.status = said!("{name}   •   {count} selected", name, count = count(many, "track"));
                 self.reveal_row(self.focus_row());
             }
             All::Disarm => {
@@ -183,8 +183,8 @@ impl Studio {
                     }
                 }
                 self.status = match n {
-                    0 => format!("{name}   •   No track was armed"),
-                    n => format!("{name}   •   {} no longer armed", count(n, "track")),
+                    0 => said!("{name}   •   No track was armed", name),
+                    n => said!("{name}   •   {count} no longer armed", name, count = count(n, "track")),
                 };
             }
             All::Color => {
@@ -202,7 +202,7 @@ impl Studio {
                     }
                     Ok(())
                 })?;
-                self.status = format!("{name}   •   All in this color   •   Ctrl+Z to undo");
+                self.status = said!("{name}   •   All in this color   •   Ctrl+Z to undo", name);
             }
             All::Solo if self.solo_ends() => return self.stem_solo_only(of, &members),
             All::Solo | All::Mute => {
@@ -213,7 +213,7 @@ impl Studio {
                     (_, true) => "Mute a stem type",
                     _ => "Unmute a stem type",
                 };
-                ensure!(!members.is_empty(), "Nothing is of the type {name}");
+                ensure!(!members.is_empty(), "Nothing is of the type {name}", name);
                 ensure!(!self.capturing(), commands::TAKING);
                 self.release()?;
                 self.levels(words, |s| {
@@ -230,7 +230,7 @@ impl Studio {
                         set(&mut b.mute, &mut b.solo);
                     }
                 })?;
-                self.status = format!("{name}   •   {words}   •   Ctrl+Z to undo");
+                self.status = said!("{name}   •   {words}   •   Ctrl+Z to undo", name, words);
             }
         }
         Ok(())

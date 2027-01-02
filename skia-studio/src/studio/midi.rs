@@ -244,7 +244,7 @@ fn key_name(key: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
-    format!("{}{}", NAMES[key as usize % 12], key as i32 / 12 - 1)
+    told!("{what}{with}", what = NAMES[key as usize % 12], with = key as i32 / 12 - 1)
 }
 fn area(h: Hit) -> Area {
     let Hit { x, y, w, h, .. } = h;
@@ -370,13 +370,13 @@ impl Studio {
         let sampler = inst.filter(|s| s.instrument == Instrument::Sampler);
         let (voice, sound) = match (sampler.and_then(|s| s.sample), inst) {
             (Some(s), _) => ("Root key", key_name(s.root)),
-            (None, Some(s)) if s.instrument == Instrument::Drums => ("Voice", "GM kit".into()),
-            _ => ("Voice", shown(format!("{:?}", own_lane.voice))),
+            (None, Some(s)) if s.instrument == Instrument::Drums => ("Voice", say("GM kit").into()),
+            _ => ("Voice", shown(lang::choice(&own_lane.voice))),
         };
-        let ms = |value: Option<u16>| shown(value.map_or("Auto".into(), |v| format!("{v} ms")));
+        let ms = |value: Option<u16>| shown(value.map_or(say("Auto").into(), |v| told!("{v} ms", v)));
         // Instruments of the collection have pages for their settings.
         let patch = inst.and_then(|s| s.patch.as_deref());
-        let own = |old: Tool, label: &str, value: &dyn Fn(&Patch) -> String| match patch {
+        let own = |old: Tool, label: &'static str, value: &dyn Fn(&Patch) -> String| match patch {
             Some(p) => tool("Instrument", label, value(p), false),
             None => old,
         };
@@ -411,7 +411,7 @@ impl Studio {
             tool(
                 "Notes",
                 "Swing",
-                shown(format!("{}%", lane.swing)),
+                shown(told!("{swing}%", swing = lane.swing)),
                 notes && lane.swing > 0,
             ),
             tool("Notes", "Velocity", m.velocity, false),
@@ -420,10 +420,10 @@ impl Studio {
                 "Instrument",
                 "Instrument",
                 match inst {
-                    Some(Sequence { patch: Some(p), .. }) => p.kind.name().into(),
-                    Some(s) => format!("{:?}", s.instrument),
-                    None if notes => "Synth".into(),
-                    None => "Make sampler".into(),
+                    Some(Sequence { patch: Some(p), .. }) => say(p.kind.name()).into(),
+                    Some(s) => lang::choice(&s.instrument),
+                    None if notes => say("Synth").into(),
+                    None => say("Make sampler").into(),
                 },
                 inst.is_some_and(|s| s.instrument != Instrument::Synth),
             ),
@@ -446,7 +446,7 @@ impl Studio {
                 "MIDI",
                 "MIDI input",
                 port.as_ref()
-                    .map_or("Off".into(), |n| n.chars().take(12).collect::<String>()),
+                    .map_or(say("Off").into(), |n| n.chars().take(12).collect::<String>()),
                 port.is_some(),
             ),
             tool(
@@ -465,9 +465,9 @@ impl Studio {
                 "MIDI",
                 "CC learn",
                 match (m.learning, bound, mapped) {
-                    (true, ..) => "Move a knob".to_string(),
-                    (_, Some(control), _) => format!("{} {control}", target.1),
-                    (_, _, Some((cc, _))) => format!("{} {cc}", target.1),
+                    (true, ..) => say("Move a knob").to_string(),
+                    (_, Some(control), _) => told!("{target} {control}", target = target.1, control),
+                    (_, _, Some((cc, _))) => told!("{target} {cc}", target = target.1, cc),
                     _ => target.1.to_string(),
                 },
                 m.learning,
@@ -477,9 +477,9 @@ impl Studio {
                 "Playing",
                 "Note effects",
                 if effects > 0 {
-                    format!("{effects} on")
+                    told!("{effects} on", effects)
                 } else {
-                    "Open".into()
+                    say("Open").into()
                 },
                 effects > 0,
             ),
@@ -489,7 +489,7 @@ impl Studio {
                 if marked > 0 {
                     roll::plural(marked)
                 } else {
-                    "Open".into()
+                    say("Open").into()
                 },
                 marked > 0,
             ),
@@ -573,7 +573,7 @@ impl Studio {
             tool(
                 "Synth",
                 "Second sine",
-                format!("{}%", own.map_or(0, |s| s.osc_mix)),
+                told!("{amount}%", amount = own.map_or(0, |s| s.osc_mix)),
                 false,
             ),
             tool(
@@ -585,7 +585,7 @@ impl Studio {
             tool(
                 "Synth",
                 "Phase mod",
-                format!("{}%", own.map_or(0, |s| s.fm)),
+                told!("{amount}%", amount = own.map_or(0, |s| s.fm)),
                 false,
             ),
             tool("Synth", "Reset note", "Expression", false),
@@ -706,7 +706,7 @@ impl Studio {
         }
         self.commit(base);
         self.rebuild()?;
-        self.status = status.into();
+        self.status = known(status).show().into_owned().into();
         Ok(())
     }
     /// Change the plain synthesizer or sampler of the chain on show.
@@ -730,7 +730,7 @@ impl Studio {
         let mut seq = before.clone();
         change(&mut seq)?;
         if seq == before {
-            self.status = "Nothing to change".into();
+            self.status = say("Nothing to change").into();
             return Ok(());
         }
         self.sheet_set(status, seq, &[]).map(|_| ())
@@ -752,7 +752,7 @@ impl Studio {
             let (seq, voice, swing) = (t.sequence()?, t.lane.voice, t.lane.swing);
             let old = &self.now.session.tracks[track];
             if (&seq, voice, swing) == (&old.sequence()?, old.lane.voice, old.lane.swing) {
-                self.status = "Nothing to change".into();
+                self.status = say("Nothing to change").into();
                 continue;
             }
             // Edits go to the selected track.
@@ -825,7 +825,7 @@ impl Studio {
         if index == 0 && d < 0 && !self.now.session.tracks.is_empty() {
             self.midi.expression = true;
             self.midi.selected = self.midi.roll.first().unwrap_or(0);
-            self.status = "Note detail • select by event number • one tick is 1/480 beat".into();
+            self.status = say("Note detail • select by event number • one tick is 1/480 beat").into();
             return Ok(());
         }
         if index == 0 {
@@ -836,13 +836,13 @@ impl Studio {
                     Ok(())
                 })?,
                 None => {
-                    self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?
+                    self.add_track(sequence_track(say("Sequence").into(), seq, Voice::Saw, 0, &[])?)?
                 }
             }
             self.midi.last = None;
             self.tab = Tab::Notes;
             self.status =
-                "Sequence added • drag in the grid to write notes • F4 edits settings".into();
+                say("Sequence added • drag in the grid to write notes • F4 edits settings").into();
             return Ok(());
         }
         let lane = &self
@@ -874,12 +874,12 @@ impl Studio {
                 self.midi.grid = cycle(self.midi.grid, GRIDS.len(), 1);
                 self.midi.step = None;
                 self.snap_follow(GRIDS[self.midi.grid].0);
-                self.status = format!("Quantize grid {}", GRIDS[self.midi.grid].1);
+                self.status = said!("Quantize grid {what}", what = GRIDS[self.midi.grid].1);
             }
             4 => {
                 let (grid, name) = GRIDS[self.midi.grid];
                 let meters = self.midi.roll.meters.clone();
-                self.midi_edit(&format!("Notes quantized to {name}"), |s| {
+                self.midi_edit(&told!("Notes quantized to {name}", name), |s| {
                     s.quantize_to(grid, |tick| meters.near(tick.into(), grid) as u32);
                     Ok(())
                 })?
@@ -918,7 +918,7 @@ impl Studio {
                     Ok(())
                 })?,
                 Some(Instrument::Drums) => {
-                    self.status = "The drum kit follows General MIDI keys from C2".into()
+                    self.status = say("The drum kit follows General MIDI keys from C2").into()
                 }
                 _ => {
                     let voice = own.voice;
@@ -958,13 +958,13 @@ impl Studio {
                 self.control_connect()?;
                 self.midi.learning = false;
                 self.control_cancel_learn();
-                self.status = "MIDI input closed".into();
+                self.status = say("MIDI input closed").into();
             }
             12 => self.midi_open()?,
             13 if d < 0 && self.midi.take.is_none() => {
                 if self.midi.monitor {
                     self.midi_silence();
-                    self.status = "MIDI cue off".into();
+                    self.status = say("MIDI cue off").into();
                 } else {
                     self.midi_ready()?;
                     if self.play.is_none() {
@@ -999,9 +999,9 @@ impl Studio {
                 self.midi.learn = None;
                 self.control_cancel_target();
                 self.status = if self.midi.learning {
-                    format!("Move a controller for {}", TARGETS[self.midi.target].1)
+                    said!("Move a controller for {what}", what = TARGETS[self.midi.target].1)
                 } else {
-                    "Controller learning cancelled".into()
+                    say("Controller learning cancelled").into()
                 };
             }
             15 => {
@@ -1015,9 +1015,10 @@ impl Studio {
                 let key = self.now.session.tonal.at(from.map_or(0, |c| c.start));
                 session::write_sequence_in(&path, &seq, zone, key)?;
                 let how = if d < 0 { "MPE" } else { "MIDI" };
-                self.status = format!(
-                    "{how} exported   •   {}",
-                    path.file_name().unwrap_or_default().to_string_lossy()
+                self.status = said!(
+                    "{how} exported   •   {path}",
+                    how,
+                    path = path.file_name().unwrap_or_default().display()
                 );
             }
             16 => self.open_notefx(Page::Devices)?,
@@ -1279,7 +1280,7 @@ impl Studio {
             self.midi.drifted = None;
             self.roll_voice(None, 0);
             self.roll_hover(self.midi.pointer.0, self.midi.pointer.1);
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
             return Ok(());
         }
         // The pointer owns the notes until its drag ends.
@@ -1301,7 +1302,7 @@ impl Studio {
             Key::Feel(roll::Way::Lane(_)) if std::mem::take(&mut self.carried.open) => {
                 self.carried.focus = false;
                 if let Some(says) = self.midi.roll.feel_says() {
-                    self.status = says;
+                    self.status = says.into();
                     return Ok(());
                 }
             }
@@ -1340,13 +1341,13 @@ impl Studio {
                 self.midi.step = None;
                 self.midi.roll.grid = GRIDS[self.midi.grid].0;
                 self.snap_follow(GRIDS[self.midi.grid].0);
-                self.status = format!("Grid {}", GRIDS[self.midi.grid].1);
+                self.status = said!("Grid {what}", what = GRIDS[self.midi.grid].1);
             }
             Key::Locate => {
                 let tick = self.midi.roll.cursor.0;
                 self.roll_locate(tick as f64)?;
                 self.roll_resume()?;
-                self.status = format!("Playhead at {}", self.midi.roll.meters.place(tick));
+                self.status = said!("Playhead at {place}", place = self.midi.roll.meters.place(tick));
             }
             Key::Audition => {
                 self.midi.roll.audition ^= true;
@@ -1367,20 +1368,20 @@ impl Studio {
                 .into();
             }
             Key::Copy => {
-                self.status = format!("Copied {}", roll::plural(self.midi.roll.clipboard()))
+                self.status = said!("Copied {what}", what = roll::plural(self.midi.roll.clipboard()))
             }
-            Key::All | Key::Escape => self.status = format!("{} selected", roll::plural(count)),
+            Key::All | Key::Escape => self.status = said!("{what} selected", what = roll::plural(count)),
             Key::Feel(_) => {
                 let hidden = "Expression lane hidden   •   K shows it again";
                 let says = self.midi.roll.feel_says();
-                self.status = says.unwrap_or_else(|| hidden.into());
+                self.status = says.unwrap_or_else(|| hidden.into()).into();
             }
             Key::Cursor(..)
             | Key::Extend(..)
             | Key::Edge(_)
             | Key::Pick(_)
             | Key::Join(_)
-            | Key::Toggle => self.status = self.roll_says(),
+            | Key::Toggle => self.status = self.roll_says().into(),
             Key::Desk(act, d) => self.desk_done(act, d),
             _ => {}
         }
@@ -1406,23 +1407,23 @@ impl Studio {
         let roll = &self.midi.roll;
         let (tick, key) = roll.cursor;
         let name = roll.row_name(key, tick);
-        let mut out = format!("{name} at {}", roll.meters.place(tick));
+        let mut out = told!("{name} at {place}", name, place = roll.meters.place(tick));
         let here = roll
             .notes()
             .binary_search_by(|n| (n.tick, n.key).cmp(&roll.cursor));
         if let Ok(i) = here {
             let n = roll.notes()[i];
             let steps = n.len as f64 / STEP as f64;
-            out += &format!(
-                "   •   Length {}/16   •   Velocity {}",
-                (steps * 100.).round() / 100.,
-                n.velocity
+            out += &told!(
+                "   •   Length {what}/16   •   Velocity {velocity}",
+                what = (steps * 100.).round() / 100.,
+                velocity = n.velocity
             );
             if !n.ops.is_default() {
-                out += &format!("   •   {}", n.ops.summary());
+                out += &told!("   •   {summary}", summary = n.ops.summary());
             }
         }
-        out + &format!("   •   {} selected", roll.count())
+        out + &told!("   •   {count} selected", count = roll.count())
     }
     /// Move the playhead to a tick of the open clip, in its first round.
     fn roll_locate(&mut self, tick: f64) -> Result<()> {
@@ -1476,7 +1477,7 @@ impl Studio {
         };
         self.midi.roll.cursor.0 = tick as u32;
         if let Err(e) = self.roll_locate(tick) {
-            self.status = e.to_string();
+            self.status = e.to_string().into();
         }
     }
     /// Continue playback from a playhead that was moved.
@@ -1637,7 +1638,7 @@ impl Studio {
         };
         cue.turn(&s.globals);
         cue.voice(track, s.master).unwrap_or_else(|e| {
-            self.status = format!("Plain tone   •   {e:#}");
+            self.status = said!("Plain tone   •   {e:#}", e);
             false
         })
     }
@@ -1658,7 +1659,7 @@ impl Studio {
                 Err(e) => {
                     self.midi.roll.audition = false;
                     self.midi.until = None;
-                    self.status = format!("Note preview off   •   {e}");
+                    self.status = said!("Note preview off   •   {e}", e);
                     return;
                 }
             }
@@ -1685,7 +1686,7 @@ impl Studio {
         });
         for message in off.into_iter().chain(on) {
             if let Err(e) = cue.send(message) {
-                self.status = e.to_string();
+                self.status = e.to_string().into();
             }
         }
     }
@@ -1720,7 +1721,7 @@ impl Studio {
             return Ok(());
         }
         let key = self.key_text("keys.piano");
-        port.with_context(|| format!("Nothing plays notes yet. {key} plays with the letters"))
+        port.with_context(|| told!("Nothing plays notes yet. {key} plays with the letters", key))
     }
     #[cfg(test)]
     pub(super) fn set_midi_input(&mut self, input: MidiInput) {
@@ -1747,7 +1748,7 @@ impl Studio {
             self.midi.gesture = Some((self.now.id, Target::Master));
         }
         self.update_mix();
-        self.status = format!("Master   •   {:.0}%", self.now.session.master * 100.);
+        self.status = said!("Master   •   {master:.0}%", master = self.now.session.master * 100.);
         Ok(())
     }
     // Open the first port, or the one after the current port.
@@ -1779,9 +1780,9 @@ impl Studio {
         self.control_store();
         self.control_connect()?;
         if let Some(why) = self.control.ports.trouble(&next.id) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why = known(why));
         }
-        self.status = format!("MIDI input {} is ready", next.name);
+        self.status = said!("MIDI input {name} is ready", name = next.name);
         Ok(())
     }
 
@@ -1852,7 +1853,7 @@ impl Studio {
         let now = take.tick(Instant::now());
         let notes = take.recorder.finish(now);
         if notes.is_empty() {
-            self.status = "No MIDI notes received".into();
+            self.status = say("No MIDI notes received").into();
             return Ok(());
         }
         let limit = MAX_BARS * BAR;
@@ -1871,14 +1872,14 @@ impl Studio {
             if let Ok(Some(like)) = a.usual_piece(Kind::Instrument) {
                 return a.add_usual(Kind::Instrument, &like, |t| {
                     *t = t.playing(seq)?;
-                    t.lane.name = "MIDI take".into();
+                    t.lane.name = say("MIDI take").into();
                     let clip = &mut t.lane.clips[0];
                     ensure!(start + clip.len <= MAX_FRAMES, "Take exceeds the timeline");
                     clip.start = start;
                     Ok(())
                 });
             }
-            let mut t = sequence_track("MIDI take".into(), seq, Voice::Saw, 0, &[])?;
+            let mut t = sequence_track(say("MIDI take").into(), seq, Voice::Saw, 0, &[])?;
             let clip = &mut t.lane.clips[0];
             ensure!(start + clip.len <= MAX_FRAMES, "Take exceeds the timeline");
             clip.start = start;
@@ -1888,11 +1889,11 @@ impl Studio {
             // Never lose a performance to a render or session limit.
             let path = output_path("mid")?;
             write_sequence_as(&path, &seq, None)?;
-            return Err(e.context(format!("Take kept at {}", path.display())));
+            return Err(e.context(told!("Take kept at {path}", path = path.display())));
         }
         self.midi.last = None;
         playback.context("MIDI take retained despite playback error")?;
-        self.status = format!("Recorded {count} MIDI notes on a new track");
+        self.status = said!("Recorded {count} MIDI notes on a new track", count);
         Ok(())
     }
 
@@ -1927,10 +1928,10 @@ impl Studio {
                 if let Target::Param { param, .. } = &target {
                     self.unmap(owner, param);
                 }
-                self.status = format!("No controller moves {name}");
+                self.status = said!("No controller moves {name}", name);
             } else {
                 self.control_cancel_learn();
-                self.status = "Controller learning cancelled".into();
+                self.status = say("Controller learning cancelled").into();
             }
             return Ok(());
         }
@@ -1947,7 +1948,7 @@ impl Studio {
             self.control_learn_goal(goal, name.clone())?;
         }
         self.midi.learning = true;
-        self.status = format!("Move a controller for {name}");
+        self.status = said!("Move a controller for {name}", name);
         self.midi.learn = Some((target, name));
         Ok(())
     }
@@ -1980,12 +1981,12 @@ impl Studio {
         let target = Target::of(owner, param.clone());
         let now = self.midi.learn.as_ref();
         if self.midi.learning && now.is_some_and(|l| l.0 == target) {
-            return ("Move a knob".into(), true);
+            return (say("Move a knob").into(), true);
         }
         let cc = self.midi.map.iter().find(|m| m.1 == target);
-        let cc = cc.map(|m| format!("CC {}", m.0));
+        let cc = cc.map(|m| told!("CC {what}", what = m.0));
         let text = self.mapped_text(owner, param).or(cc);
-        (text.unwrap_or("Learn".into()), false)
+        (text.unwrap_or(say("Learn").into()), false)
     }
     #[cfg(test)]
     pub(super) fn midi_learned_for_test(&mut self, cc: u8, owner: Owner, param: Param) {
@@ -2009,7 +2010,7 @@ impl Studio {
         }
         let tools = self.midi_tools();
         let t = tools.get(i)?;
-        Some(Param::Instrument(match (t.group, t.label.as_str()) {
+        Some(Param::Instrument(match (t.group, &*t.label) {
             ("Instrument", "Attack") => Tone::Attack,
             ("Instrument", "Release") => Tone::Release,
             ("Synth", "Second sine") => Tone::SecondSine,
@@ -2039,7 +2040,7 @@ impl Studio {
     /// A learned controller sets a parameter outside of writing.
     fn midi_param_moved(&mut self, target: Target, x: f32) -> Result<()> {
         let Some((owner, param, v)) = self.aimed(&target, x) else {
-            self.status = "This controller's parameter is not on the selected track".into();
+            self.status = say("This controller's parameter is not on the selected track").into();
             return Ok(());
         };
         self.param_moved(owner, param, v)
@@ -2057,7 +2058,7 @@ impl Studio {
             let setting = &mut self.midi.setting;
             setting.retain(|s| (s.0, &s.1) != (i, &param));
             if let Some(info) = auto::info(&self.now.session, owner, &param) {
-                self.status = format!("{}   •   {}", info.label(), info.scale.show(v));
+                self.status = said!("{info}   •   {show}", info = info.label(), show = info.scale.show(v));
             }
             setting.push((i, param, v));
             self.midi.rebuild_at = Some(Instant::now() + REST);
@@ -2074,7 +2075,7 @@ impl Studio {
             self.midi.moved = gesture.map(|g| (self.now.id, g.1, g.2));
         }
         if let Some(i) = auto::info(&self.now.session, owner, &param) {
-            self.status = format!("{}   •   {}", i.label(), i.scale.show(v));
+            self.status = said!("{what}   •   {show}", what = i.label(), show = i.scale.show(v));
         }
         self.hosted_stand(owner, &param);
         let curved = auto::points(&self.now.session, owner, &param).is_some();
@@ -2192,7 +2193,7 @@ impl Studio {
             self.midi.map.retain(|m| m.0 != control && m.1 != target);
             self.midi.map.push((control, target));
             self.midi.learning = false;
-            self.status = format!("Controller {control} now moves {name}");
+            self.status = said!("Controller {control} now moves {name}", control, name);
             return Ok(());
         }
         let found = self.midi.map.iter().find(|m| m.0 == control);
@@ -2231,7 +2232,7 @@ impl Studio {
             Target::Master => s.master = x as f32,
             Target::Cutoff => {
                 let Some(d) = lane.chain.iter_mut().find(|d| d.fx == Fx::Filter) else {
-                    self.status = "Add a filter to use the cutoff controller".into();
+                    self.status = say("Add a filter to use the cutoff controller").into();
                     return Ok(());
                 };
                 d.amount = (30. * (20000f64 / 30.).xpowf(x)).clamp(30., 20000.);
@@ -2288,7 +2289,7 @@ impl Studio {
                 Ok(c) => self.midi.idle_cue = Some(c),
                 Err(e) => {
                     self.midi.monitor = false;
-                    self.status = format!("MIDI cue stopped • {e}");
+                    self.status = said!("MIDI cue stopped • {e}", e);
                 }
             }
         }
@@ -2330,7 +2331,7 @@ impl Studio {
             let message = self.live_correct(take.unwrap_or(self.cursor), raw);
             if mine {
                 if let Err(e) = self.live_note(message) {
-                    self.status = format!("{e:#}");
+                    self.status = said!("{e:#}", e);
                 }
             }
             if self.live.running {
@@ -2355,7 +2356,7 @@ impl Studio {
                     .or(self.midi.idle_cue.as_mut())
                 {
                     if let Err(e) = cue.play(message) {
-                        self.status = e.to_string();
+                        self.status = e.to_string().into();
                     }
                 }
             }

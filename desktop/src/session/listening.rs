@@ -2,6 +2,7 @@
 //! Who in a project listens to whom: the keys of channels, devices with a
 //! source of their own, side inputs of plug-ins, modules of patches and
 //! modulators, all in one list.
+use crate::lang::say;
 use super::{
     hosted::{Seat, Spot},
     rig::Way,
@@ -244,25 +245,25 @@ impl Session {
     /// What somebody calls a listener: its channel, and what it is there.
     pub fn listener_name(&self, who: Who) -> String {
         let on = match who.owner().host() {
-            Owner::PROJECT => "Master".to_string(),
+            Owner::PROJECT => say("Master").to_string(),
             Owner::Slot(..) => String::new(),
             Owner::Bus(id) => self.routing.bus(id).map_or(String::new(), |b| b.name.clone()),
             Owner::Track(i) | Owner::Clip(i, _) => {
                 (self.tracks.get(i)).map_or(String::new(), |t| t.lane.name.clone())
             }
         };
-        format!("{on}: {}", self.listener_title(who))
+        told!("{on}: {title}", on, title = self.listener_title(who))
     }
     pub fn listener_title(&self, who: Who) -> String {
         let title = match who {
-            Who::Channel(_) => Some("Key of the channel".to_string()),
+            Who::Channel(_) => Some(say("Key of the channel").to_string()),
             Who::Device(owner, way, id) => module(self, owner, way, id).map(|m| m.title()),
             Who::Side(seat, at) => self
                 .plugin(seat)
                 .map(|p| format!("{}, {}", p.name(), p.side_name(at))),
             Who::Module(track, way, id) => (self.tracks.get(track))
                 .and_then(|t| t.lane.within(way.path()))
-                .and_then(|l| Some(format!("Patch: {}", l.modular.node(id)?.title()))),
+                .and_then(|l| Some(told!("Patch: {modular}", modular = l.modular.node(id)?.title()))),
             Who::Modulator(owner, way, id) => {
                 modulation::all_in(self, owner, way).map(|m| m.title(id))
             }

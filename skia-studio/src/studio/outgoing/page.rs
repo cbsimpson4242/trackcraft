@@ -60,14 +60,14 @@ pub(super) type Counting = JoinHandle<(Option<usize>, (usize, u64))>;
 /// Bytes in a few letters.
 fn size(bytes: u64) -> String {
     match bytes {
-        0..1_000_000 => format!("{} kB", bytes.div_ceil(1_000)),
-        1_000_000..1_000_000_000 => format!("{:.0} MB", bytes as f64 / 1e6),
-        _ => format!("{:.1} GB", bytes as f64 / 1e9),
+        0..1_000_000 => told!("{size} kB", size = bytes.div_ceil(1_000)),
+        1_000_000..1_000_000_000 => told!("{what:.0} MB", what = bytes as f64 / 1e6),
+        _ => told!("{what:.1} GB", what = bytes as f64 / 1e9),
     }
 }
 fn limit(mb: u32) -> String {
     match mb {
-        0 => "None".into(),
+        0 => say("None").into(),
         mb => size(u64::from(mb) * 1_000_000),
     }
 }
@@ -126,13 +126,13 @@ impl Studio {
         }
         let (a, b) = self.loop_out();
         let from = self.now.session.position(a);
-        Some(format!("{from} to {}", self.now.session.position(b)))
+        Some(told!("{from} to {position}", from, position = self.now.session.position(b)))
     }
     pub(in crate::studio) fn outgoing_tools(&self) -> Vec<Tool> {
         let w = self.wishes();
         let mut all = vec![];
         for row in Row::FIRST {
-            let value = self.row_value(row).unwrap_or("None".into());
+            let value = self.row_value(row).unwrap_or(say("None").into());
             all.push(tool(HERE, row.name(), value, false));
         }
         let sound = if w.printed { "Printed" } else { "As recorded" };
@@ -142,24 +142,24 @@ impl Studio {
             text => text,
         };
         let there = match self.out.count {
-            None => "Not counted".into(),
-            Some((0, _)) => "Empty".into(),
-            Some((n, bytes)) => format!("{}, {}", count(n, "file"), size(bytes)),
+            None => say("Not counted").into(),
+            Some((0, _)) => say("Empty").into(),
+            Some((n, bytes)) => told!("{count}, {size}", count = count(n, "file"), size = size(bytes)),
         };
         let writes = self
             .out
             .job
             .as_ref()
-            .map(|j| format!("{}%", j.percent().min(100)));
+            .map(|j| told!("{percent}%", percent = j.percent().min(100)));
         let sure = self.out.sure.is_some_and(|t| t.elapsed() < SURE);
         all.extend([
             tool(HOW, "Audio", sound, w.printed),
             tool(HOW, "Notes", notes, w.effects),
-            tool(HOW, "Names", names, false),
+            tool(HOW, "Names", known(names), false),
             tool(
                 HOW,
                 "Cancel",
-                writes.unwrap_or("Idle".into()),
+                writes.unwrap_or(say("Idle").into()),
                 self.out.busy(),
             ),
             tool(PLACE, "Open folder", there, false),
@@ -169,7 +169,7 @@ impl Studio {
         ]);
         let made = self.out.made.iter().map(|f| {
             let dir = f.parent().map_or(String::new(), saving::short);
-            tool(MADE_HERE, &saving::short(f), dir, false)
+            tool(MADE_HERE, saving::short(f), dir, false)
         });
         all.extend(made);
         all
@@ -223,8 +223,8 @@ impl Studio {
         let most = LIMITS[next as usize];
         self.wish_out(|w| w.limit = most);
         self.status = match most {
-            0 => "Files that went out stay until the folder is emptied".into(),
-            mb => format!("Beyond {} the oldest files are deleted", limit(mb)),
+            0 => say("Files that went out stay until the folder is emptied").into(),
+            mb => said!("Beyond {limit} the oldest files are deleted", limit = limit(mb)),
         };
     }
     pub(in crate::studio) fn out_names_ask(&mut self) {
@@ -245,8 +245,8 @@ impl Studio {
         let own = if text == USUAL { "" } else { text }.to_string();
         self.wish_out(|w| w.names = own);
         self.status = match text {
-            "" => format!("Files are called {USUAL}"),
-            text => format!("Files are called {text}"),
+            "" => said!("Files are called {USUAL}", USUAL),
+            text => said!("Files are called {text}", text = lang::own(text)),
         };
         Ok(())
     }
@@ -287,10 +287,10 @@ impl Studio {
         self.out.count = Some(sum);
         self.status = match (gone, sum.0) {
             (None, _) => return,
-            (Some(n), 0) => format!("Deleted {}", count(n, "file")),
+            (Some(n), 0) => said!("Deleted {count}", count = count(n, "file")),
             (Some(n), left) => {
                 let left = count(left, "file");
-                format!("Deleted {}. {left} could not be deleted", count(n, "file"))
+                said!("Deleted {count}. {left} could not be deleted", count = count(n, "file"), left)
             }
         };
     }
@@ -302,12 +302,12 @@ impl Studio {
         );
         if self.out.sure.take().is_none_or(|t| t.elapsed() > SURE) {
             self.out.sure = Some(Instant::now());
-            self.status = "This deletes all files that were dragged out, also those that other programs still use. Again to do it".into();
+            self.status = say("This deletes all files that were dragged out, also those that other programs still use. Again to do it").into();
             return Ok(());
         }
         self.out.lent = Default::default();
         self.out_count(true);
-        self.status = "Emptying the folder".into();
+        self.status = say("Emptying the folder").into();
         Ok(())
     }
 
@@ -337,8 +337,8 @@ impl Studio {
             p.begun = true;
             let tool = p.tool;
             self.status = match self.row_out(tool).map(|row| self.row_freight(row)) {
-                Some(Err(e)) => format!("{e:#}"),
-                _ => "Drag it out of the window to another program".into(),
+                Some(Err(e)) => said!("{e:#}", e),
+                _ => say("Drag it out of the window to another program").into(),
             };
         }
         true

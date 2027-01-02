@@ -3,7 +3,7 @@
 //! step, and cuts at many places of many tracks at once. What they do with
 //! marked time is in `ranges/time.rs`.
 use super::{tempo, Section, Session, Track, MAX_FRAMES};
-use anyhow::{ensure, Result};
+use anyhow::Result;
 
 #[path = "ranges/curves.rs"]
 pub mod curves;
@@ -162,8 +162,8 @@ impl Session {
     ) -> Result<(Vec<(usize, usize)>, usize)> {
         ensure!(
             times.len() <= MOST_CUTS,
-            "Up to {MOST_CUTS} cuts at once. Choose a coarser grid"
-        );
+            "Up to {MOST_CUTS} cuts at once. Choose a coarser grid",
+            MOST_CUTS);
         let mut cut = 0;
         // Frames of the clips that were cut, which their parts lie in.
         let mut whole: Vec<(usize, u64, u64)> = vec![];

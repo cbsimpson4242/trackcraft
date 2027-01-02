@@ -13,7 +13,9 @@ mod line;
 #[path = "windows_shared_tests.rs"]
 mod shared;
 #[path = "windows_small_tests.rs"]
-mod small;
+pub mod small;
+#[path = "windows_words_tests.rs"]
+mod words;
 #[path = "windows_sharp_tests.rs"]
 mod sharp;
 #[path = "pins_windows_tests.rs"]

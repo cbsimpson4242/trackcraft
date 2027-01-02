@@ -61,7 +61,7 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Sync",
             "Touch, pen",
         ];
-        if elsewhere.contains(&label.as_str()) {
+        if elsewhere.contains(&label.as_ref()) {
             continue;
         }
         let was = value(&mut a, &label);
@@ -197,7 +197,7 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         look(&mut a, size);
         let seen = audit::end();
         for t in &a.panel.tools {
-            for text in [t.label.as_str(), t.value.as_str()] {
+            for text in [t.label.as_ref(), t.value.as_str()] {
                 let there = text.is_empty() || seen.iter().any(|s| s.0 == text);
                 assert!(there, "\"{text}\" is cut at {size:?}");
             }

@@ -36,7 +36,7 @@ impl Studio {
             cell,
         });
         self.status =
-            "Type to find a setting   •   Up and Down choose   •   Enter opens its lane".into();
+            say("Type to find a setting   •   Up and Down choose   •   Enter opens its lane").into();
         Ok(())
     }
     pub(in crate::studio) fn strand_choose_here(&mut self) -> Result<()> {
@@ -52,7 +52,7 @@ impl Studio {
         let inside = matches!(hit, Action::Arrange(Spot::Strand(p)) if own(p));
         let shut = !inside && self.arrange.strands.finder.take().is_some();
         if shut {
-            self.status = "No lane added".into();
+            self.status = say("No lane added").into();
         }
         shut
     }
@@ -74,7 +74,11 @@ impl Studio {
             .flat_map(kinds)
             .filter(|p| !f.used || drawn.contains(p))
             .filter_map(|p| Some((auto::info(s, f.owner, &p)?, p)))
-            .filter(|(i, _)| envelope::matches(&f.filter, &format!("{} {}", i.group, i.name)))
+            .filter(|(i, p)| {
+                // By its name in the language of the program, or the English one.
+                let own = told!("{group} {name}", group = i.group, name = i.name);
+                envelope::matches(&f.filter, &own) || auto::other_name(s, f.owner, p).is_some_and(|n| envelope::matches(&f.filter, &n))
+            })
             .map(|(i, p)| (p, i))
             .collect()
     }
@@ -91,7 +95,7 @@ impl Studio {
                 name: i.name.clone(),
                 fixed: auto::fixed(s, f.owner, p).is_some(),
                 value: match auto::fixed(s, f.owner, p) {
-                    Some(_) => "Cannot move".into(),
+                    Some(_) => say("Cannot move").into(),
                     None => i.scale.show(self.strand_now(f.owner, p)),
                 },
                 used: drawn.contains(p),
@@ -121,7 +125,7 @@ impl Studio {
         match k {
             E::Escape => {
                 self.arrange.strands.finder = None;
-                self.status = "No lane added".into();
+                self.status = say("No lane added").into();
             }
             E::Adjust(_) => {
                 let (param, _) = list
@@ -156,7 +160,7 @@ impl Studio {
                 f.owner = owners[(now as i32 + d).rem_euclid(n) as usize];
                 f.at = 0;
                 let name = self.strand_owner(self.arrange.strands.finder.as_ref().unwrap().owner);
-                self.status = format!("Settings of {name}");
+                self.status = said!("Settings of {name}", name);
             }
             E::Erase => {
                 f.filter.pop();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Values and places as they are spoken. What is on the screen has to be short,
 //! and what is heard has to be words: "1.20 kHz" becomes "1.2 kilohertz".
+use crate::lang::{self, say};
 use crate::session::Session;
 
 /// A unit after a number, for one and for several.
@@ -20,8 +21,15 @@ const UNITS: &[(&str, &str, &str)] = &[
     ("B", "towards B", "towards B"),
 ];
 
+const _: [&str; 20] = crate::texts![
+    "kilohertz", "hertz", "decibel", "decibels", "millisecond", "milliseconds", "second", "seconds",
+    "semitone", "semitones", "cent", "cents", "beat per minute", "beats per minute", "loudness units",
+    "left", "right", "towards A", "towards B", "plus {short}",
+];
+
 /// "1.20" as "1.2", "-3.0" as "-3" and "+0.5" as "plus 0.5".
 fn number(word: &str) -> Option<String> {
+    let word = &*lang::typed(word);
     let bare = word.trim_start_matches(['+', '-']);
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let short = match bare.split_once('.') {
@@ -36,11 +44,12 @@ fn number(word: &str) -> Option<String> {
         None if digits(bare) => bare.to_string(),
         _ => return None,
     };
-    let none = short.bytes().all(|b| matches!(b, b'0' | b'.'));
+    let short = lang::decimal(short);
+    let none = short.bytes().all(|b| matches!(b, b'0' | b'.' | b','));
     Some(match word.as_bytes()[0] {
         _ if none => short,
-        b'+' => format!("plus {short}"),
-        b'-' => format!("-{short}"),
+        b'+' => told!("plus {short}", short),
+        b'-' => told!("-{short}", short),
         _ => short,
     })
 }
@@ -48,8 +57,8 @@ fn number(word: &str) -> Option<String> {
 /// A value in words.
 pub fn value(text: &str) -> String {
     match text.trim() {
-        "C" => return "center".into(),
-        "-inf dB" => return "silent".into(),
+        "C" => return say("center").into(),
+        "-inf dB" => return say("silent").into(),
         _ => {}
     }
     let mut out: Vec<String> = vec![];
@@ -69,16 +78,16 @@ pub fn value(text: &str) -> String {
         };
         let unit = UNITS.iter().find(|u| u.0 == core);
         if let (Some(n), Some((_, one, more))) = (&before, unit) {
-            let single = matches!(n.as_str(), "1" | "-1" | "plus 1");
-            out.push(format!("{}{tail}", if single { one } else { more }));
+            let single = matches!(n.as_str(), "1" | "-1") || *n == told!("plus {short}", short = 1);
+            out.push(told!("{what}{tail}", what = if single { one } else { more }, tail));
             before = None;
             continue;
         }
         let ratio = core.strip_suffix(":1").and_then(number);
         before = number(core);
         out.push(match (&before, ratio) {
-            (_, Some(n)) => format!("{n} to 1{tail}"),
-            (Some(n), _) => format!("{n}{tail}"),
+            (_, Some(n)) => told!("{n} to 1{tail}", n, tail),
+            (Some(n), _) => told!("{n}{tail}", n, tail),
             _ => word.into(),
         });
     }
@@ -111,16 +120,15 @@ pub fn line(text: &str) -> String {
 /// The same for the status line. The keys that turn a control up and down are
 /// shown there with every one of them, and need not be said each time.
 pub fn status(text: &str) -> String {
-    line(
-        text.split("   Enter +   Shift+Enter −")
-            .next()
-            .unwrap_or(text),
-    )
+    let nothing = lang::own("");
+    let keys = told!("{label} • {value}   Enter +   Shift+Enter −", label = nothing, value = nothing);
+    line(text.split(keys.trim_start_matches([' ', '•'])).next().unwrap_or(text))
 }
 
 /// The number that a value begins with, if it is the only one in it.
 pub fn leading(text: &str) -> Option<f64> {
-    let text = text.strip_prefix("plus ").unwrap_or(text);
+    let plus = told!("plus {short}", short = "");
+    let text = lang::typed(text.strip_prefix(&plus).unwrap_or(text));
     let from = text.find(|c: char| c.is_ascii_digit())?;
     if !text[..from].trim_end_matches('-').is_empty() {
         return None;
@@ -139,9 +147,9 @@ pub fn leading(text: &str) -> Option<f64> {
 /// "bar 5", "bar 5 beat 2" or "bar 5 beat 2 part 3".
 pub fn place((bar, beat, part): (u64, u64, u64)) -> String {
     match (beat, part) {
-        (1, 1) => format!("bar {bar}"),
-        (_, 1) => format!("bar {bar} beat {beat}"),
-        _ => format!("bar {bar} beat {beat} part {part}"),
+        (1, 1) => told!("bar {bar}", bar),
+        (_, 1) => told!("bar {bar} beat {beat}", bar, beat),
+        _ => told!("bar {bar} beat {beat} part {part}", bar, beat, part),
     }
 }
 pub fn frame(s: &Session, at: u64) -> String {
@@ -151,9 +159,7 @@ pub fn frame(s: &Session, at: u64) -> String {
     place((next(), next(), next()))
 }
 /// "1 note", "3 notes".
-pub fn count(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-}
+pub use crate::lang::count;
 /// Words with commas between those that say anything.
 pub fn list<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
     let words = words.into_iter().filter(|w| !w.is_empty());
@@ -165,8 +171,8 @@ pub fn key(name: &str) -> String {
     let mut last = ' ';
     for c in name.chars() {
         match c {
-            '#' | '♯' => out += " sharp ",
-            'b' | '♭' if last.is_ascii_uppercase() => out += " flat ",
+            '#' | '♯' => out += say(" sharp "),
+            'b' | '♭' if last.is_ascii_uppercase() => out += say(" flat "),
             c if c.is_ascii_digit() || c == '-' => {
                 if last.is_alphabetic() {
                     out.push(' ');

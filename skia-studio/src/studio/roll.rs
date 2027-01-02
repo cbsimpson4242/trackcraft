@@ -9,7 +9,8 @@ use super::midi::notefx::Change;
 use crate::session::{
     key::Key as ProjectKey, notefx::Lean, Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::{known, say, Context};
+use anyhow::Result;
 
 #[path = "roll/carry.rs"]
 mod carry;
@@ -506,11 +507,7 @@ fn settle(mut all: Vec<(Note, bool)>) -> (Vec<Note>, Vec<bool>) {
     all.into_iter().unzip()
 }
 pub fn plural(n: usize) -> String {
-    if n == 1 {
-        "1 note".into()
-    } else {
-        format!("{n} notes")
-    }
+    crate::lang::count(n, "note")
 }
 
 // ------------------------------------------------------------ contents and view
@@ -1528,7 +1525,7 @@ impl Roll {
             .map(|i| (self.shown(i), self.picked[i]))
             .collect();
         let changed = all.iter().zip(&self.notes).filter(|(a, b)| a.0 != **b);
-        let label = format!("{verb} {}", plural(changed.count()));
+        let label = told!("{verb} {plural}", verb = known(verb), plural = plural(changed.count()));
         self.edit(all, &label)
     }
     fn edit(&self, mut all: Vec<(Note, bool)>, label: &str) -> Edit {
@@ -1649,8 +1646,8 @@ impl Roll {
         let end = block.iter().map(|n| n.tick + n.len).max().unwrap_or(0);
         ensure!(
             at + end <= MAX_BARS * BAR,
-            "The copy would pass the longest sequence of {MAX_BARS} bars"
-        );
+            "The copy would pass the longest sequence of {MAX_BARS} bars",
+            MAX_BARS);
         ensure!(
             self.notes.len() + block.len() <= self.most(),
             "This sequence is full"
@@ -1660,9 +1657,9 @@ impl Roll {
             let tick = n.tick + at;
             (Note { tick, ..*n }, true)
         }));
-        let mut edit = self.edit(all, &format!("{verb} {}", plural(block.len())));
+        let mut edit = self.edit(all, &told!("{verb} {plural}", verb = known(verb), plural = plural(block.len())));
         if edit.bars * BAR > self.ticks {
-            edit.label += &format!("   •   Sequence is now {} bars long", edit.bars);
+            edit.label += &told!("   •   Sequence is now {bars} bars long", bars = edit.bars);
         }
         edit.cursor = (at, block.first().map_or(self.cursor.1, |n| n.key));
         Ok(edit)
@@ -1670,7 +1667,7 @@ impl Roll {
     fn without(&self) -> Edit {
         let keep = |(n, on): (&Note, &bool)| (!on).then_some((*n, false));
         let all = self.notes.iter().zip(&self.picked).filter_map(keep);
-        self.edit(all.collect(), &format!("Deleted {}", plural(self.count())))
+        self.edit(all.collect(), &told!("Deleted {plural}", plural = plural(self.count())))
     }
     /// Delete one note and leave the selection of the others alone.
     pub fn erase(&self, i: usize) -> Edit {
@@ -1753,10 +1750,10 @@ impl Roll {
             (n, *on)
         });
         let what = match ops.summary() {
-            s if s.is_empty() => "Always plays".into(),
+            s if s.is_empty() => say("Always plays").into(),
             s => s,
         };
-        let label = format!("{}   •   {what}", plural(self.count()));
+        let label = told!("{plural}   •   {what}", plural = plural(self.count()), what);
         Ok(self.edit(all.collect(), &label))
     }
     /// Run a command. Held steps build a gesture that `release` finishes.
@@ -1845,7 +1842,7 @@ impl Roll {
                     };
                     (Note { velocity, ..*n }, *on)
                 });
-                let label = format!("Velocity ramp {} to {}", a.velocity, b.velocity);
+                let label = told!("Velocity ramp {velocity} to {velocity2}", velocity = a.velocity, velocity2 = b.velocity);
                 return Ok(Some(self.edit(all.collect(), &label)));
             }
             Key::Delete => {
@@ -1887,7 +1884,7 @@ impl Roll {
                 self.aim()?;
                 self.clipboard = (self.lifted(), self.deck.clone());
                 if k == Key::Cut {
-                    let label = format!("Cut {}", plural(self.count()));
+                    let label = told!("Cut {plural}", plural = plural(self.count()));
                     return Ok(Some(Edit {
                         label,
                         ..self.without()
@@ -1930,7 +1927,7 @@ impl Roll {
                     _ => "Lengths",
                 };
                 let whose = if every { "of all notes " } else { "" };
-                return Ok(Some(self.edit(all, &format!("{what} {whose}quantized"))));
+                return Ok(Some(self.edit(all, &told!("{what} {whose}quantized", what, whose))));
             }
             Key::Tool => self.select = !self.select,
             Key::Help => self.help = !self.help,

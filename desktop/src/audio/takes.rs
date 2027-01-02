@@ -556,8 +556,9 @@ impl Line {
         let shape = rig.input()?;
         ensure!(
             shape.channels >= channels.max(1),
-            "Input {channels} is not there. This device has {}",
-            shape.channels
+            "Input {channels} is not there. This device has {channels2}",
+            channels,
+            channels2 = shape.channels
         );
         let (mut line, ear) = Self::new(shape.rate, shape.channels, own);
         line.plug = Some((rig.hear(ear)?, rig.clone()));
@@ -610,8 +611,9 @@ impl Line {
         let most = most.map_or(0, |m| m + 1);
         ensure!(
             most <= self.channels,
-            "Input {most} is not there. This device has {}",
-            self.channels
+            "Input {most} is not there. This device has {channels}",
+            most,
+            channels = self.channels
         );
         let (pipe, reel) = Reel::start(keep, self.rate, lanes, self.own)?;
         self.swap(TAPE, Some(pipe))?;

@@ -67,7 +67,7 @@ pub(super) fn octaves(d: &mut Draw<'_>, (l, t, w, h): (f32, f32, f32, f32)) {
         let x = d.px(l + each * i as f32);
         d.rect(x, t, 1., h, 0., RAISED);
         if each > 24. || i % 2 == 1 && each > 13. {
-            d.center(x, t + h - 7., 9., &spec.show(i as f32 * 12.), DIM);
+            d.center(x, t + h - 7., 9., spec.show(i as f32 * 12.), DIM);
         }
     }
     d.rect(l, d.py(t + h / 2.), w, 1., 0., RAISED);

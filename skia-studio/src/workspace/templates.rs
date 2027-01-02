@@ -73,13 +73,13 @@ fn usual(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), keys: bool)
         let t = s.usual(k);
         let bw = d.measure("Make plain", 10.) + 16.;
         let (text, ink) = match t.map(|t| (&t.sketch, &t.trouble)) {
-            None => ("Plain".to_string(), DIM),
+            None => (say("Plain").to_string(), DIM),
             Some((None, why)) => (why.clone(), HOT),
             Some((Some(s), _)) => {
-                let first = s.lines.first().map_or("", |l| &l.name);
+                let first = s.lines.first().map_or(String::new(), |l| l.name.clone());
                 let more = s.lines.len().saturating_sub(1);
                 match kind {
-                    Kind::Folder if more > 0 => (format!("{first}, with {more} in it"), TEXT),
+                    Kind::Folder if more > 0 => (told!("{first}, with {more} in it", first, more), TEXT),
                     _ => (first.to_string(), TEXT),
                 }
             }
@@ -120,9 +120,10 @@ fn small(
     k: Key,
     right: f32,
     y: f32,
-    label: &str,
+    label: impl Show,
     can: bool,
 ) -> f32 {
+    let label = &label.said();
     let w = d.measure(label, 11.) + 18.;
     let (x, a) = (d.px(right - w), Action::Stock(Part::Do(k)));
     key(
@@ -143,8 +144,8 @@ fn small(
 fn cards(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32, f32), keys: bool) {
     let s = &v.studio.stock;
     let title = match (s.cards.len(), s.known()) {
-        (n, all) if n == all => format!("Templates   {all}"),
-        (n, all) => format!("Templates   {n} of {all}"),
+        (n, all) if n == all => told!("Templates   {all}", all),
+        (n, all) => told!("Templates   {n} of {all}", n, all),
     };
     d.bold(x, y + 13., 11., &title, TEXT);
     // What can be done with the chosen one, beside the title.
@@ -217,7 +218,7 @@ fn card(
     d.rect(px, py, pw, PICTURE, 2., WELL);
     let room = w - 20.;
     let left = x + 10.;
-    let name = t.map_or("Empty project", |t| &t.name);
+    let name = t.map_or(lang::Name::Word("Empty project"), |t| lang::Name::Own(&t.name));
     match t {
         None => d.center(px + pw / 2., py + PICTURE / 2., 11., "No tracks", DIM),
         Some(t) => match &t.sketch {
@@ -252,7 +253,7 @@ fn card(
     d.text(left, ty + 18., 10., &line, MID);
     let tags = t.map(|t| t.about.tags.join("  ")).unwrap_or_default();
     let (last, ink) = match (begins, tags.is_empty()) {
-        (true, _) => ("New projects start here".to_string(), HOT),
+        (true, _) => (say("New projects start here").to_string(), HOT),
         (_, false) => (tags, DIM),
         _ if told.is_empty() => (String::new(), DIM),
         _ => (counts.unwrap_or_default(), DIM),
@@ -263,12 +264,11 @@ fn card(
 }
 /// How much there is in a project, in few words.
 pub fn counts(s: &Sketch) -> String {
-    let some = |n: usize, one: &str| match n {
+    let some = |n: usize, one: &'static str| match n {
         0 => None,
-        1 => Some(format!("1 {one}")),
         n => Some(match one {
-            "bus" => format!("{n} buses"),
-            _ => format!("{n} {one}s"),
+            "bus" => counted!(n, "{n} bus", "{n} buses"),
+            _ => lang::count(n, one),
         }),
     };
     let mut all: Vec<String> = [
@@ -283,7 +283,7 @@ pub fn counts(s: &Sketch) -> String {
         all.push(length(s.glance.frames));
     }
     match all.is_empty() {
-        true => "No tracks".into(),
+        true => say("No tracks").into(),
         false => all.join("  •  "),
     }
 }
@@ -333,7 +333,7 @@ fn trash_rows(h: f32) -> usize {
 }
 fn trash(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32, f32), keys: bool) {
     let s = &v.studio.stock;
-    let title = format!("Trash   {}", s.gone.len());
+    let title = told!("Trash   {gone}", gone = s.gone.len());
     d.bold(x, y + 13., 11., &title, TEXT);
     if !s.gone.is_empty() {
         small(d, v, Key::Empty, x + w, y, "Empty trash", true);

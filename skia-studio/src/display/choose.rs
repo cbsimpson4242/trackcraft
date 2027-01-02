@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which display system the program talks to. What is there is looked up once;
 //! the choice is made from that alone, so every case can be tested.
-use anyhow::{anyhow, Result};
+use crate::lang::{own, say};
+use anyhow::Result;
 use std::path::PathBuf;
 
 /// Overrides the setting for one start: `auto`, `wayland` or `x11`.
@@ -112,25 +113,25 @@ impl Facts {
     /// Why native Wayland cannot be used, if so.
     pub fn no_wayland(&self) -> Option<String> {
         if !self.wayland {
-            return Some("no Wayland compositor answers".into());
+            return Some(say("no Wayland compositor answers").into());
         }
         if !self.has("wayland") {
-            return Some("the SDL library here was built without Wayland".into());
+            return Some(say("the SDL library here was built without Wayland").into());
         }
         if (self.sdl.0, self.sdl.1) < SINCE {
             let ((a, b, c), (x, y)) = (self.sdl, SINCE);
-            return Some(format!("SDL {a}.{b}.{c} is older than {x}.{y}"));
+            return Some(told!("SDL {a}.{b}.{c} is older than {x}.{y}", a, b, c, x, y));
         }
         if !self.egl {
-            return Some("the EGL libraries for Wayland are missing".into());
+            return Some(say("the EGL libraries for Wayland are missing").into());
         }
         None
     }
     pub fn no_x11(&self) -> Option<String> {
         if !self.has("x11") {
-            return Some("the SDL library here was built without X11".into());
+            return Some(say("the SDL library here was built without X11").into());
         }
-        (!self.x11).then(|| "there is no X display".into())
+        (!self.x11).then(|| say("there is no X display").into())
     }
     /// The wish that counts, and who made it.
     fn wish(&self) -> (Wish, &'static str) {
@@ -156,16 +157,16 @@ pub fn plan(f: &Facts) -> Vec<Try> {
         };
         match (own, rest) {
             (None, None) => {
-                let other = format!("{} did not work", first.name());
+                let other = told!("{first} did not work", first = crate::lang::own(first.name()));
                 vec![one(first, why), one(beside, other)]
             }
             (None, Some(_)) => vec![one(first, why)],
             (Some(e), None) => vec![one(
                 beside,
-                format!("{} is not possible: {e}", first.name()),
+                told!("{first} is not possible: {e}", first = crate::lang::own(first.name()), e),
             )],
             (Some(e), Some(_)) => {
-                let last = format!("{e}, tried all the same");
+                let last = told!("{e}, tried all the same", e);
                 vec![one(first, last.clone()), one(beside, last)]
             }
         }
@@ -179,7 +180,7 @@ pub fn plan(f: &Facts) -> Vec<Try> {
     let named = f.usual.iter().flat_map(|u| u.split(','));
     let named: Vec<_> = named.map(str::trim).filter(|n| !n.is_empty()).collect();
     if let Some(first) = named.first() {
-        let why = format!("asked for by {USUAL}");
+        let why = told!("asked for by {USUAL}", USUAL);
         return match System::of(first) {
             System::Other(name) => {
                 let mut all = vec![one(System::Other(name.clone()), why)];
@@ -188,7 +189,7 @@ pub fn plan(f: &Facts) -> Vec<Try> {
                     ..f.clone()
                 }));
                 for t in &mut all[1..] {
-                    t.why = format!("{name} did not work");
+                    t.why = told!("{name} did not work", name);
                 }
                 all
             }
@@ -196,10 +197,10 @@ pub fn plan(f: &Facts) -> Vec<Try> {
         };
     }
     match f.session {
-        Session::Wayland => pair(System::Wayland, "this is a Wayland session".into()),
-        Session::X11 if no_x11.is_none() => pair(System::X11, "this is an X11 session".into()),
-        _ if f.wayland => pair(System::Wayland, "a Wayland compositor answers".into()),
-        _ => pair(System::X11, "no Wayland compositor answers".into()),
+        Session::Wayland => pair(System::Wayland, say("this is a Wayland session").into()),
+        Session::X11 if no_x11.is_none() => pair(System::X11, say("this is an X11 session").into()),
+        _ if f.wayland => pair(System::Wayland, say("a Wayland compositor answers").into()),
+        _ => pair(System::X11, say("no Wayland compositor answers").into()),
     }
 }
 
@@ -221,25 +222,25 @@ pub fn first<T>(
         match open(&t.system) {
             Ok(done) => {
                 let why = match failed.last() {
-                    Some((s, e)) => format!("{} did not open a window: {e}", s.name()),
+                    Some((s, e)) => told!("{what} did not open a window: {e}", what = own(s.name()), e),
                     None => t.why,
                 };
-                let system = t.system;
+
                 return Ok((
                     done,
                     Outcome {
-                        system,
+                        system: t.system,
                         why,
                         failed,
                     },
                 ));
             }
-            Err(e) => failed.push((t.system, format!("{e:#}"))),
+            Err(e) => failed.push((t.system, told!("{e:#}", e))),
         }
     }
-    let all = failed.iter().map(|(s, e)| format!("{}: {e}", s.name()));
+    let all = failed.iter().map(|(s, e)| told!("{what}: {e}", what = own(s.name()), e));
     let all: Vec<_> = all.collect();
-    Err(anyhow!("No window can be opened.\n{}", all.join("\n")))
+    Err(anyhow!("No window can be opened.\n{all}", all = all.join("\n")))
 }
 
 fn text(name: &str) -> Option<String> {

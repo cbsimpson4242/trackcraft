@@ -155,7 +155,7 @@ impl Meters {
         let (bar, beat, rest) = self.count(tick);
         let more = match rest % STEP {
             0 => String::new(),
-            t => format!(" + {t} ticks"),
+            t => told!(" + {t} ticks", t),
         };
         format!("{bar}.{beat}.{}{more}", rest / STEP + 1)
     }

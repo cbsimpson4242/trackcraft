@@ -17,7 +17,7 @@ impl Studio {
         let owner = place.owner;
         let param = place.param.kind(layer);
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         if place.cell {
             return self.row_show(owner, param);
@@ -49,7 +49,7 @@ impl Studio {
             Some(Layer::Add) => "Moves the value up or down. The middle changes nothing",
             Some(Layer::Scale) => "Takes the value towards zero. The top changes nothing",
         };
-        self.status = format!("{name}   •   {about}");
+        self.status = said!("{name}   •   {about}", name, about);
         Ok(())
     }
     /// The next kind that the setting of a lane can have.
@@ -86,7 +86,7 @@ impl Studio {
         let (owner, param) = self.strand_aim().context(NO_AIM)?;
         let param = param.kind(layer);
         if let Some(why) = auto::fixed(&self.now.session, owner.host(), &param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.strand_show(owner, param)
     }
@@ -114,7 +114,7 @@ impl Studio {
         split: bool,
     ) -> Result<()> {
         if let Some(why) = self.strand_flatten_refusal(owner, param, split) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.finish_write();
         let base = param.base().clone();
@@ -138,8 +138,8 @@ impl Studio {
         }
         let (_, name) = self.strand_name(owner, &base);
         self.status = match split {
-            true => format!("{name}: a flat curve, and an offset with the way it went"),
-            false => format!("{name}: one curve with all that was laid over it"),
+            true => said!("{name}: a flat curve, and an offset with the way it went", name),
+            false => said!("{name}: one curve with all that was laid over it", name),
         };
         Ok(())
     }
@@ -213,7 +213,7 @@ impl Studio {
             l.into.push((owner, param.clone()));
         }
         let (group, name) = self.strand_name(owner, param);
-        self.status = format!("What is moved while writing goes into {group} • {name}");
+        self.status = said!("What is moved while writing goes into {group} • {name}", group, name);
         Ok(())
     }
     pub fn strand_write_here(&mut self) -> Result<()> {

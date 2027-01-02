@@ -264,12 +264,12 @@ impl Studio {
     pub(in crate::studio) fn knobs_say(&mut self) {
         let head = self.knobs_lane().ok().and_then(|l| self.knobs_head(l));
         self.status = match head {
-            Some(h) => format!(
-                "Remote controls   •   {}   •   {} {}/{}",
-                h.of,
-                h.name,
-                h.at + 1,
-                h.count
+            Some(h) => said!(
+                "Remote controls   •   {of}   •   {name} {at}/{count}",
+                of = h.of,
+                name = h.name,
+                at = h.at + 1,
+                count = h.count
             ),
             None => NONE.into(),
         };
@@ -308,7 +308,7 @@ impl Studio {
     pub(in crate::studio) fn knob_step(&mut self, d: i32, fine: bool) -> Result<()> {
         let (owner, param) = self.mixer_focused().context("Nothing is on this knob")?;
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         let info = auto::info(&self.now.session, owner, &param);
         let steps = info.context("This setting is gone")?.scale.steps();
@@ -326,7 +326,7 @@ impl Studio {
         let goal = self.knob_param(self.knobs_lane()?, k);
         let (owner, param) = goal.context("Nothing is on this knob")?;
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         let info = auto::info(&self.now.session, owner, &param);
         let scale = info.context("This setting is gone")?.scale;
@@ -340,7 +340,7 @@ impl Studio {
     /// step of the history.
     pub(in crate::studio) fn knob_drag(&mut self, owner: Owner, p: Param, v: f32) -> Result<()> {
         if let Some(why) = auto::fixed(&self.now.session, owner, &p) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         self.param_moved(owner, p, v)
     }

@@ -22,7 +22,7 @@ fn told(x: Option<f32>) -> String {
     match x {
         None => "–".into(),
         Some(x) if x < -99. => "-inf".into(),
-        Some(x) => format!("{x:.1}"),
+        Some(x) => told!("{x:.1}", x),
     }
 }
 fn db(x: f32) -> f32 {
@@ -51,15 +51,15 @@ pub(in crate::workspace) fn draw(
     let (hx, hw) = (x + w - 46., 40.);
     d.bezel(hx, y, hw, 16., 2., if l.clip { RED } else { RULE }, face);
     let ink = if l.clip { ON_RED } else { MID };
-    d.center(hx + hw / 2., y + 8., 10., &told(Some(db(l.hold))), ink);
+    d.center(hx + hw / 2., y + 8., 10., told(Some(db(l.hold))), ink);
     d.hit(a, hx, y, hw, 18.);
     let over = l.top.is_some_and(|t| t > 1.);
     let line = y + 26.;
     d.text(x + 8., line, 10., "True", DIM);
     let ink = if over { RED } else { TEXT };
-    d.text(x + 34., line, 10., &told(l.top.map(db)), ink);
-    d.right(x + w - 8., line, 10., &told(l.short), TEXT);
-    let used = d.measure(&told(l.short), 10.);
+    d.text(x + 34., line, 10., told(l.top.map(db)), ink);
+    d.right(x + w - 8., line, 10., told(l.short), TEXT);
+    let used = d.measure(told(l.short), 10.);
     d.right(x + w - 12. - used, line, 10., "Short", DIM);
 
     // The columns, over the marks of the law.

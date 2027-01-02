@@ -67,6 +67,8 @@ mod station_tests;
 pub mod stations;
 #[path = "control/surface.rs"]
 pub mod surface;
+#[path = "control/words.rs"]
+mod words;
 #[cfg(test)]
 #[path = "control/tests.rs"]
 pub(super) mod tests;
@@ -270,7 +272,7 @@ impl Studio {
                 Err(e) => {
                     // Kept as it is until something new is stored.
                     let _ = std::fs::copy(&path, path.with_extension("json.old"));
-                    self.status = format!("MIDI settings could not be read   •   {e:#}");
+                    self.status = said!("MIDI settings could not be read   •   {e:#}", e);
                 }
             }
         }
@@ -298,7 +300,7 @@ impl Studio {
             })
         };
         if let Err(e) = write() {
-            self.status = format!("MIDI settings could not be saved   •   {e:#}");
+            self.status = said!("MIDI settings could not be saved   •   {e:#}", e);
         }
     }
     fn profile_folder(&self) -> Option<PathBuf> {
@@ -339,16 +341,16 @@ impl Studio {
                 Change::Joined { id, name } => {
                     self.control.units.retain(|u| u.port != id);
                     *self.control.opened.entry(id).or_default() += 1;
-                    self.status = format!("{name} is connected");
+                    self.status = said!("{name} is connected", name);
                 }
                 Change::Left { name, notes } => {
                     if notes {
                         self.control.lost = Some(name.clone());
                     }
                     self.status =
-                        format!("{name} disconnected   •   It goes on when it is plugged in again");
+                        said!("{name} disconnected   •   It goes on when it is plugged in again", name);
                 }
-                Change::Refused(e) => self.status = e,
+                Change::Refused(e) => self.status = e.into(),
             }
         }
         self.clock_connect()?;
@@ -370,7 +372,7 @@ impl Studio {
             .filter(|p| ports.out(p).is_some())
             .map(|p| {
                 let n = self.control.opened.get(&p).copied().unwrap_or(0);
-                format!("{p}#{n}")
+                told!("{p}#{n}", p, n)
             })
             .collect();
         if want == self.control.clocked {
@@ -483,7 +485,7 @@ impl Studio {
             c.silence();
         }
         self.piano_quiet();
-        self.status = "All notes off".into();
+        self.status = say("All notes off").into();
         Ok(())
     }
 
@@ -493,7 +495,7 @@ impl Studio {
     /// moment, the message on a channel of its own port, and the port.
     pub(super) fn control_messages(&mut self) -> Vec<(Instant, LiveMidi, usize)> {
         if let Err(e) = self.control_connect() {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
         let heard = self.control.ports.drain();
         let mut notes = vec![];
@@ -634,7 +636,7 @@ impl Studio {
             return;
         }
         let Some((goal, now, steps)) = self.control_goal(&mapping.to) else {
-            self.status = format!("{} is not here now", self.goal_name(&mapping));
+            self.status = said!("{goal_name} is not here now", goal_name = self.goal_name(&mapping));
             return;
         };
         let grip = self.control.grips.entry(spot).or_default();
@@ -701,17 +703,17 @@ impl Studio {
             Aim::Param(owner, param) => self.param_moved(owner, param, v),
         };
         if let Err(e) = done {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     /// Run a registered action, or say why it cannot run.
     pub(super) fn control_command(&mut self, id: &str) {
         let done = match commands::registry().find(id) {
-            None => Err(anyhow::anyhow!("This build has no action called {id}")),
+            None => Err(anyhow!("This build has no action called {id}", id = own(id))),
             Some(i) => self.perform(i),
         };
         if let Err(e) = done {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
 
@@ -723,7 +725,7 @@ impl Studio {
             self.control.ports.active() || self.control.stations.busy(),
             "Choose a MIDI input on F4 or the MIDI ports page first"
         );
-        self.status = format!("Move a controller for {label}");
+        self.status = said!("Move a controller for {label}", label);
         self.control.learn = Some(Learn {
             goal,
             label,
@@ -804,11 +806,12 @@ impl Studio {
             self.control_store();
         }
         let name = self.port_name(id);
-        self.status = format!(
-            "{} on {name} now moves {}   •   {}",
-            m.signal.name(),
-            mapping.label,
-            mapping.takeover.name()
+        self.status = said!(
+            "{signal} on {name} now moves {label}   •   {takeover}",
+            signal = m.signal.name(),
+            name,
+            label = mapping.label,
+            takeover = mapping.takeover.name()
         );
         match self.mapping_add(mapping) {
             Ok(spot) => {
@@ -818,7 +821,7 @@ impl Studio {
                     spot,
                 })
             }
-            Err(e) => self.status = format!("{e:#}"),
+            Err(e) => self.status = said!("{e:#}", e),
         }
         true
     }
@@ -895,7 +898,7 @@ impl Studio {
                     }
                 });
                 if let Err(e) = done {
-                    self.status = format!("{e:#}");
+                    self.status = said!("{e:#}", e);
                 }
             }
         }
@@ -947,22 +950,22 @@ impl Studio {
     pub(super) fn goal_name(&self, m: &Mapping) -> String {
         let of = |owner: Owner, p: &Param, whose: String| {
             let info = auto::info(&self.now.session, owner, p);
-            info.map(|i| format!("{whose}{}", i.label()))
+            info.map(|i| told!("{whose}{what}", whose, what = i.label()))
         };
         let name = match &m.to {
             Goal::Selected(p) => of(Owner::Track(self.now.track), p, String::new()),
             Goal::Track(id, p) => {
                 let mut all = self.now.session.tracks.iter().enumerate();
                 let found = all.find(|(_, t)| t.lane.routing.id == *id);
-                found.and_then(|(i, t)| of(Owner::Track(i), p, format!("{}: ", t.lane.name)))
+                found.and_then(|(i, t)| of(Owner::Track(i), p, told!("{name}: ", name = t.lane.name)))
             }
             Goal::Bus(0, p) => of(Owner::PROJECT, p, String::new()),
             Goal::Bus(id, p) => {
                 let name = self.now.session.routing.bus(*id).map(|b| b.name.clone());
-                name.and_then(|n| of(Owner::Bus(*id), p, format!("{n}: ")))
+                name.and_then(|n| of(Owner::Bus(*id), p, told!("{n}: ", n)))
             }
-            Goal::Master => Some("Master volume".into()),
-            Goal::Remote(i) => Some(format!("Remote control {}", i + 1)),
+            Goal::Master => Some(say("Master volume").into()),
+            Goal::Remote(i) => Some(told!("Remote control {number}", number = i + 1)),
             Goal::Command(id) => {
                 let found = commands::registry().find(id);
                 found.map(|i| commands::registry().list[i].name.to_string())
@@ -970,7 +973,7 @@ impl Studio {
         };
         match name {
             Some(n) => n,
-            None if m.label.is_empty() => "Unknown".into(),
+            None if m.label.is_empty() => say("Unknown").into(),
             None => m.label.clone(),
         }
     }

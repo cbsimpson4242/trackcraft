@@ -7,7 +7,8 @@ use crate::session::{
     control::{self, Mapping, Reading, Signal, Takeover},
     LiveMidi,
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::{own, Context};
+use anyhow::Result;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{fs, path::Path, sync::Arc};
@@ -156,7 +157,7 @@ impl Send {
                         Signal::Pressure
                     }
                 }
-                _ => anyhow::bail!("Unknown message {name}: {v}"),
+                _ => bail!("Unknown message {name}: {v}", name, v),
             });
         }
         Ok(Self {
@@ -373,7 +374,7 @@ fn controls(v: &Value) -> Result<Vec<Control>> {
             let send = send.context("The last of these is out of range")?;
             let place = u8::try_from(e.index as i32 + i)?;
             let deed = Deed::parse(&e.deed, place);
-            let deed = deed.with_context(|| format!("Unknown function {}", e.deed))?;
+            let deed = deed.with_context(|| told!("Unknown function {what}", what = e.deed))?;
             let light = match &e.light {
                 None => None,
                 Some(Value::String(s)) if s == "value" => Some(Light::Value(send)),
@@ -415,7 +416,7 @@ fn grid(v: &Value) -> Result<Grid> {
     let number = |name: &str, usual: i64| v.get(name).map_or(Some(usual), Value::as_i64);
     let size = |name: &str| {
         let n = number(name, WINDOW as i64).filter(|n| (1..=16).contains(n));
-        n.with_context(|| format!("\"{name}\" goes from 1 to 16"))
+        n.with_context(|| told!("\"{name}\" goes from 1 to 16", name = own(name)))
     };
     let (rows, columns) = (size("rows")?, size("columns")?);
     let send = Send::read(v.get("send").context("A grid needs its first pad")?)?;
@@ -424,7 +425,7 @@ fn grid(v: &Value) -> Result<Grid> {
     let turned = match v.get("tracks").and_then(Value::as_str) {
         None | Some("columns") => false,
         Some("rows") => true,
-        Some(other) => anyhow::bail!("\"tracks\" cannot be {other}"),
+        Some(other) => bail!("\"tracks\" cannot be {other}", other = own(other)),
     };
     let mut pads = vec![];
     for r in 0..rows as i32 {
@@ -463,8 +464,8 @@ impl Profile {
         let format = v.get("format").and_then(Value::as_u64);
         match format {
             Some(FORMAT) => {}
-            Some(n) if n > FORMAT => anyhow::bail!("This profile needs a newer TrackCraft"),
-            _ => anyhow::bail!("Not a profile: \"format\" is missing"),
+            Some(n) if n > FORMAT => bail!("This profile needs a newer TrackCraft"),
+            _ => bail!("Not a profile: \"format\" is missing"),
         }
         let word = |name: &str| v.get(name).and_then(Value::as_str);
         let name = word("name").map(str::trim).filter(|n| !n.is_empty());
@@ -486,7 +487,7 @@ impl Profile {
         match word("protocol") {
             None => {}
             Some("mackie") => out.protocol = Protocol::Mackie,
-            Some(other) => anyhow::bail!("This profile needs the protocol {other}"),
+            Some(other) => bail!("This profile needs the protocol {other}", other = own(other)),
         }
         for (name, to) in [("hello", &mut out.hello), ("goodbye", &mut out.goodbye)] {
             for x in list(name) {
@@ -499,19 +500,19 @@ impl Profile {
         for (i, x) in list("controls").enumerate() {
             match controls(x) {
                 Ok(all) => out.controls.extend(all),
-                Err(e) => left.push(format!("Control {}: {e:#}", i + 1)),
+                Err(e) => left.push(told!("Control {what}: {e:#}", what = i + 1, e)),
             }
         }
         for (i, x) in list("grids").enumerate() {
             match grid(x) {
                 Ok(g) => out.grids.push(g),
-                Err(e) => left.push(format!("Grid {}: {e:#}", i + 1)),
+                Err(e) => left.push(told!("Grid {what}: {e:#}", what = i + 1, e)),
             }
         }
         for (i, x) in list("mappings").enumerate() {
             match serde_json::from_value::<Mapping>(x.clone()) {
                 Ok(m) if m.valid() => out.mappings.push(m),
-                _ => left.push(format!("Mapping {}: unknown", i + 1)),
+                _ => left.push(told!("Mapping {what}: unknown", what = i + 1)),
             }
         }
         ensure!(
@@ -599,7 +600,7 @@ pub fn load(folder: Option<&Path>) -> (Vec<Arc<Profile>>, Vec<String>) {
         for v in read.into_iter().flatten() {
             match serde_json::from_value::<Mapping>(v) {
                 Ok(m) if m.valid() => p.mappings.push(m),
-                _ => p.left_out.push("A mapping of its own: unknown".into()),
+                _ => p.left_out.push(told!("A mapping of its own: unknown")),
             }
         }
     }

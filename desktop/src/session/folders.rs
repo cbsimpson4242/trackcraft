@@ -338,8 +338,8 @@ impl Session {
     pub fn fold_tracks(&mut self, tracks: &[usize], name: &str) -> Result<(u16, Vec<usize>)> {
         ensure!(
             self.folders.len() < MAX_FOLDERS,
-            "Up to {MAX_FOLDERS} folders"
-        );
+            "Up to {MAX_FOLDERS} folders",
+            MAX_FOLDERS);
         let first = *tracks.iter().min().context("Select a track first")?;
         ensure!(
             tracks.iter().all(|i| *i < self.tracks.len()),
@@ -373,8 +373,8 @@ impl Session {
     pub fn add_folder(&mut self, name: &str, place: Place) -> Result<u16> {
         ensure!(
             self.folders.len() < MAX_FOLDERS,
-            "Up to {MAX_FOLDERS} folders"
-        );
+            "Up to {MAX_FOLDERS} folders",
+            MAX_FOLDERS);
         ensure!(
             place.folder == 0 || self.folder(place.folder).is_some(),
             "Choose a folder"
@@ -667,8 +667,8 @@ impl Session {
             .collect();
         ensure!(
             self.folders.len() + inside.len() <= MAX_FOLDERS,
-            "Up to {MAX_FOLDERS} folders"
-        );
+            "Up to {MAX_FOLDERS} folders",
+            MAX_FOLDERS);
         let mut ids = vec![];
         let mut buses = vec![];
         for f in &inside {

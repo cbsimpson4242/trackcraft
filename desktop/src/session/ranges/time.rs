@@ -6,7 +6,8 @@ use super::super::{
 };
 use super::curves::{Time, timed};
 use crate::audio::automation::{self as auto, Owner, Param};
-use anyhow::{Context, Result, ensure};
+use crate::lang::Context;
+use anyhow::Result;
 
 /// More rounds than anybody asks for on purpose.
 pub const MOST_ROUNDS: u32 = 999;
@@ -34,8 +35,8 @@ impl Session {
         ensure!(a < b, "Select a range of time first");
         ensure!(
             (1..=MOST_ROUNDS).contains(&times),
-            "Repeat it from once to {MOST_ROUNDS} times"
-        );
+            "Repeat it from once to {MOST_ROUNDS} times",
+            MOST_ROUNDS);
         let room = MAX_FRAMES.saturating_sub(self.end().max(b));
         ensure!(room / (b - a) >= times.into(), "Timeline limit reached");
         // Each one comes right after the first, which is the same as in order,

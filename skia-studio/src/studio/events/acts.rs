@@ -86,22 +86,22 @@ impl Act {
     }
     pub(super) fn say(self, o: &Operators) -> String {
         match self {
-            Self::Chance => format!("Events play {}% of the time", o.chance),
-            Self::Passes if o.cycles == 1 => "Events play in every pass".into(),
-            Self::Passes => format!("A pattern of {} passes", o.cycles),
-            Self::Repeats if o.repeats == 1 => "Events play once".into(),
-            Self::Repeats => format!("Events play {} times in their length", o.repeats),
-            Self::Rate if o.rate == 0 => "The number of repeats counts".into(),
-            Self::Rate => format!("Events start again every {}", rate_name(o.rate)),
+            Self::Chance => told!("Events play {chance}% of the time", chance = o.chance),
+            Self::Passes if o.cycles == 1 => say("Events play in every pass").into(),
+            Self::Passes => told!("A pattern of {cycles} passes", cycles = o.cycles),
+            Self::Repeats if o.repeats == 1 => say("Events play once").into(),
+            Self::Repeats => told!("Events play {repeats} times in their length", repeats = o.repeats),
+            Self::Rate if o.rate == 0 => say("The number of repeats counts").into(),
+            Self::Rate => told!("Events start again every {rate_name}", rate_name = rate_name(o.rate)),
             Self::Timing => match o.curve {
-                0 => "Repeats are even".into(),
-                c if c > 0 => format!("Repeats speed up by {c}"),
-                c => format!("Repeats slow down by {}", -i32::from(c)),
+                0 => say("Repeats are even").into(),
+                c if c > 0 => told!("Repeats speed up by {c}", c),
+                c => told!("Repeats slow down by {what}", what = -i32::from(c)),
             },
             Self::Loudness => match o.ramp {
-                0 => "Repeats are as loud as each other".into(),
-                r if r > 0 => format!("Repeats grow louder by {r}"),
-                r => format!("Repeats fade by {}", -i32::from(r)),
+                0 => say("Repeats are as loud as each other").into(),
+                r if r > 0 => told!("Repeats grow louder by {r}", r),
+                r => told!("Repeats fade by {what}", what = -i32::from(r)),
             },
         }
     }
@@ -123,7 +123,7 @@ pub fn on_slices(k: u8) -> (&'static str, Operators) {
 }
 fn turn_name(o: &Operators) -> String {
     match o.cycles {
-        1 => "Every".into(),
+        1 => say("Every").into(),
         n => (0..n).filter(|i| o.mask >> i & 1 != 0).map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(" "),
     }
 }
@@ -155,7 +155,7 @@ impl Studio {
             Ok(o)
         })?;
         let steps = all.into_iter().map(|(o, k)| (k, Op::Act(o))).collect();
-        self.events_run(steps, "Changing", done.into())?;
+        self.events_run(steps, "Changing", known(done).show().into_owned())?;
         self.events.picks = picks;
         Ok(())
     }
@@ -178,15 +178,15 @@ impl Studio {
                 self.events.pass = (i32::from(self.events.pass) + i32::from(d)).rem_euclid(8) as u8;
                 self.events.panel = Side::Operators;
                 self.stretch_leave();
-                self.status = format!("Pass {}   •   Alt+Shift+Z switches it", self.events.pass + 1);
+                self.status = said!("Pass {pass}   •   Alt+Shift+Z switches it", pass = self.events.pass + 1);
             }
             Key::OnSlices(d) => {
                 let to = i32::from(self.events.slices) + i32::from(d);
                 self.events.slices = to.rem_euclid(SLICES.len() as i32) as u8;
                 self.status = match on_slices(self.events.slices) {
-                    (_, o) if o.is_default() => "Slices are plain events".into(),
-                    (_, o) if o.repeats > 1 => format!("Slices play {} times each", o.repeats),
-                    (name, _) => format!("Slices play {name} of the time"),
+                    (_, o) if o.is_default() => say("Slices are plain events").into(),
+                    (_, o) if o.repeats > 1 => said!("Slices play {repeats} times each", repeats = o.repeats),
+                    (name, _) => said!("Slices play {name} of the time", name),
                 };
             }
             Key::When(d) => {
@@ -195,7 +195,7 @@ impl Studio {
                 let mut o = s.events()[picks[0]].acts();
                 Change::When(d).apply(&mut o)?;
                 let to = o.occurrence;
-                return self.events_turn(&format!("Condition: {}", to.name()), |o| {
+                return self.events_turn(&told!("Condition: {to}", to = to.name()), |o| {
                     o.occurrence = to;
                     Ok(())
                 });
@@ -208,7 +208,7 @@ impl Studio {
                 let mut now = first;
                 Change::Turn(i).apply(&mut now)?;
                 let on = now.mask >> i & 1 != 0;
-                let done = format!("Pass {} of {} {}", i + 1, first.cycles, if on { "plays" } else { "rests" });
+                let done = told!("Pass {number} of {cycles} {what}", number = i + 1, cycles = first.cycles, what = if on { "plays" } else { "rests" });
                 return self.events_turn(&done, |o| match i < o.cycles && (o.mask >> i & 1 != 0) != on {
                     true => Change::Turn(i).apply(o),
                     false => Ok(()),
@@ -246,7 +246,7 @@ impl Studio {
                     s.play.fill = to.0;
                     Ok(())
                 })?;
-                self.status = format!("Fills: {}   •   Ctrl+Z to undo", to.1);
+                self.status = said!("Fills: {to}   •   Ctrl+Z to undo", to = to.1);
             }
             _ => {}
         }
@@ -270,14 +270,14 @@ impl Studio {
         let of = |f: fn(&Operators) -> String| agree(all.iter().map(f), String::clone);
         let act = |a: Act| Field::Event(Some(a));
         vec![
-            (act(Act::Chance), "Chance", of(|o| format!("{}%", o.chance)), true),
-            (Field::Event(None), "Plays", of(|o| o.occurrence.name().into()), false),
+            (act(Act::Chance), "Chance", of(|o| told!("{chance}%", chance = o.chance)), true),
+            (Field::Event(None), "Plays", of(|o| crate::lang::say(o.occurrence.name()).into()), false),
             (act(Act::Passes), "Passes", of(|o| o.cycles.to_string()), true),
             (Field::EventTurn, "In passes", of(turn_name), true),
             (act(Act::Repeats), "Repeats", of(|o| o.repeats.to_string()), true),
-            (act(Act::Rate), "Rate", of(|o| rate_name(o.rate).into()), false),
-            (act(Act::Timing), "Speed up", of(|o| format!("{:+}", o.curve)), true),
-            (act(Act::Loudness), "Louder", of(|o| format!("{:+}", o.ramp)), true),
+            (act(Act::Rate), "Rate", of(|o| say(rate_name(o.rate)).into()), false),
+            (act(Act::Timing), "Speed up", of(|o| told!("{curve:+}", curve = o.curve)), true),
+            (act(Act::Loudness), "Louder", of(|o| told!("{ramp:+}", ramp = o.ramp)), true),
         ]
     }
     pub(in crate::studio) fn events_inspect(&mut self, f: Field, change: &Turned) -> Result<()> {

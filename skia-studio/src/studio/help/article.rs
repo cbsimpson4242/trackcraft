@@ -14,8 +14,18 @@ use crate::studio::{
     controls::{self, Control},
     keymap::{self, Keymap},
 };
+use crate::lang::{known, say, Show};
 use std::{collections::HashMap, sync::OnceLock};
 
+/// What the files of the help are about. In another language they have the same
+/// line `area:`, and the name of it comes from the words of the interface.
+#[cfg_attr(not(test), allow(dead_code))] // The tool that lists all texts reads it.
+pub const AREAS: [&str; 17] = crate::texts![
+    "Controllers", "Devices in devices", "Drum sounds", "Editing", "Getting started",
+    "In step with others", "Instruments", "Modulators", "Note effects", "Pages and panels",
+    "Patch modules", "Sound and mixing", "Sound devices", "Sounds and presets", "Touch and pen",
+    "Tour", "Windows and displays",
+];
 /// The texts in the language that was chosen, over those in English. A topic
 /// that is missing in one is taken from the other.
 #[derive(Default)]
@@ -62,6 +72,12 @@ impl Texts {
     pub fn topic(&self, id: &str) -> Option<&Topic> {
         self.books().find_map(|b| b.topic(id))
     }
+    /// The part of the contents that a topic is in. It goes by the English
+    /// files, so that a topic of another language stays among the others.
+    pub fn area(&self, id: &str) -> &str {
+        let found = english().topic(id).or_else(|| self.topic(id));
+        found.map_or("", |t| t.area.as_str())
+    }
     /// What is said about a setting or port of a topic.
     pub fn about(&self, id: &str, fact: &Fact) -> Option<&str> {
         self.books().find_map(|b| {
@@ -73,7 +89,7 @@ impl Texts {
     /// The name of a topic, for headings and links.
     pub fn title(&self, id: &str) -> String {
         let own = self.topic(id).and_then(|t| t.title.clone());
-        own.or_else(|| Some(thing(id)?.name().to_string()))
+        own.or_else(|| Some(say(thing(id)?.name()).to_string()))
             .unwrap_or_else(|| id.to_string())
     }
     /// One of the help's own words.
@@ -281,12 +297,10 @@ impl Texts {
                                 continue;
                             }
                             let c = &registry().list[at];
-                            let about = if text.is_empty() {
-                                &c.about
-                            } else {
-                                text.as_str()
+                            let about = match text.is_empty() {
+                                true => c.about.to_string(),
+                                false => text.clone(),
                             };
-                            let about = about.to_string();
                             pieces.push((Some(c.id.to_string()), Piece::Command { at, about }));
                         }
                     }
@@ -309,12 +323,12 @@ impl Texts {
                 }
                 if f.group.is_some() && f.group != group {
                     group = f.group.clone();
-                    pieces.push((None, Piece::Heading(group.clone().unwrap_or_default())));
+                    pieces.push((None, Piece::Heading(known(group.as_deref().unwrap_or_default()).show().into_owned())));
                 }
                 let range = f.range.as_ref().map_or(String::new(), |r| self.range(r));
                 let about = spans(self.about(id, f).unwrap_or_default());
                 let row = setting_row(f.group.as_deref(), &f.name);
-                let name = f.name.clone();
+                let name = known(&f.name).show().into_owned();
                 pieces.push((Some(row), Piece::Setting { name, range, about }));
             }
         }
@@ -325,7 +339,7 @@ impl Texts {
             }
             if group != control.group {
                 group = control.group;
-                pieces.push((None, Piece::Heading(group.into())));
+                pieces.push((None, Piece::Heading(say(group).into())));
             }
             let at = action_of(&control);
             pieces.push((Some(control.id()), Piece::Control { control, at }));
@@ -343,9 +357,9 @@ impl Texts {
     }
     /// What sort of thing a topic is about.
     pub fn kind(&self, id: &str) -> String {
-        let area = self.topic(id).map(|t| t.area.clone()).unwrap_or_default();
+        let area = known(self.area(id)).show().into_owned();
         match thing(id).and_then(Thing::family) {
-            Some(family) => format!("{area}   •   {family}"),
+            Some(family) => told!("{area}   •   {family}", area, family),
             None => area,
         }
     }
@@ -365,7 +379,7 @@ impl Texts {
         }
         Article {
             title: c.name.to_string(),
-            kind: format!("{}   •   {}", self.word("command"), c.category),
+            kind: told!("{word}   •   {category}", word = self.word("command"), category = c.category),
             pieces,
         }
     }
@@ -409,7 +423,7 @@ pub fn key_name(texts: &Texts, map: &Keymap, id: &str) -> String {
         return id.into();
     };
     match map.keys(at).first() {
-        Some(key) => key.to_string(),
-        None => texts.say("no-key", &[&registry().list[at].name]),
+        Some(key) => key.label(),
+        None => texts.say("no-key", &[&registry().list[at].name.text()]),
     }
 }

@@ -216,14 +216,14 @@ impl Studio {
         };
         let name = |k: usize| t.takes[k].name.clone();
         let secs = |f: u64| f as f64 / RATE as f64;
-        self.status = format!(
-            "{}   •   Region {} of {} plays {}, {:.2} to {:.2} s   •   Enter uses this take here",
-            name(take),
-            region + 1,
-            t.comp.len(),
-            now.map_or("nothing".into(), name),
-            secs(from),
-            secs(to),
+        self.status = said!(
+            "{what}   •   Region {region} of {comp} plays {map_or}, {secs:.2} to {secs2:.2} s   •   Enter uses this take here",
+            what = name(take),
+            region = region + 1,
+            comp = t.comp.len(),
+            map_or = now.map_or(say("nothing").into(), name),
+            secs = secs(from),
+            secs2 = secs(to),
         );
     }
 
@@ -247,7 +247,7 @@ impl Studio {
         } else {
             self.lanes_leave()?;
             self.reveal_row(session::folders::Row::Track(i));
-            self.status = "Takes hidden".into();
+            self.status = say("Takes hidden").into();
             Ok(())
         }
     }
@@ -271,7 +271,7 @@ impl Studio {
     }
     pub fn lanes_leave(&mut self) -> Result<()> {
         if self.lanes().held.take().is_some() {
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
             return Ok(());
         }
         if self.slot_mode() {
@@ -279,7 +279,7 @@ impl Studio {
         }
         self.lanes().focus = false;
         self.lanes_alone(None)?;
-        self.status = "Keys go to the arrangement".into();
+        self.status = say("Keys go to the arrangement").into();
         Ok(())
     }
     /// The playhead as a frame of the comp, if it is inside.
@@ -369,7 +369,7 @@ impl Studio {
         let l = self.lanes();
         (l.take, l.region) = (take, region);
         self.lanes_tidy();
-        self.status = format!("{name} plays here   •   Ctrl+Z to undo");
+        self.status = said!("{name} plays here   •   Ctrl+Z to undo", name);
         Ok(())
     }
     /// Move the start of the focused region.
@@ -426,12 +426,12 @@ impl Studio {
             ensure!(count > 0, "This is split already");
             ensure!(
                 t.comp.len() <= MAX_REGIONS,
-                "A comp has up to {MAX_REGIONS} regions. Join some first"
-            );
+                "A comp has up to {MAX_REGIONS} regions. Join some first",
+                MAX_REGIONS);
             Ok(vec![])
         })?;
         let regions = self.comp()?.1.comp.len();
-        self.status = format!("{regions} regions   •   Left and Right choose one, Enter its take");
+        self.status = said!("{regions} regions   •   Left and Right choose one, Enter its take", regions);
         Ok(())
     }
     pub(super) fn lanes_join(&mut self) -> Result<()> {
@@ -470,13 +470,13 @@ impl Studio {
             t.fade = next;
             Ok(vec![])
         })?;
-        self.status = format!("Joins fade over {} ms", next as f64 * 1000. / RATE as f64);
+        self.status = said!("Joins fade over {what} ms", what = next as f64 * 1000. / RATE as f64);
         Ok(())
     }
     /// The length of the joins, for the Takes page.
     pub(super) fn lanes_fade_text(&self) -> String {
         match self.comp() {
-            Ok((_, t)) => format!("{} ms", t.fade as f64 * 1000. / RATE as f64),
+            Ok((_, t)) => told!("{what} ms", what = t.fade as f64 * 1000. / RATE as f64),
             Err(_) => "-".into(),
         }
     }
@@ -488,7 +488,7 @@ impl Studio {
         let p = self.lanes_place(j);
         self.lanes_change("Remove a take", |s| s.remove_take(i, p, take))?;
         self.lanes_tidy();
-        self.status = format!("{name} removed   •   Ctrl+Z to undo");
+        self.status = said!("{name} removed   •   Ctrl+Z to undo", name);
         Ok(())
     }
     pub fn lanes_flatten(&mut self) -> Result<()> {
@@ -499,7 +499,7 @@ impl Studio {
         if written {
             self.lanes_change("Remove all takes", |s| s.drop_takes(i, p))?;
             self.lanes().focus = false;
-            self.status = "The takes are gone. The clip plays on   •   Ctrl+Z to undo".into();
+            self.status = say("The takes are gone. The clip plays on   •   Ctrl+Z to undo").into();
             return Ok(());
         }
         self.lanes_change("Flatten comp", |s| s.flatten_takes(i, p))?;
@@ -772,7 +772,7 @@ impl Studio {
         let now = t.whole().map_or(-1, |k| k as i32);
         let next = (now + d).rem_euclid(count) as usize;
         let name = t.takes[next].name.clone();
-        self.grid_change(&format!("{name} plays in this slot"), |s| {
+        self.grid_change(&told!("{name} plays in this slot", name), |s| {
             s.edit_takes(i, Place::Slot(j), |t| {
                 t.choose(0, t.len, Some(next))?;
                 Ok(vec![(0, t.len)])
@@ -805,7 +805,7 @@ fn tidy(l: &mut Lanes, s: &Session, track: usize, p: Place, seen: usize) {
 fn ensure_open(l: &mut Lanes, some: bool, i: usize) -> Result<()> {
     if !some {
         l.open[i] = false;
-        anyhow::bail!("Record over a clip again, and its takes are shown here");
+        bail!("Record over a clip again, and its takes are shown here");
     }
     Ok(())
 }

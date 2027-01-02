@@ -5,7 +5,8 @@
 //! again before it is written, so a file is only finished when it holds
 //! exactly the samples it was given.
 use crate::audio::exact::Exact;
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use std::{
     f64::consts::PI,
     io::{Seek, SeekFrom, Write},
@@ -750,8 +751,8 @@ impl<W: Write + Seek> Writer<W> {
         let used = decode(&bytes, bits, self.rate, self.frame, &mut back)?;
         ensure!(
             used == bytes.len() && back == pcm,
-            "FLAC verification failed at frame {}",
-            self.frame
+            "FLAC verification failed at frame {frame}",
+            frame = self.frame
         );
         let mut raw = Vec::with_capacity(pcm.len() * 3);
         pack(pcm, self.bits, &mut raw);

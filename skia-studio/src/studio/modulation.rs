@@ -252,7 +252,7 @@ fn cycle(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
 fn percent(v: f32) -> String {
-    format!("{:+.0}%", v * 100. + 0.)
+    told!("{what:+.0}%", what = v * 100. + 0.)
 }
 /// The settings on the page: card, label, and the setting if it is one. Those
 /// that repeat are shown one at a time.
@@ -782,7 +782,7 @@ impl Studio {
     }
     fn sway_address(&self, a: Action) -> Option<(Owner, Param)> {
         if let Tool(i) = a {
-            let label = self.panel.tools.get(i).map(|t| t.label.as_str());
+            let label = self.panel.tools.get(i).map(|t| &*t.label);
             if label == Some("Reset") {
                 return None;
             }
@@ -985,7 +985,7 @@ impl Studio {
     /// `hand` if a curve can take what is done.
     fn sway_ready(&self, hand: bool) -> Result<()> {
         if let Some(why) = self.sway_locked(hand) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         Ok(())
     }
@@ -1056,11 +1056,11 @@ impl Studio {
         })?;
         self.sway.id = id;
         (self.sway.route, self.sway.step) = (0, 0);
-        self.status = format!(
-            "{} added   •   {} assigns it, {} changes its kind",
-            self.sway_title(id),
-            self.key_text("modulator.assign"),
-            self.key_text("modulator.kind-next"),
+        self.status = said!(
+            "{sway_title} added   •   {key_text} assigns it, {key_text2} changes its kind",
+            sway_title = self.sway_title(id),
+            key_text = self.key_text("modulator.assign"),
+            key_text2 = self.key_text("modulator.kind-next"),
         );
         Ok(())
     }
@@ -1071,7 +1071,7 @@ impl Studio {
         let at = row.iter().position(|x| *x == id).unwrap_or(0);
         let next = row.get(at + 1).or(at.checked_sub(1).map(|i| &row[i]));
         self.sway.id = next.copied().unwrap_or(0);
-        self.status = format!("{title} removed   •   Ctrl+Z to undo");
+        self.status = said!("{title} removed   •   Ctrl+Z to undo", title);
         Ok(())
     }
     /// How far the chosen modulator moves a parameter.
@@ -1128,18 +1128,19 @@ impl Studio {
         } else {
             ""
         };
-        self.status = format!(
-            "{}   {} by {}{own}",
-            name.unwrap_or_default(),
-            amount.map_or("not moved".into(), percent),
-            self.sway_title(self.sway_id().unwrap_or(0)),
+        self.status = said!(
+            "{name}   {map_or} by {sway_title}{own}",
+            name = name.unwrap_or_default(),
+            map_or = amount.map_or(say("not moved").into(), percent),
+            sway_title = self.sway_title(self.sway_id().unwrap_or(0)),
+            own,
         );
     }
     /// Change how far the chosen modulator moves a parameter by some steps.
     fn sway_turn(&mut self, owner: Owner, param: &Param, by: f32) -> Result<()> {
         self.sway_ready(false)?;
         if let Some(why) = self.sway_refused(owner, param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let id = self.sway_id().context(NONE)?;
         let now = self.sway_amount(owner, param).unwrap_or(0.);
@@ -1207,7 +1208,7 @@ impl Studio {
         self.sway.home = Some(at);
         self.sway.id = id.unwrap_or(self.sway.id);
         self.sway.place = Some((self.tab, owner, self.sway_way(), 0));
-        self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
+        self.status = say("Left click raises, right click lowers, Ctrl makes fine steps").into();
         Ok(())
     }
     /// The page of one modulator, wherever it is.
@@ -1249,7 +1250,7 @@ impl Studio {
         if m.kind == Kind::Global && t.group == SET && t.label == "Position" {
             return Some((Owner::PROJECT, Param::Global(m.param(0) as u8)));
         }
-        if t.group == ROUTE && matches!(t.label.as_str(), "Amount" | "Fine amount") {
+        if t.group == ROUTE && matches!(&*t.label, "Amount" | "Fine amount") {
             let to = Param::Route {
                 modulator: m.id,
                 route: self.sway_route()?,
@@ -1303,7 +1304,7 @@ impl Studio {
         };
         let m = self.sway_chosen();
         let row = self.sway_row();
-        let none = || "None".to_string();
+        let none = || say("None").to_string();
         let at = m.and_then(|m| row.iter().position(|id| *id == m.id));
         let mut out = vec![
             tool(ONE, "Of", self.sway_name(), false),
@@ -1318,7 +1319,7 @@ impl Studio {
             tool(
                 ONE,
                 "Move",
-                at.map_or_else(none, |i| format!("{} of {}", i + 1, row.len())),
+                at.map_or_else(none, |i| told!("{number} of {row}", number = i + 1, row = row.len())),
                 false,
             ),
             tool(
@@ -1331,7 +1332,7 @@ impl Studio {
                 ONE,
                 "Assign",
                 if self.sway.assign {
-                    "Choose a knob".into()
+                    say("Choose a knob").into()
                 } else {
                     self.key_text("modulator.assign")
                 },
@@ -1351,7 +1352,7 @@ impl Studio {
                     let title = self.sway_title(x.modulator);
                     match outputs.len() {
                         1 => title,
-                        _ => format!("{title} {}", outputs[x.output as usize % outputs.len()]),
+                        _ => told!("{title} {what}", title, what = outputs[x.output as usize % outputs.len()]),
                     }
                 }
                 None => none(),
@@ -1361,23 +1362,23 @@ impl Studio {
                     // With the name it was given, if it was.
                     let (knob, plain) = (m.param(i) as usize, specs[i].show(m.param(i)));
                     match s.globals.name(knob) {
-                        name if name == format!("Knob {plain}") => plain,
-                        name => format!("{plain}, {name}"),
+                        name if name == told!("Knob {plain}", plain) => plain,
+                        name => told!("{plain}, {name}", plain, name),
                     }
                 }
                 (Some(_), "Module") if m.kind == Kind::Offered => self.sway_offered(m),
                 (Some(i), "Place") if m.kind == Kind::Key => later::key_at(m.param(i)),
                 (_, "Begin with") => later::layout(m),
-                (_, "All numbers") => "Type".into(),
+                (_, "All numbers") => say("Type").into(),
                 (Some(i), _) => match later::joined(m, i) {
-                    Some(both) => both.into(),
+                    Some(both) => say(both).into(),
                     None if m.kind == Kind::VoltIn && i == 0 => self.gauge_text(m.param(i)),
                     None => specs[i].show(m.param(i)),
                 },
                 (_, "Position") => {
                     let knob = Param::Global(m.param(0) as u8);
                     let v = self.param_now(Owner::PROJECT, &knob).unwrap_or(0.);
-                    format!("{:.1}%", v * 100.)
+                    told!("{number:.1}%", number = v * 100.)
                 }
                 (_, "Source") => match self.sway_owner() {
                     Some(owner) => {
@@ -1387,15 +1388,15 @@ impl Studio {
                 },
                 (_, "Add point or remove") => m.used().to_string(),
                 (_, "Own table") => match &m.waves {
-                    None => "None".into(),
+                    None => say("None").into(),
                     own => waves::named(own.as_ref()),
                 },
-                (_, "Load table") => "Browse".into(),
+                (_, "Load table") => say("Browse").into(),
                 (_, label) if m.rows().is_some_and(|r| r.one == label) => {
                     self.sway_row_name(m)
                 }
                 (_, "Port") => match m.port.as_str() {
-                    "" => "Any".into(),
+                    "" => say("Any").into(),
                     port => self.port_name(port),
                 },
                 (_, label) if later::feed(m.kind, label).is_some() => {
@@ -1420,7 +1421,7 @@ impl Studio {
             tool(
                 ROUTE,
                 "Route",
-                r.map_or_else(none, |i| format!("{} of {}", i + 1, lines.len())),
+                r.map_or_else(none, |i| told!("{number} of {lines}", number = i + 1, lines = lines.len())),
                 false,
             ),
             tool(
@@ -1499,7 +1500,7 @@ impl Studio {
         let (group, label) = (t.group, t.label.clone());
         let fine = self.midi.roll.mods.ctrl;
         if group == ONE {
-            return match label.as_str() {
+            return match &*label {
                 "Of" => self.sway_key(Key::Home(d)),
                 "Modulator" => self.sway_key(Key::Next(d)),
                 "Kind" => self.sway_key(Key::Kind(d)),
@@ -1543,7 +1544,7 @@ impl Studio {
             self.wires_noted();
             return Ok(());
         }
-        match label.as_str() {
+        match &*label {
             "Add point or remove" => match self.sway_point_refusal(d > 0) {
                 Some(why) => {
                     self.status = why.into();
@@ -1643,7 +1644,7 @@ impl Studio {
                 let at = choices.iter().position(|c| *c == now).unwrap_or(0);
                 let next = choices[cycle(at, d, choices.len())];
                 if choices.len() == 1 {
-                    self.status = "Add another modulator first, which this can take in".into();
+                    self.status = say("Add another modulator first, which this can take in").into();
                     return Ok(());
                 }
                 self.sway_edit(|all| all.wire(id, input, next))
@@ -1677,7 +1678,7 @@ impl Studio {
             return Ok(());
         }
         let Some(at) = at else {
-            self.status = "Assign it to a knob first, or add a route here".into();
+            self.status = say("Assign it to a knob first, or add a route here").into();
             return Ok(());
         };
         let now = m.routes[at].clone();
@@ -1704,7 +1705,7 @@ impl Studio {
                     for k in 0..all.len() as i32 {
                         let to = &all[cycle(first, k * d, all.len())];
                         let whole = to.clone().under(way);
-                        let label = auto::info(s, owner, &whole).map(|i| i.label());
+                        let label = auto::label(s, owner, &whole);
                         let list = model::all_mut_in(s, owner, way).context(NONE)?;
                         let old = list.clone();
                         let r = &mut list.get_mut(id).context(NONE)?.routes[at];
@@ -1717,7 +1718,7 @@ impl Studio {
                         }
                         *list = old;
                     }
-                    anyhow::bail!("There is nothing else to move")
+                    bail!("There is nothing else to move")
                 })
             }
             "Amount" | "Fine amount" => {
@@ -1738,7 +1739,7 @@ impl Studio {
             "Active" => self.sway_switch(now.id),
             "Past the end" => self.sway_around(),
             "Acts" => {
-                self.status = "The setting itself decides how often it is looked at".into();
+                self.status = say("The setting itself decides how often it is looked at").into();
                 Ok(())
             }
             "Amount at step" => {
@@ -1771,7 +1772,7 @@ impl Studio {
             all.disconnect(id, route);
             Ok(())
         })?;
-        self.status = "Route removed   •   Ctrl+Z to undo".into();
+        self.status = say("Route removed   •   Ctrl+Z to undo").into();
         Ok(())
     }
 
@@ -1828,7 +1829,7 @@ impl Studio {
                 self.status = why.into();
                 return Ok(());
             }
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.sway_release()?;
         self.sway.moved = false;
@@ -1840,9 +1841,9 @@ impl Studio {
                 self.sway.assign = !self.sway.assign;
                 self.sway.id = id.unwrap_or(0);
                 if self.sway.assign {
-                    self.status = format!(
-                        "Drag a knob to let {} move it   •   Tab and Enter do it by keys, Esc ends",
-                        self.sway_title(self.sway.id)
+                    self.status = said!(
+                        "Drag a knob to let {sway_title} move it   •   Tab and Enter do it by keys, Esc ends",
+                        sway_title = self.sway_title(self.sway.id)
                     );
                 } else {
                     self.status.clear();
@@ -1851,7 +1852,7 @@ impl Studio {
             Key::Leave => {
                 self.sway.assign = false;
                 self.sway.spot = None;
-                self.status = "Done assigning".into();
+                self.status = say("Done assigning").into();
             }
             Key::Target(d) => {
                 let all = self.sway_spots();
@@ -1886,7 +1887,7 @@ impl Studio {
                 self.sway.id = row[cycle(at, d, row.len())];
                 (self.sway.route, self.sway.step) = (0, 0);
                 self.sway.trail.clear();
-                self.status = format!("{} chosen", self.sway_title(self.sway.id));
+                self.status = said!("{sway_title} chosen", sway_title = self.sway_title(self.sway.id));
             }
             Key::Home(d) => {
                 let homes = self.sway_homes();
@@ -1894,7 +1895,7 @@ impl Studio {
                 self.sway.home = Some(next);
                 self.sway.moved = false;
                 self.sway.assign &= self.sway_id().is_some();
-                self.status = format!("Modulators of {}", homes[next].1);
+                self.status = said!("Modulators of {what}", what = homes[next].1);
             }
             Key::Add => self.sway_add(Kind::Lfo)?,
             Key::Remove => self.sway_remove()?,
@@ -1913,7 +1914,7 @@ impl Studio {
                 let way = self.sway_way();
                 self.sway_change(|s, owner| later::retype(s, owner, way, id, next))?;
                 self.sway.id = id;
-                self.status = format!("{}: {}", next.name(), next.about());
+                self.status = said!("{next}: {about}", next = next.name(), about = next.about());
             }
             Key::Power => {
                 let id = id.context(NONE)?;
@@ -1934,7 +1935,7 @@ impl Studio {
                 } else {
                     self.sway.output = next as u8;
                 }
-                self.status = format!("Assigning {}", names[next]);
+                self.status = said!("Assigning {what}", what = names[next]);
             }
             Key::Point(true) => self.sway_point_add()?,
             Key::Point(false) => self.sway_point_remove()?,
@@ -2000,9 +2001,9 @@ impl Studio {
                 self.sway.id = id;
                 (self.sway.route, self.sway.step) = (0, 0);
                 self.sway.trail.clear();
-                self.status = format!(
-                    "{} chosen   •   Click again for its page",
-                    self.sway_title(id)
+                self.status = said!(
+                    "{sway_title} chosen   •   Click again for its page",
+                    sway_title = self.sway_title(id)
                 );
                 Ok(())
             }
@@ -2050,7 +2051,7 @@ impl Studio {
             Part::Picture => {
                 self.sway_ready(true)?;
                 if let Some(why) = self.sway_undrawn() {
-                    anyhow::bail!(why);
+                    bail!(why);
                 }
                 self.sway.grab = Some(Grab::Picture {
                     hit,
@@ -2108,7 +2109,7 @@ impl Studio {
         }
         self.sway_ready(false)?;
         if let Some(why) = self.sway_refused(owner, &param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         match hit.action {
             Tool(i) => self.panel.focus = Some(i),
@@ -2153,7 +2154,7 @@ impl Studio {
                     Ok(()) => self.sway_says(&param),
                     Err(e) => {
                         self.sway.grab = None;
-                        self.status = format!("{e:#}");
+                        self.status = said!("{e:#}", e);
                     }
                 }
             }
@@ -2276,7 +2277,7 @@ impl Studio {
                     self.sway_point_erase(hit, x, y)?
                 }
                 Part::Picture => match self.sway_undrawn() {
-                    Some(why) => anyhow::bail!(why),
+                    Some(why) => bail!(why),
                     None => self.sway_reset()?,
                 },
                 Part::Cell(route, step) => self.sway_cell_clear(route, step)?,

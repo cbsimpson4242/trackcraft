@@ -37,7 +37,7 @@ pub fn draw(
             x + 4.,
             y + 7.5,
             10.,
-            &fit(d, "No remotes", 10., w - 8.),
+            fit(d, "No remotes", 10., w - 8.),
             DIM,
         );
         return;
@@ -63,7 +63,7 @@ pub fn draw(
         d.poly(&shape, ink);
     }
     let name = match head.name.as_str() {
-        "" => format!("Page {}", head.at + 1),
+        "" => told!("Page {at}", at = head.at + 1),
         name => name.to_string(),
     };
     let a = part(Part::Page(id, Leaf::Name));
@@ -128,7 +128,7 @@ pub fn draw(
             x + 4.,
             ly + 7.5,
             10.,
-            &format!("{} more", SLOTS - shown),
+            &told!("{what} more", what = SLOTS - shown),
             ink,
         );
         d.hit(a, x, ly - 1., w, line_h());

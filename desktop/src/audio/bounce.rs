@@ -503,16 +503,16 @@ pub fn hardware(song: &Session, s: &Session, taps: &[Tap]) -> Result<Vec<String>
             };
             ensure!(
                 clips,
-                "The hardware of {} plays the whole song in real time, not single clips of it. \
+                "The hardware of {what} plays the whole song in real time, not single clips of it. \
                  Bounce the whole track, or a marked time without a tail",
-                name(i)
+                what = name(i)
             );
             ensure!(
                 heard,
-                "{} is not heard now, so the hardware of {} would not hear it either. Turn it on \
+                "{what} is not heard now, so the hardware of {with} would not hear it either. Turn it on \
                  first",
-                name(k),
-                name(i)
+                what = name(k),
+                with = name(i)
             );
         }
         let solo = |s: &Session| {
@@ -520,9 +520,9 @@ pub fn hardware(song: &Session, s: &Session, taps: &[Tap]) -> Result<Vec<String>
         };
         ensure!(
             i < tracks || !solo(&song),
-            "The hardware of {} does not hear everything while something is soloed. Turn solo off \
+            "The hardware of {what} does not hear everything while something is soloed. Turn solo off \
              first",
-            name(i)
+            what = name(i)
         );
     }
     Ok(all.into_iter().map(name).collect())

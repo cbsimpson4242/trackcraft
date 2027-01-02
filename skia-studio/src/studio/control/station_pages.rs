@@ -107,13 +107,13 @@ fn rows(feed: &Feed, which: Which) -> Vec<Row> {
                 Way::Said => (Mark::Said, "log"),
             };
             let ago = match ago {
-                a if a < 10. => format!("{a:.1} s"),
-                a if a < 600. => format!("{a:.0} s"),
-                _ => "long ago".into(),
+                a if a < 10. => told!("{a:.1} s", a),
+                a if a < 600. => told!("{a:.0} s", a),
+                _ => say("long ago").into(),
             };
             Row {
                 mark,
-                tag: format!("{ago}  {way}"),
+                tag: told!("{ago}  {way}", ago, way),
                 text: l.text.clone(),
             }
         })
@@ -141,9 +141,9 @@ impl Studio {
         let chosen = self.station();
         let name = |id: &Option<String>| {
             let id = id.as_ref();
-            id.map_or("None".into(), |id| self.port_name(id))
+            id.map_or(say("None").into(), |id| self.port_name(id))
         };
-        let count = chosen.map_or("None yet".into(), |(i, _)| {
+        let count = chosen.map_or(say("None yet").into(), |(i, _)| {
             format!("{}/{}", i + 1, s.list.len())
         });
         all.push(tool(g, "Controller", count, chosen.is_some()));
@@ -156,16 +156,16 @@ impl Studio {
         all.push(tool(g, "Remove", "This one", false));
         let or = |t: Option<String>| t.unwrap_or_else(|| "-".into());
         let script = chosen.map(|(_, x)| match s.library.find(&x.setup.script) {
-            Some(e) => e.name().to_string(),
-            None => format!("{} is gone", x.setup.script),
+            Some(e) => known(e.name()).words().into(),
+            None => told!("{script} is gone", script = x.setup.script),
         });
         all.push(tool("Script", "Script", or(script), false));
         all.push(tool("Script", "Edit a copy", "Copy", false));
         let broken = s.library.all.iter().filter(|e| e.program.is_err()).count();
         let text = match broken {
-            0 => "All".into(),
-            1 => "1 error".into(),
-            n => format!("{n} errors"),
+            0 => say("All").into(),
+            1 => say("1 error").into(),
+            n => told!("{n} errors", n),
         };
         all.push(tool("Script", "Reload", text, false));
         let c = "Connection";
@@ -173,25 +173,25 @@ impl Studio {
         all.push(tool(c, "Listens to", or(input), false));
         let output = chosen.map(|(_, x)| name(&x.setup.output));
         all.push(tool(c, "Speaks to", or(output), false));
-        let looks = chosen.map(|(_, x)| x.setup.looks.name().to_string());
+        let looks = chosen.map(|(_, x)| say(x.setup.looks.name()).to_string());
         all.push(tool(c, "Looks at", or(looks), false));
         let a = "Access";
         all.push(tool(a, "Match ports", yes(s.automatic), s.automatic));
         let far = chosen.map(|(_, x)| match x.setup.allowed.as_slice() {
-            [] => "None".into(),
+            [] => say("None").into(),
             [one] => one.clone(),
-            all => format!("{} addresses", all.len()),
+            all => told!("{all} addresses", all = all.len()),
         });
         all.push(tool(a, "Addresses", or(far), false));
         self.feed_tools(all, "Monitor", chosen.map(|(_, x)| &x.feed));
         for (i, set) in self.station_settings().iter().enumerate() {
             let v = chosen.map_or(Word::None, |(at, _)| self.station_value(at, set));
             let (text, on) = match &v {
-                Word::Bool(on) => (yes(*on).to_string(), *on),
-                Word::Text(t) if t.is_empty() => ("-".into(), false),
+                Word::Bool(on) => (say(yes(*on)).to_string(), *on),
+                Word::Text(t) => (words::told(t), false),
                 v => (v.show(), false),
             };
-            all.push(tool(OWN[i / CARD], &set.label, text, on));
+            all.push(tool(OWN[i / CARD], words::told(&set.label), text, on));
         }
     }
     fn feed_tools(&self, all: &mut Vec<Tool>, m: &'static str, feed: Option<&Feed>) {
@@ -200,8 +200,8 @@ impl Studio {
         let held = feed.is_some_and(|f| f.held);
         all.push(tool(m, "Hold", yes(held), held));
         let back = match p.back {
-            0 => "Latest".into(),
-            n => format!("{n} back"),
+            0 => say("Latest").into(),
+            n => told!("{n} back", n),
         };
         all.push(tool(m, "Scroll", back, p.back > 0));
         all.push(tool(m, "Clear", "Remove", false));
@@ -267,7 +267,7 @@ impl Studio {
                 let i = chosen?;
                 self.station_remove(i)?;
                 self.control.page.station.at = i.min(n.saturating_sub(2));
-                self.status = "Controller removed   •   Its script stays where it is".into();
+                self.status = say("Controller removed   •   Its script stays where it is").into();
             }
             6 => {
                 let i = chosen?;
@@ -284,9 +284,9 @@ impl Studio {
             }
             7 => {
                 let path = self.station_copy(chosen?)?;
-                self.status = format!(
-                    "{}   •   Change it with any text editor. It is read again when you save it",
-                    path.display()
+                self.status = said!(
+                    "{path}   •   Change it with any text editor. It is read again when you save it",
+                    path = path.display()
                 );
             }
             8 => self.stations_reload()?,
@@ -371,7 +371,7 @@ impl Studio {
                     }
                     (lang::Range::Free, v) => {
                         let what = What::Station(self.control.stations.list[i].serial, k - 18);
-                        let (title, text) = (set.label.clone(), v.show());
+                        let (title, text) = (words::told(&set.label), v.show());
                         self.enter(what, &title, text, "A text for the script");
                         return Ok(());
                     }
@@ -401,11 +401,11 @@ impl Studio {
     /// Say how the station on show is doing.
     fn station_told(&mut self) {
         let Some((_, x)) = self.station() else {
-            self.status = "Add a controller, then choose its script and its port".into();
+            self.status = say("Add a controller, then choose its script and its port").into();
             return;
         };
         let port = x.setup.input.as_ref().map(|id| self.port_name(id));
-        let port = port.unwrap_or_else(|| "No port".into());
+        let port = port.unwrap_or_else(|| say("No port").into());
         let why = match self.station_state(x) {
             stations::State::Broken | stations::State::Before => {
                 x.broken.as_ref().map(ToString::to_string)
@@ -415,9 +415,9 @@ impl Studio {
                 let mut all = all.filter_map(|id| self.control.ports.trouble(id));
                 all.next().map(str::to_string)
             }
-            s => Some(s.name().into()),
+            s => Some(say(s.name()).into()),
         };
-        self.status = format!("{port}   •   {}", why.unwrap_or_default());
+        self.status = said!("{port}   •   {why}", port, why = why.unwrap_or_default());
     }
     /// Text that was typed for one of these pages.
     pub(in crate::studio) fn station_typed(&mut self, what: &What, text: &str) -> Result<()> {
@@ -431,17 +431,17 @@ impl Studio {
                 let mut all = vec![];
                 for one in text.split([',', ' ', ';']).filter(|t| !t.is_empty()) {
                     let at = host::target(one)
-                        .with_context(|| format!("{one} is no address such as 127.0.0.1:9001"))?;
+                        .with_context(|| told!("{one} is no address such as 127.0.0.1:9001", one = own(one)))?;
                     all.push(at.to_string());
                 }
                 ensure!(
                     all.len() <= host::TARGETS,
-                    "At most {} addresses",
-                    host::TARGETS
+                    "At most {what} addresses",
+                    what = host::TARGETS
                 );
                 let n = all.len();
                 self.station_change(i, |s| s.allowed = all)?;
-                self.status = format!("{n} network addresses for this script");
+                self.status = said!("{n} network addresses for this script", n);
             }
             What::Station(serial, k) => {
                 let i = place(self, *serial)?;
@@ -517,20 +517,22 @@ impl Studio {
                 while !self.control.net.clients.is_empty() {
                     self.net_forget(0);
                 }
-                self.status = "All clients are forgotten until they send something again".into();
+                self.status = say("All clients are forgotten until they send something again").into();
             }
             5..=7 => {
                 let [taken, ignored, lost] = self.control.net.counts();
-                self.status = format!(
-                    "{taken} packets   •   {ignored} ignored, malformed or too large   •   {lost} left out, too many at once"
-                );
+                self.status = said!(
+                    "{taken} packets   •   {ignored} ignored, malformed or too large   •   {lost} left out, too many at once",
+                    taken,
+                    ignored,
+                    lost);
             }
             9 => {
                 let last = self.control.net.last.clone();
                 let (owner, param) = last.context("Move a setting first")?;
                 let address = self.address_of(owner, &param);
                 let address = address.context("This setting has no address")?;
-                self.status = format!("/param/{address}");
+                self.status = format!("/param/{address}").into();
             }
             10..=13 => self.feed_tool(k - 10, d),
             _ => {}
@@ -540,9 +542,10 @@ impl Studio {
     fn net_told(&mut self) {
         let n = &self.control.net;
         self.status = match (n.set.on, n.listening(), n.trouble()) {
-            (false, ..) => "Network control is off".into(),
-            (_, Some(at), _) => format!("Listening at {at}"),
-            (.., why) => why.unwrap_or("Not listening").into(),
+            (false, ..) => say("Network control is off").into(),
+            (_, Some(at), _) => said!("Listening at {at}", at),
+            (.., Some(why)) => why.to_string().into(),
+            _ => say("Not listening").into(),
         };
     }
 
@@ -572,12 +575,12 @@ impl Studio {
                         }
                     });
                     let fixed = vec![
-                        plain("", "No controller has a script yet.".into()),
-                        plain("", "Add makes one for a port that is free. Then choose the script that fits the device.".into()),
+                        plain("", say("No controller has a script yet.").into()),
+                        plain("", say("Add makes one for a port that is free. Then choose the script that fits the device.").into()),
                         plain("folder", folder),
                     ];
                     return Some(Panel {
-                        title: "Monitor".into(),
+                        title: say("Monitor").into(),
                         fixed,
                         rows: vec![],
                     });
@@ -593,26 +596,26 @@ impl Studio {
                 let entry = self.control.stations.library.find(&x.setup.script);
                 match (&x.broken, entry) {
                     (Some(f), _) => wrong(f.to_string()),
-                    (_, None) => wrong(format!("There is no script {}", x.setup.script)),
+                    (_, None) => wrong(told!("There is no script {script}", script = x.setup.script)),
                     _ => {}
                 }
                 for (f, n) in x.faults.iter().rev().take(4) {
                     wrong(match n {
                         1 => f.to_string(),
-                        n => format!("{f} ({n} times)"),
+                        n => told!("{f} ({n} times)", f, n),
                     });
                 }
                 let about = entry.and_then(|e| e.program.as_ref().ok());
                 if let Some(p) = about.filter(|p| !p.about.is_empty()) {
-                    fixed.push(plain("about", p.about.clone()));
+                    fixed.push(plain("about", words::told(&p.about)));
                 }
                 if let Some(e) = entry.filter(|e| e.own()) {
                     fixed.push(plain("file", e.key.clone()));
                 }
                 let port = x.setup.input.as_ref().map(|id| self.port_name(id));
-                let port = port.unwrap_or_else(|| "no port".into());
+                let port = port.unwrap_or_else(|| say("no port").into());
                 (
-                    format!("Monitor: {port}"),
+                    told!("Monitor: {port}", port),
                     fixed,
                     rows(&x.feed, p.station.which),
                 )
@@ -637,10 +640,10 @@ impl Studio {
                     fixed.extend(address.map(|a| plain("moved", format!("/param/{a}"))));
                 }
                 for c in n.clients.iter().take(4) {
-                    let text = format!("{}, follows {}", c.at, c.follows());
+                    let text = told!("{at}, follows {follows}", at = c.at, follows = c.follows());
                     fixed.push(plain("client", text));
                 }
-                ("Monitor".into(), fixed, rows(&n.feed, p.station.which))
+                (say("Monitor").into(), fixed, rows(&n.feed, p.station.which))
             }
             _ => return None,
         };

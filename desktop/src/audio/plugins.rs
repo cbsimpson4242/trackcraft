@@ -39,7 +39,8 @@ use super::{
 };
 use crate::session::rate::Rate;
 use crate::session::{control::Book, expression::Lane};
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -539,8 +540,8 @@ impl Plugin {
         let mark = Mark::of(&self.path)?;
         ensure!(
             approvals()?.contains(&mark),
-            "{} is not approved on this computer. Approve the plugin before using it",
-            self.label
+            "{label} is not approved on this computer. Approve the plugin before using it",
+            label = self.label
         );
         Ok(mark)
     }
@@ -987,11 +988,11 @@ impl Host {
             Link::spawn(None)?
         };
         let host = Self::start(link, &request, plugin.state.bytes()?)
-            .with_context(|| format!("Cannot open {}", plugin.label))?;
+            .with_context(|| told!("Cannot open {label}", label = plugin.label))?;
         ensure!(
             host.instrument || !plugin.instrument,
-            "{} is not an instrument",
-            plugin.label
+            "{label} is not an instrument",
+            label = plugin.label
         );
         Ok(host)
     }
@@ -1665,7 +1666,7 @@ impl Link {
 
     fn died(&mut self) -> anyhow::Error {
         let limit = Duration::from_millis(100);
-        anyhow!("{}", self.process.explain(self.who, limit))
+        anyhow!("{explain}", explain = self.process.explain(self.who, limit))
     }
 
     /// Ends the process, unless it still serves others well.

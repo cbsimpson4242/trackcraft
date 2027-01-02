@@ -58,7 +58,7 @@ impl Studio {
         self.now.clip = at.1;
         self.pick_clips(vec![at]);
         let name = self.now.session.tracks[at.0].lane.clips[at.1].name();
-        self.status = format!("Clip {name}");
+        self.status = said!("Clip {name}", name = known(name));
         Ok(())
     }
     /// Move a clip by so many beats.

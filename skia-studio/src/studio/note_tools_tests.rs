@@ -174,7 +174,7 @@ fn the_palette_leads_to_the_controls_of_the_note_tools() -> Result<()> {
                 match why {
                     None => {
                         let t = &a.panel.tools[found.with_context(|| c.id.to_string())?];
-                        assert_eq!((t.group, t.label.as_str()), (group, label));
+                        assert_eq!((t.group, t.label.as_ref()), (group, label));
                         led.insert((group, label));
                     }
                     Some(why) => assert!(found.is_err(), "{label} is there despite: {why}"),

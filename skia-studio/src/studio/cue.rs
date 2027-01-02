@@ -46,15 +46,15 @@ impl Listening {
 /// The crossfader in words: how far it is towards a side.
 pub fn place(at: f32) -> String {
     match ((at - 0.5) * 200.).round() as i32 {
-        0 => "Centre".into(),
-        n if n < 0 => format!("{} A", -n),
-        n => format!("{n} B"),
+        0 => say("Centre").into(),
+        n if n < 0 => told!("{what} A", what = -n),
+        n => told!("{n} B", n),
     }
 }
 pub fn level(gain: f32) -> String {
     match gain < 1e-4 {
-        true => "-inf dB".into(),
-        false => format!("{:.1} dB", (200. * gain.log10()).round() / 10. + 0.),
+        true => say("-inf dB").into(),
+        false => told!("{what:.1} dB", what = (200. * gain.log10()).round() / 10. + 0.),
     }
 }
 pub fn side_name(side: Option<Side>) -> &'static str {
@@ -111,7 +111,7 @@ impl Studio {
         };
         write().with_context(|| {
             let path = path.display();
-            format!("Changed until you close TrackCraft, but not saved in {path}")
+            told!("Changed until you close TrackCraft, but not saved in {path}", path)
         })
     }
     /// A playback has just been opened.
@@ -146,10 +146,10 @@ impl Studio {
     pub(super) fn outputs_step(&mut self, d: i32) -> Result<()> {
         self.cue_step(d);
         self.status = match self.cue_jack() {
-            None => "The cue shares the output of the mix. Cue mix sets how much".into(),
-            Some(jack) => format!(
-                "The cue, previews and keys that you play go to {}",
-                self.jack_name(false, jack)
+            None => say("The cue shares the output of the mix. Cue mix sets how much").into(),
+            Some(jack) => said!(
+                "The cue, previews and keys that you play go to {jack_name}",
+                jack_name = self.jack_name(false, jack)
             ),
         };
         Ok(())
@@ -233,8 +233,8 @@ impl Studio {
                 .for_each(|b| b.cue = on);
         })?;
         self.status = match on {
-            true => format!("{name} on the cue   •   The mix goes on as it is"),
-            false => format!("{name} off the cue"),
+            true => said!("{name} on the cue   •   The mix goes on as it is", name),
+            false => said!("{name} off the cue", name),
         };
         Ok(())
     }
@@ -258,8 +258,8 @@ impl Studio {
             }
         })?;
         self.status = match alone {
-            true => "Nothing is on the cue".into(),
-            false => "Alone on the cue   •   The mix goes on as it is".into(),
+            true => say("Nothing is on the cue").into(),
+            false => say("Alone on the cue   •   The mix goes on as it is").into(),
         };
         Ok(())
     }
@@ -277,7 +277,7 @@ impl Studio {
             s.tracks.iter_mut().for_each(|t| t.lane.routing.cue = false);
             s.routing.buses.iter_mut().for_each(|b| b.cue = false);
         })?;
-        self.status = "Nothing is on the cue".into();
+        self.status = say("Nothing is on the cue").into();
         Ok(())
     }
     /// The next side of the crossfader for these. They all follow the first.
@@ -310,8 +310,8 @@ impl Studio {
                 .for_each(|b| b.side = side);
         })?;
         self.status = match side {
-            Some(side) => format!("On side {} of the crossfader", side.name()),
-            None => "On neither side of the crossfader".into(),
+            Some(side) => said!("On side {side} of the crossfader", side = side.name()),
+            None => say("On neither side of the crossfader").into(),
         };
         Ok(())
     }
@@ -328,16 +328,16 @@ impl Studio {
             Param::Crossfade => place(m.fade),
             Param::CueLevel => level(m.cue),
             Param::Trim(of) => stemview::told(m.trims.gain(of)),
-            _ => format!("{:.0}% cue", m.blend * 100.),
+            _ => told!("{blend:.0}% cue", blend = m.blend * 100.),
         }
     }
     /// What the three controls of the master say.
     pub(super) fn desk_says(&self, param: &Param) -> String {
         let name = match param {
-            Param::Trim(of) => &format!("{} trim", of.name()),
-            Param::Crossfade => "Crossfader",
-            Param::CueLevel => "Cue level",
-            _ => "Cue mix",
+            Param::Trim(of) => told!("{of} trim", of = of.name()),
+            Param::Crossfade => told!("Crossfader"),
+            Param::CueLevel => told!("Cue level"),
+            _ => told!("Cue mix"),
         };
         format!("{name} • {}", self.desk_value(param))
     }
@@ -356,7 +356,7 @@ impl Studio {
             self.commit(base);
             self.update_mix();
         }
-        self.status = self.desk_says(param);
+        self.status = self.desk_says(param).into();
         Ok(())
     }
     /// The same by a step: a twentieth of the way, or a decibel.
@@ -413,16 +413,16 @@ impl Studio {
     pub(super) fn open_cue(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.phones.open = true;
-        self.status = "Crossfader and cue   •   F1 returns to Session".into();
+        self.status = say("Crossfader and cue   •   F1 returns to Session").into();
         Ok(())
     }
     pub(super) fn cue_tools(&self) -> Vec<Tool> {
         let m = &self.now.session.routing.master;
-        let bar = |label: &str, value: String, level: f32, active: bool| Tool {
+        let bar = |label: &'static str, value: String, level: f32, active: bool| Tool {
             level,
             ..tool(PAGE, label, value, active)
         };
-        let fader = |label: &str, value: String, level: f32| Tool {
+        let fader = |label: &'static str, value: String, level: f32| Tool {
             level,
             ..tool("Crossfader", label, value, false)
         };
@@ -438,7 +438,7 @@ impl Studio {
             Err(_) => (false, None),
         };
         let on = |on: bool| if on { "On" } else { "Off" };
-        let listens = |label: &str, value: String, active| tool("Listening", label, value, active);
+        let listens = |label: &'static str, value: String, active| tool("Listening", label, value, active);
         let mut all = vec![
             fader("Position", place(m.fade), m.fade),
             tool("Crossfader", "Curve", m.law.name(), m.law != Law::Power),
@@ -451,20 +451,20 @@ impl Studio {
             tool("Crossfader", "Centre", "Reset", false),
             tool(PAGE, "Track on cue", on(cue), cue),
             bar("Level", level(m.cue), m.cue / 2., false),
-            bar("Mix", format!("{:.0}% cue", m.blend * 100.), m.blend, false),
+            bar("Mix", told!("{blend:.0}% cue", blend = m.blend * 100.), m.blend, false),
             tool(PAGE, "Clear cues", self.key_text("cue.clear"), self.cued()),
             listens(
                 "Outputs",
                 self.cue_jack()
-                    .map_or("With the mix".into(), |j| self.jack_name(false, j)),
+                    .map_or(say("With the mix").into(), |j| self.jack_name(false, j)),
                 self.cue_jack().is_some(),
             ),
             listens(
                 "Metronome",
-                self.phones.beat.name().into(),
+                say(self.phones.beat.name()).into(),
                 self.phones.beat != Beat::Main,
             ),
-            listens("Solo cues", on(self.phones.solo).into(), self.phones.solo),
+            listens("Solo cues", say(on(self.phones.solo)).into(), self.phones.solo),
             listens("Back to session", self.key_text("go.session"), false),
         ];
         all.extend(self.click_rows());

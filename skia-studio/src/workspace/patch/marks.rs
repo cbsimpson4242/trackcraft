@@ -259,20 +259,20 @@ pub(super) fn picture(
 /// A value in the unit that it is meant in.
 pub(super) fn in_unit(unit: f32, v: f32) -> String {
     match unit as u8 {
-        0 => format!("{v:.3}"),
-        1 => format!("{:.1}%", v * 100.),
-        2 if v == 0. => "-inf dB".into(),
-        2 => format!("{:.1} dB", 20. * v.abs().log10()),
+        0 => told!("{v:.3}", v),
+        1 => told!("{number:.1}%", number = v * 100.),
+        2 if v == 0. => say("-inf dB").into(),
+        2 => told!("{level:.1} dB", level = 20. * v.abs().log10()),
         // One is a kilohertz, as the pitch tools have it.
-        3 => format!("{:.1} Hz", v * 1000.),
+        3 => told!("{number:.1} Hz", number = v * 1000.),
         4 => {
             let key = v * 12. + 60.;
             let cents = ((key - key.round()) * 100.).round();
-            format!("{} {cents:+.0}", key_name(key.round()))
+            told!("{key_name} {cents:+.0}", key_name = key_name(key.round()), cents)
         }
-        5 => format!("{:+.2} st", v * 12.),
-        _ if v > 0.5 => "Open".into(),
-        _ => "Closed".into(),
+        5 => told!("{number:+.2} st", number = v * 12.),
+        _ if v > 0.5 => say(crate::lang::twice::arm::IS_OPEN).into(),
+        _ => say("Closed").into(),
     }
 }
 
@@ -322,7 +322,7 @@ fn needle(
         x + w / 2.,
         y + h * 0.28,
         print(20., z),
-        &key_name(key as f32),
+        key_name(key as f32),
         ink,
     );
     let hz = 261.625_58 * 2f32.powf(pitch);
@@ -330,10 +330,10 @@ fn needle(
         x + 6. * z,
         y + 9. * z,
         print(8.5, z),
-        &format!("{hz:.1} Hz"),
+        &told!("{hz:.1} Hz", hz),
         DIM,
     );
-    let off = format!("{cents:+.1} cents");
+    let off = told!("{cents:+.1} cents", cents);
     d.right(x + w - 6. * z, y + 9. * z, print(8.5, z), &off, ink);
     let px = at(cents);
     d.poly(

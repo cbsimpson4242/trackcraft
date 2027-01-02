@@ -15,7 +15,8 @@ use super::{
 };
 use crate::audio::exact::Exact;
 use crate::session::{decode, Session};
-use anyhow::{ensure, Context, Result};
+use crate::lang::{Context};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     f64::consts::TAU,
@@ -86,10 +87,11 @@ impl Own {
     pub fn new(name: &str, pcm: &[f32], size: usize) -> Result<Self> {
         ensure!(
             (SHORTEST..=LONGEST).contains(&size),
-            "A cycle has {SHORTEST} to {LONGEST} samples"
-        );
+            "A cycle has {SHORTEST} to {LONGEST} samples",
+            SHORTEST,
+            LONGEST);
         let count = pcm.len() / size;
-        ensure!(count > 0, "There is not one whole cycle of {size} samples");
+        ensure!(count > 0, "There is not one whole cycle of {size} samples", size);
         let most = count.min(MOST).min(ROOM / size);
         let place = |i: usize| match most {
             1 => 0,
@@ -226,7 +228,7 @@ pub fn import(path: &Path, layout: Option<Layout>) -> Result<Own> {
         Layout::Row(n) => n,
         Layout::Single => {
             let n = pcm.len();
-            ensure!(n <= LONGEST, "One cycle has {LONGEST} samples at most");
+            ensure!(n <= LONGEST, "One cycle has {LONGEST} samples at most", LONGEST);
             n
         }
     };

@@ -245,7 +245,7 @@ impl Reach<'_> {
                     s.name.eq_ignore_ascii_case(name) || s.short.eq_ignore_ascii_case(name)
                 };
                 let i = key::SCALES.iter().position(same);
-                Some(i.ok_or_else(|| format!("There is no scale called {name}"))? as u8)
+                Some(i.ok_or_else(|| told!("There is no scale called {name}", name = own(name)))? as u8)
             }
             None => None,
         };
@@ -338,7 +338,7 @@ impl Reach<'_> {
             G::Lane => {
                 let address = v.show();
                 if !address.is_empty() && self.a.setting_at(&address).is_none() {
-                    return Err(format!("There is no setting at {address}"));
+                    return Err(told!("There is no setting at {address}", address));
                 }
                 self.c.curve = address;
             }
@@ -377,7 +377,7 @@ impl Reach<'_> {
                 let f = self.a.now.session.cues.get(Self::nth(at, 0)?).cloned();
                 if let Some(f) = f {
                     let done = match self.a.capturing() || self.a.live.running {
-                        true => Err(anyhow::anyhow!(commands::TAKING)),
+                        true => Err(anyhow!(commands::TAKING)),
                         false => self.a.flag_go(&f),
                     };
                     self.say(done);
@@ -385,7 +385,7 @@ impl Reach<'_> {
             }
             G::PointAdd | G::PointRemove => {
                 let Some(lane) = self.curve() else {
-                    return Err("Choose a setting first, with automation.setting".into());
+                    return Err(crate::lang::say("Choose a setting first, with automation.setting").into());
                 };
                 let done = match what {
                     G::PointAdd => {
@@ -412,7 +412,7 @@ impl Reach<'_> {
                     (G::ClipSplit, Some(at)) => self.a.clip_split(clip, at),
                     (G::ClipDuplicate, _) => self.a.clip_repeat(clip),
                     (G::ClipDelete, _) => self.a.clip_delete(clip),
-                    _ => return Err("A number of beats is missing".into()),
+                    _ => return Err(crate::lang::say("A number of beats is missing").into()),
                 };
                 self.say(done);
             }
@@ -492,11 +492,11 @@ impl Reach<'_> {
             let mut all = Moves::ALL.iter();
             let kind = all.find(|k| k.name().eq_ignore_ascii_case(name.trim()));
             let Some(kind) = kind else {
-                return Err(format!("There is no modulator called {name}"));
+                return Err(told!("There is no modulator called {name}", name));
             };
             let done = match self.seat_of_movers() {
                 Some((whose, home)) => self.a.mover_add(whose, home, *kind),
-                None => Err(anyhow::anyhow!("This device takes no modulators")),
+                None => Err(anyhow!("This device takes no modulators")),
             };
             self.ok(done);
             return Ok(());
@@ -518,7 +518,7 @@ impl Reach<'_> {
                 let amount = args.get(1).map_or(Ok(0.5), number)?.clamp(-1., 1.);
                 let all = self.a.addresses(whose.0);
                 let Some(found) = all.iter().find(|x| x.0 == name) else {
-                    return Err(format!("There is no setting at {name}"));
+                    return Err(told!("There is no setting at {name}", name));
                 };
                 self.a.mover_assign(whose, id, &found.1, amount as f32)
             }

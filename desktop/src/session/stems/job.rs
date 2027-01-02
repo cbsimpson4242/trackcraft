@@ -11,7 +11,7 @@ use super::{
     Quality, Ways,
 };
 use crate::session::{stretch::Progress, Media};
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 /// Stems are multiples of this, so that they add up without rounding: the last
 /// one is then as exact as the source. It is the step of audio with 24 bits.
@@ -102,7 +102,7 @@ pub(super) fn in_stretches(
             let mut done = vec![work(k)];
             done.extend(all.into_iter().map(|h| {
                 h.join()
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("The split stopped")))
+                    .unwrap_or_else(|_| Err(anyhow!("The split stopped")))
             }));
             done
         });

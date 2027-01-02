@@ -378,8 +378,8 @@ impl Sequence {
         let most = self.most_notes();
         ensure!(
             self.notes.len() + more <= most,
-            "This track holds {most} notes"
-        );
+            "This track holds {most} notes",
+            most);
         Ok(())
     }
     /// Notes it may have, in one clip or in all of them.
@@ -1095,7 +1095,7 @@ fn synthesize(
                 .chain(rest.into_iter().map(|h| h.join()))
                 .collect::<std::thread::Result<Vec<_>>>()
         })
-        .map_err(|_| anyhow::anyhow!("Note renderer stopped"))?;
+        .map_err(|_| anyhow!("Note renderer stopped"))?;
         for x in done.into_iter().flatten() {
             write(x)?;
         }
@@ -1366,7 +1366,7 @@ impl Track {
         let before = self.sequence()?;
         let mut after = before.clone();
         after.bars += bars;
-        ensure!(after.bars <= MAX_BARS, "This track holds {MAX_BARS} bars");
+        ensure!(after.bars <= MAX_BARS, "This track holds {MAX_BARS} bars", MAX_BARS);
         let base = before.ticks();
         after.notes.extend(notes.into_iter().map(|n| Note {
             tick: base + n.tick,

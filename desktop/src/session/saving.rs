@@ -120,12 +120,12 @@ impl Session {
             (Expect::Version(v), Some(now)) => v == now,
         };
         let changed = "The file was changed by something else meanwhile. Save again to decide";
-        ensure!(agrees(), "{changed}");
+        ensure!(agrees(), "{changed}", changed);
         let (dir, mark) = parts(path)?;
         let mut tmp = tempfile::Builder::new()
             .prefix(&format!("{mark}{}-", std::process::id()))
             .tempfile_in(dir)
-            .with_context(|| format!("Cannot write in {}", dir.display()))?;
+            .with_context(|| told!("Cannot write in {dir}", dir = dir.display()))?;
         if let Ok(m) = std::fs::metadata(path) {
             // It stays readable for whoever could read it.
             tmp.as_file().set_permissions(m.permissions())?;
@@ -160,7 +160,7 @@ impl Session {
             Ok(())
         };
         check().context("Not saved, as reading it back failed. The file is as it was")?;
-        ensure!(agrees(), "{changed}");
+        ensure!(agrees(), "{changed}", changed);
         if path.exists() {
             let back = || -> Result<()> {
                 watch(Step::Backup)?;

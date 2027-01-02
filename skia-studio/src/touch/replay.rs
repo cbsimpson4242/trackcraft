@@ -15,7 +15,8 @@
 //! the windowing library like real ones. It has no events for pens, so those
 //! are handed over behind it.
 use super::{Contact, Id, Kind, Phase};
-use anyhow::{Context, Result};
+use crate::lang::{own, Context};
+use anyhow::Result;
 use std::{
     io::{Read, Seek, SeekFrom},
     path::PathBuf,
@@ -36,7 +37,7 @@ pub fn line(text: &str) -> Result<Option<Contact>> {
         return Ok(None);
     }
     let mut words = text.split_whitespace();
-    let mut next = |what: &str| words.next().with_context(|| format!("{what} is missing"));
+    let mut next = |what: &'static str| words.next().with_context(|| told!("{what} is missing", what));
     let at = Duration::from_millis(next("The time")?.parse()?);
     let phase = match next("What happens")? {
         "down" => Phase::Down,
@@ -45,13 +46,13 @@ pub fn line(text: &str) -> Result<Option<Contact>> {
         "cancel" => Phase::Cancel,
         "hover" => Phase::Hover,
         "away" => Phase::Away,
-        x => anyhow::bail!("{x} is nothing that a contact does"),
+        x => bail!("{x} is nothing that a contact does", x = own(x)),
     };
     let kind = match next("Finger or pen")? {
         "finger" => Kind::Finger,
         "pen" => Kind::Pen,
         "eraser" => Kind::Eraser,
-        x => anyhow::bail!("{x} is no kind of contact"),
+        x => bail!("{x} is no kind of contact", x = own(x)),
     };
     let id = next("The number")?.parse()?;
     let place = (next("x")?.parse()?, next("y")?.parse()?);

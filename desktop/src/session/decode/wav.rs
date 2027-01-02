@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! WAV in every common encoding, including the 64-bit RF64 and BW64 forms.
 use super::{Hint, Info, Input, Pcm, Raw, MAX_CHANNELS};
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use std::io::SeekFrom;
 
 /// Chunks looked at before the rest of a file is ignored.
@@ -53,8 +54,8 @@ fn format(b: &[u8]) -> Result<Option<Format>> {
     }
     ensure!(
         (1..=MAX_CHANNELS).contains(&channels),
-        "WAV files with 1 to {MAX_CHANNELS} channels can be read"
-    );
+        "WAV files with 1 to {MAX_CHANNELS} channels can be read",
+        MAX_CHANNELS);
     ensure!(
         block > 0 && block.is_multiple_of(channels),
         "The WAV format description is damaged"
@@ -67,7 +68,7 @@ fn format(b: &[u8]) -> Result<Option<Format>> {
         (3, 8) => Pcm::F64,
         (6, 1) => Pcm::Alaw,
         (7, 1) => Pcm::Ulaw,
-        (_, n) => bail!("WAV with {n} bytes per sample is not supported"),
+        (_, n) => bail!("WAV with {n} bytes per sample is not supported", n),
     };
     Ok(Some(Format {
         pcm,

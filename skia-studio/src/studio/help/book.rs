@@ -50,15 +50,15 @@ pub fn commands(map: &keymap::Keymap, query: &str, here: Option<&[Context]>) -> 
                 continue;
             }
         }
-        let keys: Vec<_> = map.keys(i).iter().map(Chord::to_string).collect();
-        let place = format!("{} {}", c.category, c.context.name());
-        let fits = palette::score(query, &c.name, &place, &keys.join(", "), &c.about);
+        let keys: Vec<_> = map.keys(i).iter().map(Chord::label).collect();
+        let place = told!("{category} {context}", category = c.category, context = c.context.name());
+        let fits = palette::score(query, &c.name.text(), &place, &keys.join(", "), &c.about.text());
         if !query.trim().is_empty() && fits.is_none() {
             continue;
         }
         let title = match c.context.name() {
             name if name == c.category => name.to_string(),
-            name => format!("{}   •   {name}", c.category),
+            name => told!("{category}   •   {name}", category = c.category, name),
         };
         if title != group {
             group = title.clone();
@@ -161,6 +161,15 @@ impl Studio {
         self.help_refresh();
         Ok(())
     }
+    /// The help speaks another language now.
+    pub(in crate::studio) fn manual_turned(&mut self) {
+        if let Some(m) = &mut self.desk.help.manual {
+            m.index = Rc::new(search::Index::new(&self.desk.help.texts));
+            self.book_find();
+            self.book_locate();
+        }
+        self.help_refresh();
+    }
     /// Show the row of the topic that is open.
     fn book_locate(&mut self) {
         let shown_in = self.over_height();
@@ -168,7 +177,7 @@ impl Studio {
         let Some(m) = g.manual.as_mut().filter(|m| !m.keys) else {
             return;
         };
-        let area = g.texts.topic(&m.reader.place.topic).map(|t| t.area.clone());
+        let area = Some(g.texts.area(&m.reader.place.topic).to_string()).filter(|a| !a.is_empty());
         if m.query.trim().is_empty() && area.is_some() && m.open != area {
             m.open = area;
             self.book_find();
@@ -201,8 +210,8 @@ impl Studio {
                 let mut rows = vec![];
                 let mut area = "";
                 for t in search::topics(&g.texts) {
-                    if t.area != area {
-                        area = &t.area;
+                    if g.texts.area(&t.id) != area {
+                        area = g.texts.area(&t.id);
                         rows.push(Entry::Area(area.into()));
                     }
                     if m.open.as_deref() == Some(area) {
@@ -210,7 +219,7 @@ impl Studio {
                         rows.push(Entry::Found(Found {
                             place: Place::topic(&t.id),
                             title: g.texts.title(&t.id),
-                            side: family.unwrap_or_default().into(),
+                            side: say(family.unwrap_or_default()).into(),
                         }));
                     }
                 }

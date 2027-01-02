@@ -118,7 +118,7 @@ impl Studio {
             Err(e) => {
                 // Kept as it is until something new is stored.
                 let _ = std::fs::copy(&path, path.with_extension("json.old"));
-                self.status = format!("Pages for kinds of devices could not be read   •   {e:#}");
+                self.status = said!("Pages for kinds of devices could not be read   •   {e:#}", e);
             }
         }
     }
@@ -161,7 +161,7 @@ impl Studio {
             }
             Place::Container => {
                 let rig = l.rig.as_ref()?;
-                word("container", &rig.kind, rig.title())
+                word("container", &rig.kind, &rig.title())
             }
             _ => None,
         }

@@ -47,14 +47,14 @@ impl Studio {
     /// New dice for the selected points, or for the whole curve.
     pub(in crate::studio) fn curve_dice(&mut self) -> Result<()> {
         if let Some(why) = self.curve_range_refusal(true) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut all = self.curve_points();
         let chosen = self.envelope.selected.clone();
         let some = all.iter().any(|p| chosen.contains(&p.at));
         thrown::again(&mut all, |p| !some || chosen.contains(&p.at), chance());
         self.curve_edit(None, all)?;
-        self.status = "New dice   •   Ctrl+Z to undo".into();
+        self.status = say("New dice   •   Ctrl+Z to undo").into();
         Ok(())
     }
     /// What a control of the page says of the selected points.
@@ -63,7 +63,7 @@ impl Studio {
         let picked = points.iter().filter(|p| chosen.contains(&p.at));
         let (text, mixed) = inspector::agree(picked.map(Point::spread), |s| show(*s));
         if mixed {
-            "Mixed".into()
+            say("Mixed").into()
         } else {
             text
         }

@@ -2,6 +2,7 @@
 //! Controllers and MIDI connections as a project keeps them: what moves which
 //! parameter, pages of remote controls, and where the notes of a track come
 //! from and go to.
+use crate::lang::say;
 use crate::audio::automation::Param;
 use serde::{Deserialize, Serialize};
 
@@ -57,9 +58,9 @@ impl Signal {
             Self::Cc(n) => format!("CC {n}"),
             Self::Fine(n) => format!("CC {n}+{}", n + 32),
             Self::Nrpn(n) => format!("NRPN {n}"),
-            Self::Bend => "Pitch bend".into(),
-            Self::Pressure => "Pressure".into(),
-            Self::Note(n) => format!("Note {n}"),
+            Self::Bend => say("Pitch bend").into(),
+            Self::Pressure => say("Pressure").into(),
+            Self::Note(n) => told!("Note {n}", n),
         }
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The device's side of a script: which message is which control, and what a
 //! value is in bytes.
+use crate::lang::{own, say};
 use super::{
     super::{mapping, mcu, profile::Send},
     lang::{Colors, Kind, Shade, Shows},
@@ -43,25 +44,25 @@ pub fn template(text: &str) -> Result<Vec<Piece>, String> {
             "{i}" => Piece::Index,
             "{sum}" => Piece::Sum,
             w if w.starts_with('{') => {
-                return Err(format!("{w} is not something that can be filled in"))
+                return Err(told!("{w} is not something that can be filled in", w = own(w)))
             }
             w => Piece::Byte(
                 u8::from_str_radix(w, 16)
                     .ok()
                     .filter(|_| w.len() <= 2)
-                    .ok_or_else(|| format!("\"{w}\" is not a byte. Bytes are written 00 to ff"))?,
+                    .ok_or_else(|| told!("\"{w}\" is not a byte. Bytes are written 00 to ff", w = own(w)))?,
             ),
         })
     };
     let all: Vec<Piece> = text.split_whitespace().map(one).collect::<Result<_, _>>()?;
     match all.first() {
         Some(Piece::Byte(0x80..)) if all.len() <= 512 => {}
-        Some(Piece::Byte(0x80..)) => return Err("This message is too long".into()),
-        _ => return Err("A message begins with a byte from 80 to ff".into()),
+        Some(Piece::Byte(0x80..)) => return Err(say("This message is too long").into()),
+        _ => return Err(say("A message begins with a byte from 80 to ff").into()),
     }
     let long = all[0] == Piece::Byte(0xf0);
     if long != (all.last() == Some(&Piece::Byte(0xf7))) {
-        return Err("A message that begins with f0 ends with f7".into());
+        return Err(say("A message that begins with f0 ends with f7").into());
     }
     Ok(all)
 }
@@ -255,14 +256,14 @@ impl Outlet {
                 }
                 None => match named(t) {
                     Some(s) => shade(s),
-                    None => return Err(format!("This light has no color called {t}")),
+                    None => return Err(told!("This light has no color called {t}", t)),
                 },
             },
             (_, Value::None) => match named("off") {
                 Some(s) => shade(s),
                 None => self.rest,
             },
-            (_, v) => return Err(format!("A {} cannot be shown here", v.kind())),
+            (_, v) => return Err(told!("A {kind} cannot be shown here", kind = v.kind())),
         };
         let most = if self.to.wide() { 16383. } else { 127. };
         let raw = raw.round().clamp(0., most) as u16;

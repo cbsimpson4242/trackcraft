@@ -126,7 +126,7 @@ const LINES: &[(&str, Is)] = &[
     ("marker.remove", Text("Right-click the marker")),
     ("marker.move", Text("Drag the marker")),
     ("marker.*", Text("Click the marker")),
-    ("key.change", At(Sheet::Time, "Key", "From list")),
+    ("key.change", At(Sheet::Time, crate::lang::twice::TONALITY, "From list")),
     ("key.next", Text("Click the key in the row of keys above the tracks")),
     ("key.previous", Text("Click the key in the row of keys above the tracks")),
     ("key.*", Text("Drag the key in the row of keys above the tracks")),
@@ -246,6 +246,8 @@ const LINES: &[(&str, Is)] = &[
     ("help.focus", Nothing("It tells of what the pointer is on, so a button could only tell of itself")),
     ("help.hints", At(Sheet::Settings, "Help", "Hints")),
     ("help.language", At(Sheet::Settings, "Help", "Language")),
+    ("help.languages", Text("“Language” on the settings page goes through the same ones, one by one")),
+    ("help.language-gaps", Nothing("Only whoever writes a language needs it")),
     ("help.write-manual", Nothing("It is needed once, to print or to send the manual")),
     ("help.tour-*", Text("The buttons on the card of the tour")),
     ("lanes.master", Text("The switch for lanes beside the master below the tracks")),
@@ -392,12 +394,12 @@ pub fn told(command: usize) -> String {
         Page(c, right) => {
             let label = if c.named() { c.label } else { "its rows" };
             let how = if right { "right-click " } else { "" };
-            format!("On the screen: {}, {how}{}: {label}", c.sheet.name(), c.group)
+            told!("On the screen: {sheet}, {how}{group}: {label}", sheet = c.sheet.name(), how, group = c.group, label)
         }
-        Note(page, label) => format!("On the screen: note tools, {}: {label}", desk::PAGES[page]),
-        On(text) => format!("On the screen: {text}"),
-        No(why) if pins::fits(command) => format!("No control: {why}. Pin it for a button"),
-        No(why) => format!("No control: {why}"),
+        Note(page, label) => told!("On the screen: note tools, {what}: {label}", what = desk::PAGES[page], label),
+        On(text) => told!("On the screen: {text}", text),
+        No(why) if pins::fits(command) => told!("No control: {why}. Pin it for a button", why),
+        No(why) => told!("No control: {why}", why),
     }
 }
 

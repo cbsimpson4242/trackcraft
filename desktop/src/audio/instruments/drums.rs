@@ -34,7 +34,7 @@ pub const KNOBS: [[&str; 4]; 11] = [
     ["-", "-", "-", "-"],
     ["Tone", "Drive", "-", "-"],
     ["Sweep", "Sweep time", "Click", "Drive"],
-    ["Snap", "Snap tone", "Body length", "Drive"],
+    [crate::lang::twice::DRUM_SNAP, "Snap tone", "Body length", "Drive"],
     ["Metal", "Tone", "Tick", "Spread"],
     ["Bursts", "Tone", "Room", "Width"],
     ["Sweep", "Sweep time", "Skin", "Drive"],

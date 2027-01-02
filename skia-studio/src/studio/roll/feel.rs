@@ -5,6 +5,7 @@
 //!
 //! As with the notes themselves, a gesture works on a draft and only its end
 //! gives an `Edit`, so a long drag is one step back and leaves nothing behind.
+use crate::lang::say;
 use super::*;
 use crate::session::expression::{read, Lane, Point, LIFE};
 
@@ -611,8 +612,8 @@ impl Roll {
             _ => lane.name(),
         };
         let label = match hold {
-            Hold::Range { .. } => "Random range".into(),
-            _ => format!("{what} drawn for {}", plural(changed.count())),
+            Hold::Range { .. } => say("Random range").into(),
+            _ => told!("{what} drawn for {plural}", what, plural = plural(changed.count())),
         };
         let kept = |s: &Spot| {
             let points = notes[s.0].expression.curves.points(lane);
@@ -820,7 +821,7 @@ impl Roll {
                 self.feel.chosen.clear();
                 let edit = self.feel_done();
                 Ok(edit.map(|e| Edit {
-                    label: format!("{} cleared", lane.name()),
+                    label: told!("{lane} cleared", lane = lane.name()),
                     ..e
                 }))
             }
@@ -906,20 +907,22 @@ impl Roll {
         let spot = self.feel.chosen.last();
         let Some(&(i, t)) = spot.filter(|s| s.0 < self.notes.len()) else {
             let n = self.feel_notes().len();
-            return Some(format!("{}   •   {}", lane.name(), plural(n)));
+            return Some(told!("{lane}   •   {plural}", lane = lane.name(), plural = plural(n)));
         };
         let points = self.feel_curve(i);
         let p = points.iter().find(|p| p.0 == t)?;
         let share = t as f32 / LIFE as f32 * 100.;
         let wide = match self.feel_wide(i, t) {
             0 => String::new(),
-            s => format!(" {}", super::super::dice::show_note(lane, s)),
+            s => told!(" {what}", what = super::super::dice::show_note(lane, s)),
         };
-        Some(format!(
-            "{} {}{wide} at {share:.0}%   •   {} chosen",
-            lane.name(),
-            lane.show(p.1),
-            self.feel.chosen.len()
+        Some(told!(
+            "{lane} {show}{wide} at {share:.0}%   •   {chosen} chosen",
+            lane = lane.name(),
+            show = lane.show(p.1),
+            wide,
+            share,
+            chosen = self.feel.chosen.len()
         ))
     }
 }

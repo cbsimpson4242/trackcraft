@@ -52,6 +52,9 @@ pub enum Scope {
     Patterns(Aim),
     /// What a device, side input, module or modulator can listen to.
     Sources,
+    /// Languages of the program, and what the one in use lacks.
+    Languages,
+    LanguageGaps,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -83,6 +86,8 @@ impl Scope {
             Self::Patterns(_) => "Patterns of the project   •   Enter puts one into the clip",
             Self::Sources => "Listen to a track, bus or input   •   Enter chooses it",
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
+            Self::Languages => "Languages   •   Enter speaks one",
+            Self::LanguageGaps => "What is missing or wrong in the file of this language",
             Self::KeySets => "Sets of shortcuts   •   Enter uses one",
             Self::Pins => "Pin a command   •   Enter puts one on the bar or takes it off",
             Self::PinMenu => "Pinned command   •   Enter does what it says",
@@ -126,13 +131,13 @@ impl Studio {
                 let (all, at) = self.history();
                 let line = |(i, name): (usize, String)| {
                     let about = match i.cmp(&at) {
-                        std::cmp::Ordering::Equal => "The project is here now".to_string(),
+                        std::cmp::Ordering::Equal => say("The project is here now").to_string(),
                         std::cmp::Ordering::Less => {
-                            format!("{} back", arrange::count(at - i, "step"))
+                            told!("{what} back", what = arrange::count(at - i, "step"))
                         }
-                        _ => format!("{} ahead, undone", arrange::count(i - at, "step")),
+                        _ => told!("{what} ahead, undone", what = arrange::count(i - at, "step")),
                     };
-                    entry(i, name, format!("Step {i}"), about)
+                    entry(i, name, told!("Step {i}", i), about)
                 };
                 all.into_iter().enumerate().map(line).collect()
             }
@@ -143,7 +148,7 @@ impl Studio {
                     let mut e = entry(
                         i,
                         name.into_owned(),
-                        "Project".into(),
+                        say("Project").into(),
                         p.display().to_string(),
                     );
                     e.why = e.why.or(gone.then_some("The file is missing"));
@@ -155,21 +160,21 @@ impl Studio {
                 let own = self.shelf.settings.template.as_ref();
                 let line = |(i, (name, path)): (usize, (String, PathBuf))| {
                     let note = match own == Some(&name) {
-                        true => "New projects start with it".into(),
+                        true => say("New projects start with it").into(),
                         false => path.display().to_string(),
                     };
-                    entry(i, name, "Template".into(), note)
+                    entry(i, name, say("Template").into(), note)
                 };
                 self.templates().into_iter().enumerate().map(line).collect()
             }
             Scope::Versions => {
                 let line = |(i, v): (usize, projects::Version)| {
-                    let about = format!(
-                        "{}   •   {}",
-                        projects::ago(v.time),
-                        projects::bytes(v.bytes)
+                    let about = told!(
+                        "{what}   •   {with}",
+                        what = projects::ago(v.time),
+                        with = projects::bytes(v.bytes)
                     );
-                    entry(i, v.title, "Snapshot".into(), about)
+                    entry(i, v.title, say("Snapshot").into(), about)
                 };
                 self.versions().into_iter().enumerate().map(line).collect()
             }
@@ -179,19 +184,19 @@ impl Studio {
                     let (name, category, id) = match l.row {
                         Row::Track(i) => {
                             let t = &s.tracks[i].lane;
-                            (t.name.clone(), format!("Track {}", i + 1), t.folder)
+                            (t.name.clone(), told!("Track {number}", number = i + 1), t.folder)
                         }
                         Row::Folder(k) => {
                             let f = &s.folders[k];
-                            (f.name.clone(), "Folder".into(), f.parent)
+                            (f.name.clone(), say("Folder").into(), f.parent)
                         }
                     };
                     let path = s.folder_path(id);
                     let path = path.iter().filter_map(|id| s.folder(*id));
                     let path: Vec<&str> = path.map(|f| f.name.as_str()).collect();
                     let about = match path.is_empty() {
-                        true => "Select it and scroll to it".into(),
-                        false => format!("In {}", path.join(" / ")),
+                        true => say("Select it and scroll to it").into(),
+                        false => told!("In {path}", path = path.join(" / ")),
                     };
                     entry(i, name, category, about)
                 };
@@ -201,13 +206,13 @@ impl Studio {
                 let line = |(i, f): (usize, &session::range::Flag)| {
                     let secs = f.frame / RATE as u64;
                     let place = s.position(f.frame);
-                    let about = format!("At {place}   •   {}:{:02}", secs / 60, secs % 60);
-                    entry(i, f.name.clone(), format!("Marker {}", i + 1), about)
+                    let about = told!("At {place}   •   {secs}:{what:02}", place, secs = secs / 60, what = secs % 60);
+                    entry(i, f.name.clone(), told!("Marker {number}", number = i + 1), about)
                 };
                 s.cues.iter().enumerate().map(line).collect()
             }
             Scope::Curves => {
-                let line = |(i, (name, about))| entry(i, name, "Automation clip".into(), about);
+                let line = |(i, (name, about))| entry(i, name, say("Automation clip").into(), about);
                 self.blocks_files()
                     .into_iter()
                     .enumerate()
@@ -220,6 +225,7 @@ impl Studio {
             Scope::Patterns(to) => self.pattern_entries(to),
             Scope::Devices => self.nest_entries(why),
             Scope::KeySets => self.keysets_entries(),
+            Scope::Languages | Scope::LanguageGaps => self.languages_entries(scope),
             Scope::Pins | Scope::PinMenu => self.pins_entries(scope),
             Scope::Sources => self.source_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
@@ -249,6 +255,7 @@ impl Studio {
             Scope::Sources => self.source_start(),
             Scope::Displays => self.window_entry_start(),
             Scope::KeySets => self.keysets_start(),
+            Scope::Languages => self.languages_start(),
             Scope::Remotes | Scope::RemoteSettings => self.remote_entry_start(scope),
             _ => 0,
         }
@@ -294,7 +301,7 @@ impl Studio {
                 self.arrange.focus = true;
                 self.arrange.on = arrange::On::Tracks;
                 self.reveal_row(row);
-                self.status = format!("{name} selected");
+                self.status = said!("{name} selected", name = known(name));
                 Ok(())
             }
             Scope::Flags => {
@@ -308,6 +315,7 @@ impl Studio {
             Scope::Patterns(to) => self.pattern_run(to, n, name),
             Scope::Devices => self.nest_run(n),
             Scope::KeySets => self.keysets_run(n, name),
+            Scope::Languages | Scope::LanguageGaps => self.languages_run(scope, n),
             Scope::Pins | Scope::PinMenu => self.pins_picked(scope, n),
             Scope::Sources => self.source_run(n, name),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),

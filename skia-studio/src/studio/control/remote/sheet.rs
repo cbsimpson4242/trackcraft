@@ -32,13 +32,13 @@ fn full(s: &Session, owner: Owner, name: &str) -> String {
     match owner.host() {
         Owner::Slot(..) => name.into(),
         Owner::Track(i) | Owner::Clip(i, _) => {
-            let track = s.tracks.get(i).map_or("", |t| &t.lane.name);
-            format!("{track}: {name}")
+            let track = s.tracks.get(i).map_or(String::new(), |t| t.lane.name.clone());
+            told!("{track}: {name}", track, name = known(name))
         }
-        Owner::PROJECT => format!("Project: {name}"),
+        Owner::PROJECT => told!("Project: {name}", name = known(name)),
         Owner::Bus(id) => {
-            let bus = s.routing.bus(id).map_or("", |b| &b.name);
-            format!("{bus}: {name}")
+            let bus = s.routing.bus(id).map_or(String::new(), |b| b.name.clone());
+            format!("{bus}: {}", known(name).show())
         }
     }
 }
@@ -48,18 +48,18 @@ impl Studio {
         let g = "Remote controls";
         let level = self.view_level();
         all.push(tool(g, "Pages of", level.name(), level != Level::Device));
-        let device = self.remote_place().map_or("None".into(), |p| p.1);
+        let device = self.remote_place().map_or(say("None").into(), |p| p.1);
         all.push(tool(g, "Device", device, false));
         let mut strip = self.now.session.strip_name(self.remote_strip());
         if let Strip::Track(i) = self.remote_strip() {
             // With the round of its clip in the launcher, or how long that waits.
             let told = self.live.column(i).and_then(|j| self.live.told(i, j));
-            strip.extend(told.map(|[text, _]| format!(", {text}")));
+            strip.extend(told.map(|[text, _]| told!(", {text}", text)));
         }
         all.push(tool(g, "Track", strip, false));
         let page = self.view_page();
-        let name = page.as_ref().map_or("None".into(), |(p, i, n)| {
-            format!("{} {}/{n}", p.name, i + 1)
+        let name = page.as_ref().map_or(say("None").into(), |(p, i, n)| {
+            told!("{name} {number}/{n}", name = p.name, number = i + 1, n)
         });
         all.push(tool(g, "Knobs", name, false));
         all.push(tool(g, "Made by", self.view_source(), false));
@@ -73,7 +73,7 @@ impl Studio {
             // Two tracks may both have a volume here.
             let far = p.slots[i].as_ref().filter(|s| s.of.is_some());
             if far.is_some_and(|s| s.name.is_empty()) {
-                r.name = format!("{} {}", self.owner_name(r.owner), r.name);
+                r.name = told!("{owner_name} {name}", owner_name = self.owner_name(r.owner), name = r.name);
             }
             Some(r)
         };
@@ -82,37 +82,37 @@ impl Studio {
                 Some(r) => (r.name, r.text),
                 None => match page.as_ref().map(|p| p.0.slots[i].is_some()) {
                     // What it was on may come back with undo.
-                    Some(true) => ("Gone".into(), "-".into()),
-                    _ => ("Empty".into(), "-".into()),
+                    Some(true) => (told!("Gone"), "-".into()),
+                    _ => (told!("Empty"), "-".into()),
                 },
             };
             let group = if i < 4 { "Knobs 1-4" } else { "Knobs 5-8" };
-            all.push(tool(group, &format!("{} {name}", i + 1), text, i == slot));
+            all.push(tool(group, format!("{} {name}", i + 1), text, i == slot));
         }
         let e = "Edit knob";
         all.push(tool(e, "Knob", slot + 1, false));
         let shown = knob(slot);
-        let name = shown.as_ref().map_or("None".into(), |r| r.name.clone());
+        let name = shown.as_ref().map_or(say("None").into(), |r| r.name.clone());
         all.push(tool(e, "Parameter", name, false));
         all.push(tool(e, "Find", "List", false));
         let waits = self.remote_catching().is_some();
         let text = if waits { "Click a control" } else { "Start" };
         all.push(tool(e, "Touch", text, waits));
         all.push(tool(e, "Name", "Rename", false));
-        all.push(tool(e, "Place", format!("{} of {SLOTS}", slot + 1), false));
+        all.push(tool(e, "Place", told!("{slot} of {SLOTS}", slot = slot + 1, SLOTS), false));
         all.push(tool(e, "Clear knob", "Remove", false));
         let p = "Pages";
         let tag = self.control.page.tag.clone();
         let every = tag.is_none();
         all.push(tool(p, "All pages", "List", false));
-        all.push(tool(p, "Only tag", tag.unwrap_or("Any".into()), !every));
+        all.push(tool(p, "Only tag", tag.unwrap_or(say("Any").into()), !every));
         all.push(tool(p, "Add page", "New", false));
         all.push(tool(p, "Copy page", "Duplicate", false));
         all.push(tool(p, "Page name", "Rename", false));
         let tags = page.as_ref().map_or(String::new(), |p| p.0.tags.join(", "));
         let any = !tags.is_empty();
-        all.push(tool(p, "Tags", if any { tags } else { "None".into() }, any));
-        let order = page.map_or("-".into(), |(_, i, n)| format!("{} of {n}", i + 1));
+        all.push(tool(p, "Tags", if any { tags } else { say("None").into() }, any));
+        let order = page.map_or("-".into(), |(_, i, n)| told!("{number} of {n}", number = i + 1, n));
         all.push(tool(p, "Order", order, false));
         all.push(tool(p, "Remove page", "Remove", false));
         all.push(tool(p, "Reset pages", "Start over", false));
@@ -134,17 +134,17 @@ impl Studio {
             STRIP => self.strip_step(d),
             PAGE => self.view_turn(d),
             FROM => {
-                self.status = self.view_says();
+                self.status = self.view_says().into();
                 Ok(())
             }
             LEARN if self.control_learning().is_some() => {
                 self.control_cancel_learn();
-                self.status = "Controller learning cancelled".into();
+                self.status = say("Controller learning cancelled").into();
                 Ok(())
             }
             LEARN => {
                 let slot = self.control.focus.slot % SLOTS;
-                let name = format!("Remote control {}", slot + 1);
+                let name = told!("Remote control {slot}", slot = slot + 1);
                 self.control_learn_goal(session::control::Goal::Remote(slot as u8), name)
             }
             KNOBS..=LAST_KNOB => {
@@ -205,7 +205,7 @@ impl Studio {
         );
         let at = self.control.focus.leaf(level).min(n - 1);
         self.control.focus.turn(level, around(at, d, n));
-        self.status = self.view_says();
+        self.status = self.view_says().into();
         Ok(())
     }
     fn view_says(&self) -> String {
@@ -215,11 +215,11 @@ impl Studio {
             Some((p, i, n)) => {
                 let tags = match p.tags.is_empty() {
                     true => String::new(),
-                    false => format!("   •   {}", p.tags.join(", ")),
+                    false => told!("   •   {tags}", tags = p.tags.join(", ")),
                 };
-                format!("{whose}   •   {} {}/{n}   •   {from}{tags}", p.name, i + 1)
+                told!("{whose}   •   {name} {number}/{n}   •   {from}{tags}", whose, name = p.name, number = i + 1, n, from, tags)
             }
-            None => format!("{whose}   •   {from}"),
+            None => told!("{whose}   •   {from}", whose, from),
         }
     }
     pub(in crate::studio) fn remote_tag_open(&mut self) -> Result<()> {
@@ -251,8 +251,8 @@ impl Studio {
         let at = around(at.map_or(0, |i| i + 1), d, all.len() + 1);
         self.control.page.tag = at.checked_sub(1).map(|i| all[i].clone());
         self.status = match &self.control.page.tag {
-            Some(t) => format!("The list of pages shows those with the tag \"{t}\""),
-            None => "The list of pages shows all".into(),
+            Some(t) => said!("The list of pages shows those with the tag \"{t}\"", t),
+            None => say("The list of pages shows all").into(),
         };
         Ok(())
     }
@@ -295,7 +295,7 @@ impl Studio {
             let on = l.page.slots.iter().flatten().count();
             let mut about = arrange::count(on, "knob");
             if !l.page.tags.is_empty() {
-                about += &format!("   •   {}", l.page.tags.join(", "));
+                about += &told!("   •   {tags}", tags = l.page.tags.join(", "));
             }
             entry(n, l.page.name, self.level_title(l.level), about, None)
         };
@@ -333,7 +333,7 @@ impl Studio {
             let on = p.slots.iter().flatten().count();
             let text = match p.tags.is_empty() {
                 true => arrange::count(on, "knob"),
-                false => format!("{on}, {}", p.tags.join(", ")),
+                false => told!("{on}, {tags}", on, tags = p.tags.join(", ")),
             };
             (p.name.clone(), text)
         };

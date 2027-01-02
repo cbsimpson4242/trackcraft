@@ -2,7 +2,7 @@
 //! The structure of the public DAWproject 1.0 schema as far as TrackCraft
 //! writes it, for checking documents without the schema at hand.
 use crate::session::interchange::xml::{Document, Element};
-use anyhow::{bail, ensure, Result};
+use anyhow::Result;
 use std::collections::HashSet;
 
 /// Attributes, with `!` for required ones, and children in their order. A

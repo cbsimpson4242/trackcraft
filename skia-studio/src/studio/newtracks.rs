@@ -48,7 +48,7 @@ impl Studio {
             self.replant(&mut s, &About::read(&path).ports);
             Ok(s)
         };
-        let named = || format!("The default for this kind cannot be used: {}", kind.name());
+        let named = || told!("The default for this kind cannot be used: {kind}", kind = kind.name());
         read().with_context(named).map(Some)
     }
     /// Below the row with the focus, like tracks that are pasted.
@@ -75,10 +75,10 @@ impl Studio {
         // One that cannot be read is no reason to have no track.
         let (like, trouble) = match like {
             Ok(like) => (like, String::new()),
-            Err(e) => (None, format!("   •   {e:#}")),
+            Err(e) => (None, told!("   •   {e:#}", e)),
         };
         let place = self.below_focus();
-        let label = format!("New {}", kind.name().to_lowercase());
+        let label = told!("New {kind}", kind = lang::lower(kind.name()));
         let new = self.arrange_change(&label, |s| {
             let new = s.begin(kind, like.as_ref(), place)?;
             audio::routing::check(s)?;
@@ -98,12 +98,12 @@ impl Studio {
             name = self.now.session.routing.buses[at].name.clone();
         }
         self.reveal_row(self.focus_row());
-        self.status = format!("{name} added");
-        if like.is_some() {
-            self.status += " like your default";
-        }
+        self.status = match like {
+            Some(_) => said!("{name} added like your default", name),
+            None => said!("{name} added", name),
+        };
         if !new.lost.is_empty() {
-            self.status += &format!("   •   Left out: {}", new.lost.join(", "));
+            self.status += &told!("   •   Left out: {lost}", lost = new.lost.join(", "));
         }
         self.status += &trouble;
         Ok(())
@@ -121,7 +121,7 @@ impl Studio {
     /// Choose what to add.
     pub fn new_ask(&mut self) -> Result<()> {
         ensure!(!self.capturing(), "Stop recording first");
-        let names = Kind::ALL.map(|k| k.name().to_string()).to_vec();
+        let names = Kind::ALL.map(|k| say(k.name()).to_string()).to_vec();
         let items = vec![
             Item::pick("Kind", names, 0, ""),
             Item::switch("Plain", false, "Leave out your default for this kind"),
@@ -164,7 +164,7 @@ impl Studio {
         self.commit(base);
         self.action(Fit)?;
         self.rebuild()?;
-        self.status = "Track added".into();
+        self.status = say("Track added").into();
         Ok(())
     }
 
@@ -233,12 +233,13 @@ impl Studio {
             let about = "Every new folder brings them along";
             items.push(Item::switch("Tracks in it", true, about));
         }
-        let what = kind.name().to_lowercase();
-        let told = format!(
+        let what = lang::lower(kind.name());
+        let told = told!(
             "Every new {what} will begin like {name}, with its devices, routing, colour and \
-             input. The page of templates shows it and can take it away again."
-        );
-        let title = format!("Default for a new {what}");
+             input. The page of templates shows it and can take it away again.",
+            what,
+            name);
+        let title = told!("Default for a new {what}", what);
         let form = Dialog::new(
             Purpose::Usual(kind, source),
             &title,
@@ -279,9 +280,9 @@ impl Studio {
             ..About::default()
         };
         shelf::keep_usual(&dir, kind, &piece, &about)?;
-        self.status = format!(
-            "A new {} begins like this one now",
-            kind.name().to_lowercase()
+        self.status = said!(
+            "A new {kind} begins like this one now",
+            kind = lang::lower(kind.name())
         );
         self.stock_look();
         Ok(true)

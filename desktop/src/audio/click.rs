@@ -155,8 +155,8 @@ impl Accents {
         let letters: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
         ensure!(
             letters.len() <= meter,
-            "A bar of this meter has {meter} beats"
-        );
+            "A bar of this meter has {meter} beats",
+            meter);
         let mut next = *self;
         next.0[Self::slot(meter)] = 0;
         for (beat, c) in letters.iter().enumerate() {

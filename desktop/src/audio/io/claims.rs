@@ -107,7 +107,10 @@ fn devices(s: &Session, input: bool, all: &mut Vec<Claim>) {
         all.push(Claim {
             jack,
             who,
-            name: format!("{name}, {}", if key { "key input" } else { "voltage in" }),
+            name: match key {
+                true => told!("{name}, key input", name),
+                false => told!("{name}, voltage in", name),
+            },
             volts: !key,
         });
     }
@@ -123,7 +126,7 @@ fn devices(s: &Session, input: bool, all: &mut Vec<Claim>) {
                 way,
                 id: n.id,
             },
-            name: format!("{name}, {}", n.title()),
+            name: format!("{name}, {}", n.title().text()),
             volts: !matches!(n.kind, modular::Kind::GearIn | modular::Kind::GearOut),
         });
     });
@@ -221,10 +224,10 @@ pub fn refusal(all: &[Claim], who: Who, jack: Jack, volts: bool) -> Option<Strin
     let (channel, name) = (jack.label(), &found.name);
     Some(match (volts, found.volts) {
         (true, false) => {
-            format!("Output {channel} is heard: {name}. A voltage needs one for itself")
+            told!("Output {channel} is heard: {name}. A voltage needs one for itself", channel, name)
         }
-        (true, true) => format!("Output {channel} has a voltage already: {name}"),
-        _ => format!("Output {channel} carries a voltage: {name}. Sound cannot go there"),
+        (true, true) => told!("Output {channel} has a voltage already: {name}", channel, name),
+        _ => told!("Output {channel} carries a voltage: {name}. Sound cannot go there", channel, name),
     })
 }
 

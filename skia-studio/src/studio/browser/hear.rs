@@ -239,7 +239,7 @@ impl Stage {
         let bass = item.about.category == "Bass";
         let content = match &item.origin {
             Origin::Factory(thing) => thing.content()?,
-            Origin::Offered(..) => anyhow::bail!("Its plug-in has to play this. Enter loads it"),
+            Origin::Offered(..) => bail!("Its plug-in has to play this. Enter loads it"),
             Origin::File(path) if item.what == What::Sample => {
                 let timed = self.fit.then(|| (take::frame_of(&self.song), self.at));
                 let mut s = self.bare();
@@ -264,7 +264,7 @@ impl Stage {
         match content {
             Content::Rack(kind, rack) => {
                 if kind == Kind::Modulator {
-                    anyhow::bail!("A modulator is heard once it moves something. Enter adds it");
+                    bail!("A modulator is heard once it moves something. Enter adds it");
                 }
                 self.devices(kind, &rack, bass)
             }
@@ -297,7 +297,7 @@ impl Stage {
                 Ok(Self::show(s, self.at, len + TAIL / 4))
             }
             Content::Curve(_) | Content::Shape(_) => {
-                anyhow::bail!("A curve is heard once it moves something. Enter draws it")
+                bail!("A curve is heard once it moves something. Enter draws it")
             }
         }
     }
@@ -337,8 +337,9 @@ impl Studio {
             _ => None,
         };
         if let Some(why) = item.trouble.as_deref().or(silent) {
+            let said = said!("{name}   •   {why}", name = item.called(), why = known(why));
             self.hear_stop();
-            self.status = format!("{}   •   {why}", item.about.name);
+            self.status = said;
             return Ok(());
         }
         let (stage, name) = (self.stage(), item.about.name.clone());
@@ -448,7 +449,7 @@ impl Studio {
     pub(in crate::studio) fn hear_toggle(&mut self) -> Result<()> {
         if self.browser.hear.active() {
             self.hear_stop();
-            self.status = "Preview stopped".into();
+            self.status = say("Preview stopped").into();
             return Ok(());
         }
         if let (true, Some(goal)) = (self.trial_on(), &self.browser.goal) {
@@ -475,7 +476,7 @@ impl Studio {
         let phase = self.booth().map_or(Phase::Idle, |b| b.phase());
         let h = &mut self.browser.hear;
         if let (Phase::Failed(why), false) = (&phase, h.phase == phase) {
-            self.status = format!("{}   •   {why}", h.name);
+            self.status = said!("{name}   •   {why}", name = h.name, why);
         }
         h.phase = phase;
         if h.active() || h.booth.is_none() {

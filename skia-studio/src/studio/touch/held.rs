@@ -18,7 +18,7 @@ impl Mod {
     pub const ALL: [Self; 4] = [Self::Shift, Self::Ctrl, Self::Alt, Self::Free];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Shift => "Shift",
+            Self::Shift => crate::lang::twice::arm::KEY_SHIFT,
             Self::Ctrl => "Ctrl",
             Self::Alt => "Alt",
             Self::Free => "No snap",
@@ -86,9 +86,9 @@ impl Studio {
             Stays::Locked => Stays::Not,
         };
         self.status = match k.stays {
-            Stays::Not => format!("{} is off", m.name()),
-            Stays::Once => format!("{} for the next gesture   •   Tap again to keep it", m.name()),
-            Stays::Locked => format!("{} until it is tapped again", m.name()),
+            Stays::Not => said!("{what} is off", what = m.name()),
+            Stays::Once => said!("{what} for the next gesture   •   Tap again to keep it", what = m.name()),
+            Stays::Locked => said!("{what} until it is tapped again", what = m.name()),
         };
     }
     /// A click of the mouse, or a command of the palette.

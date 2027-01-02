@@ -43,10 +43,11 @@ pub(super) fn step(steps: u32) -> f32 {
 /// "±10 %", "10" or "25 ct" as a number.
 fn amount(text: &str) -> Result<f32> {
     let text = text.trim().to_lowercase();
-    let low = matches!(&text[..], "none" | "off");
+    let low = lang::meant(&text, &crate::texts!["none", "off"]).is_some();
+    let text = lang::typed(&text);
     let body = text.trim_start_matches(['±', '+']).trim();
-    let units = ["percent", "cents", "cent", "ct", "%"];
-    let cut = units.iter().find_map(|u| body.strip_suffix(u));
+    let units = crate::texts!["percent", "cents", "cent", "ct", "%"];
+    let cut = units.iter().find_map(|u| body.strip_suffix(u).or_else(|| body.strip_suffix(say(u))));
     let n: Option<f32> = cut.unwrap_or(body).trim().parse().ok();
     let n = if low { Some(0.) } else { n };
     let n = n.filter(|n| n.is_finite());
@@ -60,18 +61,18 @@ pub(super) fn share(text: &str) -> Result<f32> {
 }
 pub(super) fn show(spread: f32) -> String {
     match spread {
-        0. => "None".into(),
-        s if (s * 100. - (s * 100.).round()).abs() < 0.05 => format!("±{:.0}%", s * 100.),
-        s => format!("±{:.1}%", s * 100.),
+        0. => say("None").into(),
+        s if (s * 100. - (s * 100.).round()).abs() < 0.05 => told!("±{number:.0}%", number = s * 100.),
+        s => told!("±{number:.1}%", number = s * 100.),
     }
 }
 /// The same for a point of a note, in the unit of its lane.
 pub fn show_note(lane: Lane, spread: i16) -> String {
     match (lane, spread) {
-        (_, 0) => "None".into(),
-        (Lane::Pitch, s) => format!("±{s} ct"),
-        (_, s) if s % 10 == 0 => format!("±{}%", s / 10),
-        (_, s) => format!("±{:.1}%", f32::from(s) / 10.),
+        (_, 0) => say("None").into(),
+        (Lane::Pitch, s) => told!("±{s} ct", s),
+        (_, s) if s % 10 == 0 => told!("±{number}%", number = s / 10),
+        (_, s) => told!("±{what:.1}%", what = f32::from(s) / 10.),
     }
 }
 fn typed_note(lane: Lane, text: &str) -> Result<i16> {
@@ -82,8 +83,9 @@ fn typed_note(lane: Lane, text: &str) -> Result<i16> {
     };
     ensure!(
         (0. ..=most).contains(&n),
-        "Type a range from 0 to {most:.0} {unit}"
-    );
+        "Type a range from 0 to {most:.0} {unit}",
+        most,
+        unit);
     Ok((n * by).round() as i16)
 }
 /// Numbers that nobody can foresee, for new dice.
@@ -157,7 +159,7 @@ impl Studio {
         let dice = if some { "Throw anew" } else { "None" };
         vec![
             (Field::Range, "Random range", range, true),
-            (Field::Dice, "Dice", (dice.into(), false), false),
+            (Field::Dice, "Dice", (say(dice).into(), false), false),
         ]
     }
     /// A step or a typed text for one of them. `text` with true is added to
@@ -217,7 +219,7 @@ impl Studio {
             s.play.dice = if new == 0 || new == old { old ^ 1 | 2 } else { new };
             Ok(())
         })?;
-        self.status = "Every random range of the song lands elsewhere now   •   Ctrl+Z to undo".into();
+        self.status = say("Every random range of the song lands elsewhere now   •   Ctrl+Z to undo").into();
         Ok(())
     }
     pub(super) fn dice_song_refusal(&self) -> Option<&'static str> {

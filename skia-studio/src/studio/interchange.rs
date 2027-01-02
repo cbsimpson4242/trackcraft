@@ -190,7 +190,7 @@ fn why(e: &anyhow::Error) -> String {
     };
     let parts: Vec<_> = e.chain().filter(short).map(|c| c.to_string()).collect();
     match parts.is_empty() {
-        true => "The file is cut short".into(),
+        true => say("The file is cut short").into(),
         false => parts.join(": "),
     }
 }
@@ -254,7 +254,7 @@ fn import(s: &Session, files: &[PathBuf], set: Settings, shared: &Shared) -> Res
                 }
                 out.time = m.time.or(out.time.take());
                 for (fate, text) in m.report.0 {
-                    out.report.0.push((fate, format!("{name}: {text}")));
+                    out.report.0.push((fate, told!("{name}: {text}", name, text)));
                 }
             })
         } else if set.row {
@@ -266,7 +266,7 @@ fn import(s: &Session, files: &[PathBuf], set: Settings, shared: &Shared) -> Res
         match done {
             Ok(()) => out.files += 1,
             Err(e) if progress.cancelled() => return Err(e),
-            Err(e) => out.failed.push(format!("{name}: {}", why(&e))),
+            Err(e) => out.failed.push(told!("{name}: {why}", name, why = why(&e))),
         }
     }
     if !row.is_empty() {
@@ -311,17 +311,17 @@ fn sound(s: &Session, path: &Path, set: Settings, shared: &Shared, out: &mut Add
     }
     let info = &file.info;
     if info.channels > 2 && set.layout == Layout::Mix {
-        out.report.rough(format!(
-            "{}: {} channels were mixed down to stereo",
-            short(path),
-            info.channels
+        out.report.rough(told!(
+            "{short}: {channels} channels were mixed down to stereo",
+            short = short(path),
+            channels = info.channels
         ));
     }
     if info.rate != RATE {
-        out.report.kept(format!(
-            "{}: converted from {} Hz to 48 kHz",
-            short(path),
-            info.rate
+        out.report.kept(told!(
+            "{short}: converted from {rate} Hz to 48 kHz",
+            short = short(path),
+            rate = info.rate
         ));
     }
     out.tracks.extend(tracks);
@@ -365,7 +365,7 @@ impl Studio {
         self.exchange.shift |= self.midi.roll.mods.shift;
         self.exchange.waiting.push((self.key, path.to_owned()));
         if self.live.running || self.recording() || self.midi_recording() {
-            self.status = "The files are imported once playing and recording stop".into();
+            self.status = say("The files are imported once playing and recording stop").into();
         }
         Ok(())
     }
@@ -403,8 +403,9 @@ impl Studio {
         );
         ensure!(
             paths.len() <= MAX_FILES,
-            "Up to {MAX_FILES} files can be imported at once. These are {}",
-            paths.len()
+            "Up to {MAX_FILES} files can be imported at once. These are {paths}",
+            MAX_FILES,
+            paths = paths.len()
         );
         if paths.iter().any(|p| project(p)) {
             ensure!(paths.len() == 1, "Open projects one at a time");
@@ -431,7 +432,7 @@ impl Studio {
             set,
             &Shared::default(),
         )?;
-        ensure!(done.failed.is_empty(), "{}", done.failed.remove(0));
+        ensure!(done.failed.is_empty(), "{remove}", remove = done.failed.remove(0));
         self.exchange_added(done, true)
     }
     /// Open a project in the background, in a tab of its own.
@@ -484,7 +485,7 @@ impl Studio {
             key,
             status: String::new(),
         });
-        self.status = String::new();
+        self.status = String::new().into();
         self.exchange_progress();
         #[cfg(test)]
         if !self.exchange.patient {
@@ -516,7 +517,7 @@ impl Studio {
         let j = self.exchange.job.as_ref()?;
         Some(match j.work {
             Work::Render => j.shared.export.to_string(),
-            _ => format!("{}%", j.shared.progress.percent().min(100)),
+            _ => told!("{percent}%", percent = j.shared.progress.percent().min(100)),
         })
     }
     /// Keep the footer current from any page, unless it says something else.
@@ -534,15 +535,15 @@ impl Studio {
         let at = j.shared.at.load(Relaxed).clamp(1, j.shared.count.max(1));
         let place = match j.shared.count {
             0 | 1 => String::new(),
-            n => format!("{at} of {n} • "),
+            n => told!("{at} of {n} • ", at, n),
         };
         let doing = match j.work {
             Work::Import => "Importing",
             Work::Open => "Opening",
             _ => "Exporting",
         };
-        j.status = format!("{doing} {place}{name} • {percent} • Ctrl+Shift+F1 can cancel");
-        self.status.clone_from(&j.status);
+        j.status = told!("{doing} {place}{name} • {percent} • Ctrl+Shift+F1 can cancel", doing, place, name, percent);
+        self.status = j.status.clone().into();
     }
     pub(super) fn exchange_tick(&mut self) -> Result<()> {
         self.exchange_progress();
@@ -571,11 +572,11 @@ impl Studio {
         let result = j
             .handle
             .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("The import worker stopped")));
+            .unwrap_or_else(|_| Err(anyhow!("The import worker stopped")));
         if stopped && result.is_err() {
             self.status = match j.work == Work::Import && self.project_of(j.key).is_none() {
                 true => CLOSED.into(),
-                false => "Cancelled. Nothing changed".into(),
+                false => say("Cancelled. Nothing changed").into(),
             };
             return Ok(());
         }
@@ -588,7 +589,7 @@ impl Studio {
             Done::Added(a) => self.exchange_landed(key, *a),
             Done::Opened(p, plain) => self.exchange_opened(*p, plain),
             Done::Written(path, report) => {
-                self.status = format!("Exported • ~/Music/TrackCraft/Skia/{}", short(&path));
+                self.status = said!("Exported • ~/Music/TrackCraft/Skia/{short}", short = short(&path));
                 self.exchange_note(short(&path), report, false);
                 self.out_made([path]);
                 Ok(())
@@ -607,9 +608,9 @@ impl Studio {
             1 => {
                 // A single thing can be said at once.
                 let line = report.0.iter().find(|l| l.0 != Fate::Kept);
-                self.status += &line.map_or(String::new(), |l| format!(" • {}", l.1));
+                self.status += &line.map_or(String::new(), |l| told!(" • {what}", what = l.1));
             }
-            _ => self.status += &format!(" • {rough} approximated, {lost} dropped"),
+            _ => self.status += &told!(" • {rough} approximated, {lost} dropped", rough, lost),
         }
         self.exchange.last = Some((title, report));
         self.exchange.top = 0;
@@ -631,17 +632,17 @@ impl Studio {
         // Audio that follows a new tempo is made in the background, which only
         // the project on show has.
         let result = match a.time.is_some() && there.now.session.followers() > 0 {
-            true => Err(anyhow::anyhow!(
-                "The file would change the tempo of {}. Show it, then import again",
-                there.title
+            true => Err(anyhow!(
+                "The file would change the tempo of {title}. Show it, then import again",
+                title = there.title
             )),
             false => there.exchange_added(a, false),
         };
         std::mem::swap(&mut self.exchange, &mut there.exchange);
-        let text = format!("{} • {}", there.title, there.status);
+        let text = told!("{title} • {status}", title = there.title, status = there.status);
         self.return_tab(there);
         result?;
-        self.status = text;
+        self.status = text.into();
         Ok(())
     }
     /// `here` is whether this project is on show.
@@ -649,15 +650,15 @@ impl Studio {
         let mut failed = a.failed;
         if a.tracks.is_empty() {
             let why = failed.first().cloned().unwrap_or_default();
-            anyhow::bail!("Nothing was imported. {why}");
+            bail!("Nothing was imported. {why}", why);
         }
         let mut tracks = a.tracks;
         let room = session::MAX_TRACKS - self.now.session.tracks.len().min(session::MAX_TRACKS);
         if tracks.len() > room {
-            failed.push(format!(
-                "{} tracks beyond the limit of {}",
-                tracks.len() - room,
-                session::MAX_TRACKS
+            failed.push(told!(
+                "{tracks} tracks beyond the limit of {what}",
+                tracks = tracks.len() - room,
+                what = session::MAX_TRACKS
             ));
             tracks.truncate(room);
         }
@@ -712,35 +713,36 @@ impl Studio {
         (self.start, self.span) = (0, end);
         self.rebuild()?;
         let mut text = match (count, a.files) {
-            (1, 1) => "Track added".to_string(),
-            (t, f) => format!(
-                "{} added on {}",
-                arrange::count(f, "file"),
-                arrange::count(t, "track")
+            (1, 1) => say("Track added").to_string(),
+            (t, f) => told!(
+                "{what} added on {with}",
+                what = arrange::count(f, "file"),
+                with = arrange::count(t, "track")
             ),
         };
         if a.fitted > 0 {
             text += &match a.fitted {
-                1 => " • 1 loop follows the tempo".to_string(),
-                n => format!(" • {n} loops follow the tempo"),
+                1 => say(" • 1 loop follows the tempo").to_string(),
+                n => told!(" • {n} loops follow the tempo", n),
             };
         } else if let Some((_, beats)) = a.loops.first() {
-            text += &format!(" • {:.4} beats long. F3 can fit it to the tempo", beats)
-                .replace(".0000", "");
+            text += &told!(" • {beats:.4} beats long. F3 can fit it to the tempo", beats)
+                .replace(".0000", "")
+                .replace(",0000", "");
         }
         self.exchange.loops = a.loops;
-        self.status = text;
+        self.status = text.into();
         let mut report = a.report;
         if lost_cues > 0 {
-            report.lost(format!("{lost_cues} markers beyond the limit"));
+            report.lost(told!("{lost_cues} markers beyond the limit", lost_cues));
         }
         let lost = !failed.is_empty();
         if let Some(first) = failed.first() {
-            self.status += &format!(" • {} failed: {first}", failed.len());
+            self.status += &told!(" • {failed} failed: {first}", failed = failed.len(), first);
         }
         failed.into_iter().for_each(|f| report.lost(f));
         let status = self.status.clone();
-        self.exchange_note("Import".into(), report, here && lost && a.files + 1 > 2);
+        self.exchange_note(say("Import").into(), report, here && lost && a.files + 1 > 2);
         if lost {
             self.status = status;
         }
@@ -766,9 +768,9 @@ impl Studio {
             self.panel.browser = browser;
             return Err(e);
         }
-        self.status = format!("Opened {}", p.title);
+        self.status = said!("Opened {title}", title = p.title);
         let title = match interchange::is_experimental(&p.path) {
-            true => format!("{} • experimental import", p.title),
+            true => told!("{title} • experimental import", title = p.title),
             false => p.title,
         };
         self.exchange_note(title, p.report, true);
@@ -938,7 +940,7 @@ impl Studio {
         let j = self.exchange.job.as_ref();
         j.context("No import or export is running")?.shared.cancel();
         self.exchange.waiting.clear();
-        self.status = "Cancelling…".into();
+        self.status = say("Cancelling…").into();
         Ok(())
     }
     /// Fit the loop that was imported last to the tempo of the project.
@@ -966,7 +968,7 @@ impl Studio {
         self.wave_warp(
             Edit::Fit(beats),
             "Fitting loop",
-            format!("{beats} beats follow the tempo   •   Ctrl+Z to undo"),
+            told!("{beats} beats follow the tempo   •   Ctrl+Z to undo", beats),
         )?;
         self.exchange.loops.remove(0);
         Ok(())
@@ -984,7 +986,7 @@ impl Studio {
         self.exchange.results = false;
         if self.exchange.job.is_none() {
             self.status =
-                "Drop files on the window, or browse with Ctrl+I   •   F1 returns to Session"
+                say("Drop files on the window, or browse with Ctrl+I   •   F1 returns to Session")
                     .into();
         }
         Ok(())
@@ -1014,7 +1016,7 @@ impl Studio {
         let x = &self.exchange;
         if x.results {
             let n = x.last.as_ref().map_or(0, |l| l.1 .0.len());
-            let place = format!("{} of {n}", (x.top + 1).min(n));
+            let place = told!("{what} of {n}", what = (x.top + 1).min(n), n);
             return vec![
                 tool("Results", "Back to options", "‹", false),
                 tool("Results", "Earlier lines", place, false),
@@ -1026,9 +1028,9 @@ impl Studio {
         let key = |id: &str| self.key_text(id);
         let running = self.exchange_percent();
         let clips = match self.clips_to_export().len() {
-            0 => "Select one".into(),
-            1 => "1 clip".into(),
-            n => format!("{n} clips"),
+            0 => say("Select one").into(),
+            1 => say("1 clip").into(),
+            n => told!("{n} clips", n),
         };
         vec![
             tool("Import", "Import files", key("file.browse"), false),
@@ -1065,8 +1067,8 @@ impl Studio {
             tool(
                 "Import",
                 "Fit last loop",
-                x.loops.first().map_or("No loop yet".into(), |l| {
-                    format!("{:.2} beats", l.1).replace(".00", "")
+                x.loops.first().map_or(say("No loop yet").into(), |l| {
+                    told!("{what:.2} beats", what = l.1).replace(".00", "").replace(",00", "")
                 }),
                 false,
             ),
@@ -1105,10 +1107,10 @@ impl Studio {
             tool(
                 "Projects",
                 "Results",
-                x.last.as_ref().map_or("None yet".into(), |l| {
+                x.last.as_ref().map_or(say("None yet").into(), |l| {
                     let rough = l.1.count(Fate::Approximated) + l.1.count(Fate::Dropped);
                     match rough {
-                        0 => "All kept".into(),
+                        0 => say("All kept").into(),
                         n => arrange::count(n, "note"),
                     }
                 }),
@@ -1120,7 +1122,7 @@ impl Studio {
             tool(
                 "Audio files",
                 "Cancel",
-                running.clone().unwrap_or("Idle".into()),
+                running.clone().unwrap_or(say("Idle").into()),
                 running.is_some(),
             ),
         ]
@@ -1160,7 +1162,7 @@ impl Studio {
             13 => return self.export_parts(),
             14 => return self.open_mastering(),
             15 => return self.exchange_cancel(),
-            _ => anyhow::bail!("Control changed"),
+            _ => bail!("Control changed"),
         }
         self.status = match k {
             1 => "Holding Shift while dropping files turns this round once",
@@ -1182,8 +1184,8 @@ impl Studio {
             _ => {
                 let (title, report) = self.exchange.last.as_ref().context("No results yet")?;
                 let path = output_path("txt")?;
-                std::fs::write(&path, format!("{title}\n\n{report}"))?;
-                self.status = format!("Saved • ~/Music/TrackCraft/Skia/{}", short(&path));
+                std::fs::write(&path, told!("{title}\n\n{report}", title, report))?;
+                self.status = said!("Saved • ~/Music/TrackCraft/Skia/{short}", short = short(&path));
             }
         }
         Ok(())

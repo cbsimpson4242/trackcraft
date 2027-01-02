@@ -105,9 +105,9 @@ impl Studio {
             Step::Redo | Step::Other => Action::Undo,
         };
         if let Err(e) = self.action(back) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         } else {
-            self.status = "A network message wanted to reach a silent connector. It was refused".into();
+            self.status = say("A network message wanted to reach a silent connector. It was refused").into();
         }
         Err(WHY.into())
     }

@@ -13,10 +13,10 @@ use crate::audio::{
 /// How the plug-in is doing, and whether that is bad news.
 fn state(p: &Plugin) -> (String, bool) {
     match live::find(p.uid()).map(|i| (i.status(), i.load())) {
-        None => ("Not loaded".into(), false),
-        Some((Status::Loading, _)) => ("Loading".into(), false),
-        Some((Status::Failed(_), _)) => ("Stopped. Reload it on its page".into(), true),
-        Some((Status::Running, load)) => (format!("{:.1}% of a core", load * 100.), false),
+        None => (say("Not loaded").into(), false),
+        Some((Status::Loading, _)) => (say("Loading").into(), false),
+        Some((Status::Failed(_), _)) => (say("Stopped. Reload it on its page").into(), true),
+        Some((Status::Running, load)) => (told!("{load:.1}% of a core", load = load * 100.), false),
     }
 }
 /// The body of its card, below the title.
@@ -50,8 +50,8 @@ pub(super) fn card(
     let more = p.params().len().saturating_sub(rows);
     let text = match more {
         0 => text,
-        n if bad => format!("{text}, {n} more"),
-        n => format!("{n} more, {text}"),
+        n if bad => told!("{text}, {n} more", text, n),
+        n => told!("{n} more, {text}", n, text),
     };
     let text = fit(d, &text, 10., w);
     d.text(x, y + h - row / 2., 10., &text, if bad { HOT } else { DIM });

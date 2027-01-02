@@ -10,6 +10,7 @@
 //! sequence, the seeds and the number of plays before it, never from what the
 //! transport did earlier. Playback, export, stems, bounces and a playhead that
 //! lands in the middle therefore agree on every note.
+use crate::lang::say;
 use super::flow::Flow;
 use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
 use super::{control::Book, key::in_scale, tempo::QUARTER, *};
@@ -346,18 +347,18 @@ impl Operators {
     pub fn summary(&self) -> String {
         let mut out: Vec<String> = vec![];
         if self.mute {
-            out.push("Muted".into());
+            out.push(say("Muted").into());
         }
         if self.chance < 100 {
             out.push(format!("{}%", self.chance));
         }
         if let Some(rate) = RATES.iter().find(|r| self.rate > 0 && r.0 == self.rate as u32) {
-            out.push(format!("every {}", rate.1));
+            out.push(told!("every {rate}", rate = rate.1));
         } else if self.repeats > 1 {
             out.push(format!("x{}", self.repeats));
         }
         if self.occurrence != Occurrence::Always {
-            out.push(self.occurrence.name().into());
+            out.push(say(self.occurrence.name()).into());
         }
         if self.cycles > 1 && (0..self.cycles as u32).any(|i| !self.recurs(i)) {
             let on: Vec<_> = (0..self.cycles as u32)
@@ -590,15 +591,15 @@ impl Spec {
             Show::Signed => format!("{value:+}"),
             Show::Percent => format!("{value}%"),
             Show::Milliseconds => format!("{value} ms"),
-            Show::Rate => RATES[value as usize % RATES.len()].1.into(),
+            Show::Rate => say(RATES[value as usize % RATES.len()].1).into(),
             Show::Key => format!("{}{}", KEYS[value as usize % 12], value / 12 - 1),
-            Show::Choice(all) => all[value as usize % all.len()].into(),
-            Show::Named(zero) if value == 0 => zero.into(),
+            Show::Choice(all) => say(all[value as usize % all.len()]).into(),
+            Show::Named(zero) if value == 0 => say(zero).into(),
             Show::Named(_) => value.to_string(),
             Show::Tenths if value == 0 => "0 c".into(),
-            Show::Tenths => format!("{:+.1} c", value as f32 / 10.),
-            Show::Hertz => format!("{:.1} Hz", value as f32 / 10.),
-            Show::Decibels => format!("{:.1} dB", value as f32 / 10.),
+            Show::Tenths => told!("{what:+.1} c", what = value as f32 / 10.),
+            Show::Hertz => told!("{what:.1} Hz", what = value as f32 / 10.),
+            Show::Decibels => told!("{what:.1} dB", what = value as f32 / 10.),
         }
     }
     /// One click up or down. Lists wrap, numbers stop at their ends.
@@ -713,7 +714,7 @@ impl Kind {
             Self::Filter => "Note filter",
             Self::Random => "Randomize",
             Self::Bend => "Bend in",
-            Self::Bounce => "Bounce",
+            Self::Bounce => crate::lang::twice::arm::BALL_BOUNCE,
             Self::Reflect => "Room ball",
             Self::Quantize => "Quantize",
             Self::StepPlayer => "Step player",
@@ -2382,10 +2383,18 @@ impl Part {
 pub struct Unplayed(pub String, pub &'static str);
 impl std::fmt::Display for Unplayed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Bounce {} first. {}", self.0, self.1)
+        f.write_str(&told!("Bounce {what} first. {why}", what = self.0, why = self.1))
     }
 }
 impl std::error::Error for Unplayed {}
+impl crate::lang::Show for Unplayed {
+    fn show(&self) -> std::borrow::Cow<'_, str> {
+        self.to_string().into()
+    }
+    fn fault(self) -> anyhow::Error {
+        anyhow::Error::new(self)
+    }
+}
 
 impl Session {
     /// Edits that process a track's stored audio need notes that play just as
@@ -2395,7 +2404,7 @@ impl Session {
         let t = self.tracks.get(track).context("Select a track")?;
         match self.played(t) {
             None => Ok(()),
-            Some(why) => bail!(Unplayed("this track".into(), why)),
+            Some(why) => bail!(Unplayed(told!("this track"), why)),
         }
     }
     /// Why a track's stored audio is not what is heard of its notes, if so. This

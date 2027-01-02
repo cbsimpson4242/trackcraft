@@ -714,7 +714,7 @@ fn recent_projects_show_what_is_missing_on_the_page_and_in_the_palette() -> Resu
     see(&mut a);
     let rows = |a: &Studio| -> Vec<(String, String)> {
         let all = a.panel.tools.iter().filter(|t| t.group == "Recent");
-        all.map(|t| (t.label.clone(), t.value.clone())).collect()
+        all.map(|t| (t.label.to_string(), t.value.clone())).collect()
     };
     let want = [("Gamma", "Open"), ("Beta", "Missing"), ("Alpha", "Open")];
     assert_eq!(rows(&a), want.map(|w| (w.0.to_string(), w.1.to_string())));

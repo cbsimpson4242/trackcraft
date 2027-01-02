@@ -12,7 +12,6 @@ use crate::audio::{
     automation::{self, Owner},
     sound,
 };
-use anyhow::bail;
 use session::{
     hosted::{Seat, Spot},
     rig::Way,
@@ -348,12 +347,12 @@ impl Studio {
             |s| parts.iter().try_for_each(|p| turn_in(s, owner, *p, off)),
         )?;
         self.status = match (parts.len(), on) {
-            (1, true) => "Device active again, as it was".into(),
+            (1, true) => say("Device active again, as it was").into(),
             (1, false) => {
-                "Device deactivated   •   It takes no processing and keeps its settings".into()
+                say("Device deactivated   •   It takes no processing and keeps its settings").into()
             }
-            (n, true) => format!("{n} devices active again, as they were"),
-            (n, false) => format!("{n} devices deactivated   •   They keep their settings"),
+            (n, true) => said!("{n} devices active again, as they were", n),
+            (n, false) => said!("{n} devices deactivated   •   They keep their settings", n),
         };
         Ok(())
     }
@@ -476,8 +475,8 @@ impl Studio {
         let t = self.now.session.tracks.get(track);
         match t.filter(|t| t.lane.rest.track) {
             Some(t) => bail!(
-                "{} is deactivated. Reactivate it before recording on it",
-                t.lane.name
+                "{name} is deactivated. Reactivate it before recording on it",
+                name = t.lane.name
             ),
             None => Ok(()),
         }
@@ -504,7 +503,7 @@ impl Studio {
             self.commit_step(base);
             self.saying = None;
             self.rebuild()?;
-            self.status = format!("{label}   •   Ctrl+Z to undo");
+            self.status = said!("{label}   •   Ctrl+Z to undo", label = known(label));
         } else {
             self.arrange_change(label, change)?;
         }

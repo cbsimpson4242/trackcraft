@@ -255,7 +255,7 @@ impl Studio {
         let mut out: Edits = vec![];
         let mut told = String::new();
         if let Some(Edit::Scale(_, by)) = edit {
-            told = format!("Values at {:.0}%", by * 100.);
+            told = told!("Values at {by:.0}%", by = by * 100.);
         }
         // A handle stands beside its point, so the pointer may be before the start
         // of the project by the time the point is there.
@@ -280,7 +280,7 @@ impl Studio {
         };
         let pace = (line as f64 - still as f64) / (edge as f64 - still as f64);
         if edit.is_none() {
-            told = format!("Times at {:.0}%", pace * 100.);
+            told = told!("Times at {pace:.0}%", pace = pace * 100.);
         }
         for (w, c) in was.iter().zip(&chosen) {
             let scale = self.strand_scale(w.0, &w.1);
@@ -308,12 +308,12 @@ impl Studio {
         self.arrange.strands.chosen = now;
         self.arrange.strands.over = None;
         self.status = match told.is_empty() {
-            true => format!(
-                "{}   •   {}",
-                pull.label(),
-                self.strand_time(self.strand_line(frame))
+            true => said!(
+                "{pull}   •   {strand_time}",
+                pull = pull.label(),
+                strand_time = self.strand_time(self.strand_line(frame))
             ),
-            false => told,
+            false => told.into(),
         };
         out
     }

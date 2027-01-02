@@ -94,9 +94,9 @@ impl Calibration {
         for out in std::iter::once(task.pitch).chain(gate) {
             ensure!(
                 out.there(shape.channels),
-                "Output {} is not there. This device has {}",
-                out.label(),
-                shape.channels
+                "Output {out} is not there. This device has {channels}",
+                out = out.label(),
+                channels = shape.channels
             );
         }
         let mut line = takes::Line::through(rig, task.back.last() + 1, Rate::FILE)?;

@@ -362,7 +362,7 @@ impl Studio {
                 s.roles.clock_out = false;
             }
             self.control_store();
-            self.status = "MIDI clock and pad feedback off".into();
+            self.status = say("MIDI clock and pad feedback off").into();
             return Ok(());
         }
         ensure!(
@@ -380,7 +380,7 @@ impl Studio {
         }
         self.control_connect()?;
         ensure!(self.sync.enabled(), "Port has no writable MIDI output");
-        self.status = "MIDI clock on • channel 16 CC 16–31 shows active scenes".into();
+        self.status = say("MIDI clock on • channel 16 CC 16–31 shows active scenes").into();
         Ok(())
     }
     /// Notice a port that went away. The clock itself needs no refresh.
@@ -388,7 +388,7 @@ impl Studio {
         let failed = self.sync.failed.lock().ok().and_then(|mut f| f.take());
         if let Some(e) = failed {
             self.sync.disconnect();
-            self.status = format!("MIDI output stopped • {e}");
+            self.status = said!("MIDI output stopped • {e}", e);
         }
         self.follow_tick()?;
         self.meet_tick()?;

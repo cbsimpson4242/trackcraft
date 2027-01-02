@@ -147,7 +147,7 @@ pub(super) fn cell(
                 let long = about(s, rail, x);
                 [long.clone(), long]
             }
-            _ => [word.to_string(), word[..4].to_string()],
+            _ => super::lettered(word),
         };
         // A sloping line tells it from music, whatever the colours.
         let own = sign(d, l, y + 8.5, ink);
@@ -168,11 +168,11 @@ fn doing(v: &View<'_>, id: u16) -> (String, bool) {
     let (live, row) = (v.live, Rail::Bus(id).number());
     match live.sounding(row) {
         Some(j) => match live.count(row).and_then(|c| Some((c.round, c.of?))) {
-            Some((round, of)) => (format!("Scene {}, {round} of {of}", j + 1), true),
-            None => (format!("Scene {}", j + 1), true),
+            Some((round, of)) => (told!("Scene {number}, {round} of {of}", number = j + 1, round, of), true),
+            None => (told!("Scene {number}", number = j + 1), true),
         },
-        None if live.owns(row) => ("Stopped".into(), false),
-        None => ("Lanes".into(), false),
+        None if live.owns(row) => (lang::say("Stopped").into(), false),
+        None => (lang::say("Lanes").into(), false),
     }
 }
 /// The name of a bus, with the keys that stop its automation or hand it back.
@@ -273,14 +273,14 @@ pub(super) fn told(v: &View<'_>, (rail, j): (Rail, usize), x: &Sweep) -> String 
     };
     let is = match live.state(row, j) {
         Now::Idle => String::new(),
-        now => format!("{now:?}, ").to_lowercase(),
+        now => format!("{}, ", lang::small(&now)),
     };
     let is = match live.told_fully(row, j) {
-        Some(turn) => format!("{is}{turn}, "),
+        Some(turn) => told!("{is}{turn}, ", is, turn),
         None => is,
     };
     let what = about(s, rail, x);
-    format!("automation of {what}, {is}{mode}, right-click for settings")
+    told!("automation of {what}, {is}{mode}, right-click for settings", what, is, mode)
 }
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let (Part::Rail(id, _) | Part::RailLabel(id) | Part::RailStop(id) | Part::RailBack(id)) = part
@@ -295,15 +295,16 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::Rail(_, j) => match v.session.sweep(Rail::Bus(id), j) {
             Some(x) => {
                 let does = told(v, (Rail::Bus(id), j), x);
-                format!("Scene {}, {name}: {does}", j + 1)
+                told!("Scene {number}, {name}: {does}", number = j + 1, name, does)
             }
-            None => format!(
-                "Scene {}, {name}: empty, Automation below adds a clip",
-                j + 1
+            None => told!(
+                "Scene {number}, {name}: empty, Automation below adds a clip",
+                number = j + 1,
+                name
             ),
         },
-        Part::RailLabel(_) => format!("Select the automation of {name}"),
-        Part::RailStop(_) => format!("Stop the launched automation of {name}"),
-        _ => format!("Return {name} to its lanes"),
+        Part::RailLabel(_) => told!("Select the automation of {name}", name),
+        Part::RailStop(_) => told!("Stop the launched automation of {name}", name),
+        _ => told!("Return {name} to its lanes", name),
     }
 }

@@ -24,7 +24,7 @@ pub fn read_midi(path: &Path) -> Result<Vec<(u8, u8, u8)>> {
     let mut data = Vec::new();
     File::open(path)?.take(1_048_577).read_to_end(&mut data)?;
     ensure!(data.len() <= 1_048_576, "Choose a MIDI file up to 1 MiB");
-    let file = Smf::parse(&data).map_err(|e| anyhow::anyhow!("Invalid MIDI: {e}"))?;
+    let file = Smf::parse(&data).map_err(|e| anyhow!("Invalid MIDI: {e}", e))?;
     ensure!(
         file.header.format != Format::Sequential,
         "Select type 0 or 1 MIDI"
@@ -487,7 +487,7 @@ pub fn read_sequence_as(
     let mut data = Vec::new();
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= LIMIT, "Choose a MIDI file up to 4 MiB");
-    let file = Smf::parse(&data).map_err(|e| anyhow::anyhow!("Invalid MIDI: {e}"))?;
+    let file = Smf::parse(&data).map_err(|e| anyhow!("Invalid MIDI: {e}", e))?;
     ensure!(
         file.header.format != Format::Sequential,
         "Select type 0 or 1 MIDI"
@@ -510,8 +510,8 @@ pub fn read_sequence_as(
             let scaled = (raw * PPQ as u64 + ppq / 2) / ppq;
             ensure!(
                 scaled <= (MAX_BARS * BAR) as u64,
-                "MIDI file exceeds {MAX_BARS} bars"
-            );
+                "MIDI file exceeds {MAX_BARS} bars",
+                MAX_BARS);
             tick = scaled as u32;
             match event.kind {
                 TrackEventKind::Midi { channel, message } => {

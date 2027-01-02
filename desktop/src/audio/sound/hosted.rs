@@ -16,7 +16,7 @@ use super::{
 };
 use crate::audio::plugins::{sides::Sides, Feed, Host, Midi, Plugin};
 use crate::session::Section;
-use anyhow::Context;
+use crate::lang::Context;
 
 const LEVEL: usize = 0;
 const SHARE: usize = 1;
@@ -57,7 +57,7 @@ impl Module {
         }
         match &self.hosted {
             Some(p) => p.name(),
-            None => self.kind.name().into(),
+            None => say(self.kind.name()).into(),
         }
     }
     /// Whether it or a device inside of it is a plug-in, a receiver or
@@ -133,7 +133,7 @@ impl Desk {
         let mut slots = vec![];
         open(&mut patch.modules, &mut |id, plugin| {
             let host = Host::for_mix(plugin, 0, rate)?;
-            anyhow::ensure!(
+            ensure!(
                 host.latency() <= rate.hz() * 2,
                 "Plugin latency exceeds two seconds"
             );

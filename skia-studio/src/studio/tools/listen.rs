@@ -181,7 +181,7 @@ impl Studio {
         l.now = self.heard_under(x, y);
         let done = self.listen_to(&mut l, Some(x));
         if l.now.is_none() {
-            self.status = "Hold the button on a clip, a slot or a result to hear it".into();
+            self.status = say("Hold the button on a clip, a slot or a result to hear it").into();
         }
         self.hands.stroke = Some(Stroke::Listen(l));
         done
@@ -221,7 +221,7 @@ impl Studio {
             },
         };
         if let Err(e) = done {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     /// Let go: silence, at once.
@@ -277,7 +277,7 @@ impl Studio {
                 let slot = song.tracks.get(i).and_then(|t| t.lane.slot(j)).cloned();
                 let Some(c) = slot else {
                     self.hear_stop();
-                    self.status = "This slot is empty".into();
+                    self.status = say("This slot is empty").into();
                     return Ok(());
                 };
                 (i, c, Some(self.cursor), self.cursor)
@@ -304,7 +304,7 @@ impl Studio {
         ensure!(!c.is_blank(), "This clip is empty");
         let (song, place) = (self.now.session.clone(), place.unwrap_or(c.start));
         let name = self.owner_name(Owner::Track(track));
-        self.status = format!("Audition   •   {name}");
+        self.status = said!("Audition   •   {name}", name);
         self.hear_now(name, move || alone(&song, track, &c, place, from))
     }
 
@@ -382,14 +382,14 @@ impl Studio {
         let named = self.midi.roll.key_at(tick as u32);
         let keys: Vec<u8> = l.notes.iter().map(|n| n.1).collect();
         let what = match (session::key::chord(&keys, named), keys.len()) {
-            (_, 0) => "No notes".into(),
+            (_, 0) => say("No notes").into(),
             (Some(chord), _) => chord,
             (None, _) => {
                 let all = keys.iter().map(|k| session::key::note_name(*k, named));
                 all.collect::<Vec<_>>().join(" ")
             }
         };
-        self.status = format!("{what} at {}", self.midi.roll.meters.place(tick as u32));
+        self.status = said!("{what} at {place}", what, place = self.midi.roll.meters.place(tick as u32));
     }
     /// Let exactly these notes sound: number, key, velocity, and until when.
     fn listen_notes(&mut self, l: &mut Listen, want: &[(usize, u8, u8, Option<Instant>)]) {

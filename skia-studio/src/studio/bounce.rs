@@ -117,6 +117,7 @@ impl std::fmt::Display for Gauge {
         }
     }
 }
+shows!(Gauge);
 /// A bounce on its way.
 pub(super) struct Worker {
     /// The state of the project that it is of.
@@ -184,7 +185,7 @@ impl Studio {
     pub(super) fn bounce_folder(&self) -> Result<PathBuf> {
         match &self.bouncer().folder {
             Some(dir) => {
-                ensure!(dir.is_dir(), "{} is not there any more", dir.display());
+                ensure!(dir.is_dir(), "{dir} is not there any more", dir = dir.display());
                 Ok(dir.clone())
             }
             None => self.place("Bounces"),
@@ -264,8 +265,8 @@ impl Studio {
         };
         let name = |spots: &[Spot]| match spots {
             [Spot::Track(i)] => s.tracks[*i].lane.name.clone(),
-            [Spot::Bus(id)] => s.routing.bus(*id).map_or("Bus".into(), |b| b.name.clone()),
-            [Spot::Folder(id)] => s.folder(*id).map_or("Folder".into(), |f| f.name.clone()),
+            [Spot::Bus(id)] => s.routing.bus(*id).map_or(say("Bus").into(), |b| b.name.clone()),
+            [Spot::Folder(id)] => s.folder(*id).map_or(say("Folder").into(), |f| f.name.clone()),
             all => arrange::count(all.len(), "track"),
         };
         ensure!(!s.tracks.is_empty(), commands::NO_TRACKS);
@@ -285,11 +286,11 @@ impl Studio {
                 let folder = self.live.folder.and_then(|id| s.folder(id));
                 let text = match self.live.head {
                     true if folder.is_some() => {
-                        let name = folder.map_or("", |f| f.name.as_str());
-                        format!("{name}, scene {}", j + 1)
+                        let name = folder.map_or(String::new(), |f| f.name.clone());
+                        told!("{name}, scene {number}", name, number = j + 1)
                     }
-                    true => format!("Scene {}", j + 1),
-                    false => format!("Slot {}", j + 1),
+                    true => told!("Scene {number}", number = j + 1),
+                    false => told!("Slot {number}", number = j + 1),
                 };
                 (What::Slots(slots), text)
             }
@@ -303,7 +304,7 @@ impl Studio {
                     }
                     None => (0..s.tracks.len()).map(Spot::Track).collect(),
                 };
-                let text = format!("{}, marked time", name(&spots));
+                let text = told!("{what}, marked time", what = name(&spots));
                 (What::Spots(spots, Some(range)), text)
             }
             From::Tracks | From::Focus => {
@@ -345,7 +346,7 @@ impl Studio {
     }
     fn bounce_ready(&mut self) -> Result<()> {
         if let Some(why) = self.print_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         self.finish_write();
@@ -385,7 +386,7 @@ impl Studio {
             returns: false,
         };
         let source = set.source;
-        self.bounce_start(order, way, source, format!("slot {}", j + 1), Then::Done)
+        self.bounce_start(order, way, source, told!("slot {number}", number = j + 1), Then::Done)
     }
     /// The whole selected track with all it goes through, whatever the page
     /// says, as this key has always done.
@@ -404,8 +405,9 @@ impl Studio {
         let s = &self.now.session;
         ensure!(
             !s.bounce_needs(&order, false)?.is_empty(),
-            "{name} uses no hardware, so nothing has to play in real time   •   {} bounces it",
-            self.key_text("track.bounce")
+            "{name} uses no hardware, so nothing has to play in real time   •   {key_text} bounces it",
+            name,
+            key_text = self.key_text("track.bounce")
         );
         s.moves_along(&order)?;
         self.printer.held = Some(Held {
@@ -461,14 +463,13 @@ impl Studio {
             self.printer.short = !enough && print.as_ref().is_some_and(|p| p.rings());
             return Ok(Some((held, print)));
         }
-        let uses = if names.len() == 1 { "uses" } else { "use" };
         self.ask(entry::Ask {
             matter: entry::Matter::Bounce,
-            title: format!("Play the song for {}?", held.name),
+            title: told!("Play the song for {name}?", name = held.name),
             lines: vec![
-                format!("{} {uses} hardware,", names.join(", ")),
-                "which only plays in real time. The song plays once from start to".into(),
-                "end, and the bounce goes on after that with what came back.".into(),
+                counted!(names.len(), "{names} uses hardware,", "{names} use hardware,", names = names.join(", ")),
+                say("which only plays in real time. The song plays once from start to").into(),
+                say("end, and the bounce goes on after that with what came back.").into(),
             ],
             choices: vec!["Play and bounce", "Cancel"],
             at: 0,
@@ -541,7 +542,7 @@ impl Studio {
             };
             let mut all = Files(vec![]);
             for t in &takes {
-                let name = format!("{title} {}", session.spot_name(t.spot));
+                let name = told!("{title} {spot_name}", title, spot_name = session.spot_name(t.spot));
                 for print in &t.printed.prints {
                     let path = unused(&folder, &name, spec.format.extension())?;
                     save(&t.printed, print, &path, spec, &progress)?;
@@ -550,7 +551,7 @@ impl Studio {
             }
             Ok(Made::Files(all))
         };
-        self.bounce_spawn(work, gauge, format!("Bouncing {name}"), then)
+        self.bounce_spawn(work, gauge, told!("Bouncing {name}", name), then)
     }
     fn bounce_spawn(
         &mut self,
@@ -563,7 +564,7 @@ impl Studio {
         let handle = std::thread::Builder::new()
             .name("bounce".into())
             .spawn(work)?;
-        self.status.clone_from(&doing);
+        self.status = doing.clone().into();
         self.bounce = Some(Worker {
             id: self.now.id,
             handle,
@@ -580,7 +581,7 @@ impl Studio {
         } else {
             self.master_cancel()?;
         }
-        self.status = "Cancelling…".into();
+        self.status = say("Cancelling…").into();
         Ok(())
     }
     /// Join the selected clips, or what plays in the marked time, into one clip
@@ -635,7 +636,7 @@ impl Studio {
             let join = |(i, what): &(usize, Pieces)| session.join(*i, what, &progress);
             Ok(Made::Joined(todo.iter().map(join).collect::<Result<_>>()?))
         };
-        self.bounce_spawn(work, gauge, "Consolidating".into(), Then::Done)
+        self.bounce_spawn(work, gauge, say("Consolidating").into(), Then::Done)
     }
 
     // --------------------------------------------------- "bounce this first"
@@ -677,20 +678,20 @@ impl Studio {
         self.printer.again = Some(Box::new(again));
         self.ask(entry::Ask {
             matter: entry::Matter::Bounce,
-            title: format!("Bounce this clip of {name} first?"),
+            title: told!("Bounce this clip of {name} first?", name),
             lines: vec![
-                match self.now.session.written(i) {
+                say(match self.now.session.written(i) {
                     Ok(()) => "This edit works on audio. Clips repeat or cover others here.",
                     Err(_) => "This edit works on audio. The notes of this track play live.",
-                }
+                })
                 .into(),
-                "The clip becomes audio, and the edit goes on. The other clips".into(),
-                "stay as they are, and undo brings the notes back.".into(),
+                say("The clip becomes audio, and the edit goes on. The other clips").into(),
+                say("stay as they are, and undo brings the notes back.").into(),
             ],
             choices: vec!["Bounce and go on", "Cancel"],
             at: 0,
         });
-        self.status = why.to_string();
+        self.status = why.to_string().into();
         Ok(true)
     }
     /// A bounce in place that takes as little as possible away from the clips.
@@ -708,7 +709,7 @@ impl Studio {
                 Err(e) => last = last.or(Some(e)),
             }
         }
-        Err(last.unwrap_or_else(|| anyhow::anyhow!("Nothing plays here to bounce")))
+        Err(last.unwrap_or_else(|| anyhow!("Nothing plays here to bounce")))
     }
     pub(super) fn bounce_answer(&mut self, n: usize) -> Result<()> {
         if self.printer.held.is_some() {
@@ -716,12 +717,12 @@ impl Studio {
                 return self.bounce_pass();
             }
             self.printer.held = None;
-            self.status = "Nothing changed".into();
+            self.status = say("Nothing changed").into();
             return Ok(());
         }
         let again = self.printer.again.take();
         let Some(again) = again.filter(|_| n == 0) else {
-            self.status = "Nothing changed".into();
+            self.status = say("Nothing changed").into();
             return Ok(());
         };
         self.bounce_ready()?;
@@ -736,8 +737,8 @@ impl Studio {
         self.master_tick()?;
         if let Some(w) = &mut self.bounce {
             if self.status == w.status && !w.gauge.cancelled() {
-                w.status = format!("{} • {}", w.doing, w.gauge);
-                self.status.clone_from(&w.status);
+                w.status = told!("{doing} • {gauge}", doing = w.doing, gauge = w.gauge);
+                self.status = w.status.clone().into();
             }
         }
         let (held, live) = (self.drag.is_some(), self.live.running);
@@ -746,10 +747,10 @@ impl Studio {
         let Some(w) = self.bounce.take_if(ready) else {
             return Ok(());
         };
-        let gone = |_| Err(anyhow::anyhow!("The bounce stopped"));
+        let gone = |_| Err(anyhow!("The bounce stopped"));
         let done = w.handle.join().unwrap_or_else(gone);
         if w.gauge.cancelled() {
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
             return Ok(());
         }
         let done = done?;
@@ -767,18 +768,12 @@ impl Studio {
                 self.pick_none();
                 (self.now.track, self.now.clip) = (new.first().copied().unwrap_or(0), 0);
                 self.reveal_row(session::folders::Row::Track(self.now.track));
-                self.status = format!(
-                    "Bounced to {}   •   Original {}   •   Ctrl+Z to undo",
-                    if new.len() == 1 {
-                        "a new track"
-                    } else {
-                        "new tracks"
-                    },
-                    match source {
-                        Source::Mute => "muted",
-                        Source::Keep => "still plays",
-                    }
-                );
+                let to = counted!(new.len(), "Bounced to a new track", "Bounced to new tracks");
+                self.status = match source {
+                    Source::Mute => told!("{to}   •   Original muted   •   Ctrl+Z to undo", to),
+                    Source::Keep => told!("{to}   •   Original still plays   •   Ctrl+Z to undo", to),
+                }
+                .into();
             }
             Made::Inside(takes) => {
                 let track = self.now.track;
@@ -820,8 +815,8 @@ impl Studio {
                 let folder = files.first().and_then(|f| f.parent());
                 let folder = folder.map_or(String::new(), |f| f.display().to_string());
                 self.status = match &files[..] {
-                    [one] => format!("Bounced to {} in {folder}", saving::short(one)),
-                    all => format!("Bounced to {} files in {folder}", all.len()),
+                    [one] => said!("Bounced to {what} in {folder}", what = saving::short(one), folder),
+                    all => said!("Bounced to {all} files in {folder}", all = all.len(), folder),
                 };
             }
             Made::Joined(all) => {
@@ -834,13 +829,13 @@ impl Studio {
                 self.arrange.clips.clear();
                 self.now.clip = clip.unwrap_or(self.now.clip);
                 self.status = match n {
-                    1 => "Consolidated into one clip   •   Ctrl+Z to undo".into(),
-                    n => format!("Consolidated on {n} tracks   •   Ctrl+Z to undo"),
+                    1 => say("Consolidated into one clip   •   Ctrl+Z to undo").into(),
+                    n => said!("Consolidated on {n} tracks   •   Ctrl+Z to undo", n),
                 };
             }
         }
         if short {
-            self.status += "   •   Its hardware was heard to the end of the pass only";
+            self.status += say("   •   Its hardware was heard to the end of the pass only");
         }
         match w.then {
             Then::Again(again) => again(self),
@@ -880,12 +875,12 @@ impl Studio {
                     _ => PathBuf::from(text),
                 };
                 ensure!(dir.is_absolute(), "Type the whole path, from / on");
-                ensure!(dir.is_dir(), "There is no folder {}", dir.display());
+                ensure!(dir.is_dir(), "There is no folder {dir}", dir = dir.display());
                 Some(dir)
             }
         };
         self.bouncer_set(|s| s.folder = folder);
-        self.status = format!("Files go to {}", self.bounce_folder()?.display());
+        self.status = said!("Files go to {what}", what = self.bounce_folder()?.display());
         Ok(())
     }
     /// The rows for the Clip page that lead here.
@@ -911,17 +906,17 @@ impl Studio {
         let running = self.bounce.as_ref().map(|w| w.gauge.to_string());
         let what = self.bounce_what();
         let source = match (set.from, &what) {
-            (From::Focus, Ok((_, name))) => format!("Selected: {name}"),
+            (From::Focus, Ok((_, name))) => told!("Selected: {name}", name),
             (_, Ok((_, name))) => name.clone(),
-            (From::Clips, _) => "No clip".into(),
-            (From::Time, _) => "No time marked".into(),
-            (From::Slots, _) => "Empty slot".into(),
-            _ => "Nothing".into(),
+            (From::Clips, _) => say("No clip").into(),
+            (From::Time, _) => say("No time marked").into(),
+            (From::Slots, _) => say("Empty slot").into(),
+            _ => say("Nothing").into(),
         };
         let tail = match set.tail {
-            Tail::None => "None".into(),
+            Tail::None => say("None").into(),
             Tail::Bars(n) => arrange::count(n as usize, "bar"),
-            Tail::Silent => "Until silent".to_string(),
+            Tail::Silent => say("Until silent").to_string(),
         };
         let keep = set.source == Source::Keep;
         let g = "Bounce";
@@ -932,7 +927,7 @@ impl Studio {
             tool(
                 g,
                 "Cancel",
-                running.unwrap_or(if self.master_ending() { "Stop" } else { "Idle" }.into()),
+                running.unwrap_or(say(if self.master_ending() { "Stop" } else { "Idle" }).into()),
                 self.bounce.is_some(),
             ),
             tool("Sound", "Source", source, set.from != From::Focus),
@@ -972,7 +967,7 @@ impl Studio {
         }));
         let folder = match &set.folder {
             Some(p) => saving::short(p),
-            None => "Bounces".into(),
+            None => say("Bounces").into(),
         };
         all.push(tool("Files", "Folder", folder, set.folder.is_some()));
         all.extend(self.master_rows());
@@ -988,8 +983,8 @@ impl Studio {
             4 => {
                 self.bouncer_set(|s| s.from = turn(&From::ALL, s.from, d));
                 self.status = match self.bounce_what() {
-                    Ok((_, name)) => format!("Bounces {name}"),
-                    Err(why) => why.to_string(),
+                    Ok((_, name)) => said!("Bounces {name}", name),
+                    Err(why) => why.to_string().into(),
                 };
             }
             5 => {
@@ -1017,7 +1012,7 @@ impl Studio {
             }),
             7 => {
                 self.bouncer_set(|s| s.returns ^= true);
-                self.status = "For folders and buses after their fader".into();
+                self.status = say("For folders and buses after their fader").into();
             }
             8 => {
                 self.printer.page = false;

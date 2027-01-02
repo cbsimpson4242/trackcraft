@@ -111,6 +111,6 @@ pub fn sweep(dir: &Path) {
 }
 /// The audio of a take that was cut off, at the rate of the timeline.
 pub fn read(e: &Entry) -> Result<session::Track> {
-    super::file::mend(&e.file).with_context(|| format!("Check {}", e.file.display()))?;
+    super::file::mend(&e.file).with_context(|| told!("Check {file}", file = e.file.display()))?;
     session::import(&e.file)
 }

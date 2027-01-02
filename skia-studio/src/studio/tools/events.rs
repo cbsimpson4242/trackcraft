@@ -96,7 +96,7 @@ impl Studio {
     }
     pub(in crate::studio) fn events_stroke(&mut self, s: &mut Stroke, x: f32, y: f32) {
         if let Err(e) = self.events_follow(s, x, y) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
         s.last = (x, y);
     }
@@ -118,7 +118,7 @@ impl Studio {
             Tool::Time => {
                 self.events.picks = between(&s, a, b);
                 self.events.band = Some((a as f64, b as f64));
-                self.status = format!("{} events in the marked time", self.events.picks.len());
+                self.status = said!("{picks} events in the marked time", picks = self.events.picks.len());
             }
             Tool::Pencil if lane.curved() => {
                 let k = st.hit[0];
@@ -140,7 +140,7 @@ impl Studio {
                 );
                 all.sort_by_key(|p| p.at);
                 self.events_draw(k, all)?;
-                self.status = format!("{} points drawn", st.drawn.len());
+                self.status = said!("{drawn} points drawn", drawn = st.drawn.len());
             }
             Tool::Pencil => {
                 let k = st.hit[0];
@@ -157,15 +157,15 @@ impl Studio {
                 let base = st.base.clone();
                 self.events_live(&base, &vec![(vec![k], Op::Fade { out, len, shape })])?;
                 let side = if out { "out" } else { "in" };
-                self.status = format!("Fade {side} {} ms", len * 1000 / RATE as u64);
+                self.status = said!("Fade {side} {what} ms", side, what = len * 1000 / RATE as u64);
             }
             Tool::Knife => {
                 let n = self.events_cuts(st, &s).len();
-                self.status = format!("{n} cuts inside the clip");
+                self.status = said!("{n} cuts inside the clip", n);
             }
             Tool::Eraser if st.second => {
                 st.hit = between(&s, a, b);
-                self.status = format!("Part of {} events to delete", st.hit.len());
+                self.status = said!("Part of {hit} events to delete", hit = st.hit.len());
             }
             Tool::Eraser => {
                 for (x, y) in way {
@@ -189,8 +189,8 @@ impl Studio {
                     }
                 }
                 self.status = match lane.curved() {
-                    true => format!("{} points to delete", st.points.len()),
-                    false => format!("{} events to delete", st.hit.len()),
+                    true => said!("{points} points to delete", points = st.points.len()),
+                    false => said!("{hit} events to delete", hit = st.hit.len()),
                 };
             }
         }
@@ -298,7 +298,7 @@ impl Studio {
                 let mut picks = st.hit;
                 picks.sort_unstable();
                 let step = vec![(picks, Op::Delete { close: false })];
-                self.events_run(step, "Deleting", "Events deleted".into())
+                self.events_run(step, "Deleting", "Events deleted")
             }
         }
     }
@@ -328,8 +328,8 @@ impl Studio {
         picks.sort_unstable();
         picks.dedup();
         let done = match cuts.len() {
-            1 => "Event split".into(),
-            n => format!("Split at {n} grid lines"),
+            1 => say("Event split").into(),
+            n => told!("Split at {n} grid lines", n),
         };
         let op = Op::Split(cuts, self.events_auto());
         self.events_run(vec![(picks, op)], "Splitting", done)
@@ -357,7 +357,7 @@ impl Studio {
         if next.tracks[s.track].lane == self.now.session.tracks[s.track].lane {
             steps.remove(0);
         }
-        self.events_run(steps, "Deleting", "Part deleted".into())?;
+        self.events_run(steps, "Deleting", "Part deleted")?;
         self.events.picks.clear();
         Ok(())
     }
@@ -375,7 +375,7 @@ impl Studio {
             let left = all.filter(|p| !own.contains(&p.0)).map(|p| p.1).collect();
             steps.push((vec![k], curve_op(lane, left)));
         }
-        self.events_run(steps, "Drawing", "Points deleted".into())
+        self.events_run(steps, "Drawing", "Points deleted")
     }
     pub(in crate::studio) fn events_use(&mut self, tool: Tool, second: bool) -> Result<()> {
         let s = self.events_scene()?;
@@ -408,7 +408,7 @@ impl Studio {
                 let Some(from) = self.hands.began.take().filter(|f| *f != song) else {
                     self.hands.began = Some(song);
                     self.status =
-                        "Marking begins here   •   Move the cursor and use the tool again".into();
+                        say("Marking begins here   •   Move the cursor and use the tool again").into();
                     return Ok(());
                 };
                 let from = from as i64 - s.zero();
@@ -430,7 +430,7 @@ impl Studio {
                     e.level.shape.0
                 };
                 let step = vec![(vec![k], Op::Fade { out, len, shape })];
-                self.events_run(step, "Fading", "Fade drawn".into())
+                self.events_run(step, "Fading", "Fade drawn")
             }
             Tool::Knife if !second => self.events_cut(&s, vec![at.max(0) as u64]),
             Tool::Knife => {
@@ -447,7 +447,7 @@ impl Studio {
             Tool::Eraser => {
                 let k = here.context("No event at the cursor")?;
                 let step = vec![(vec![k], Op::Delete { close: false })];
-                self.events_run(step, "Deleting", "Events deleted".into())
+                self.events_run(step, "Deleting", "Events deleted")
             }
         }
     }

@@ -82,7 +82,7 @@ impl Roll {
     pub(super) fn feel_dice(&mut self) -> Result<Option<Edit>> {
         let lane = self.feel_lane().context("Show the expression lane first")?;
         if let Some(why) = self.feel_range_refusal(true) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut notes = self.notes.clone();
         let chance = chance();

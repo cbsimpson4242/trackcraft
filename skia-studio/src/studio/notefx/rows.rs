@@ -171,28 +171,28 @@ fn clicked(d: &Device, at: (usize, usize), field: usize) -> (usize, i16) {
 pub(in crate::studio) fn told(d: &Device, (row, step): (usize, usize)) -> String {
     if strums(d) {
         let s = d.stroke(step);
-        let mut out = format!("Stroke {}   •   {}", step + 1, STROKE[0].show(s.get(0)));
+        let mut out = told!("Stroke {step}   •   {show}", step = step + 1, show = STROKE[0].show(s.get(0)));
         if s.way != Way::Rest {
-            out += &format!(", {}%, speed {}%", s.velocity, s.speed);
+            out += &told!(", {velocity}%, speed {speed}%", velocity = s.velocity, speed = s.speed);
             out += [", all strings", ", upper strings", ", lower strings"][s.get(3) as usize];
         }
         return out;
     }
     let c = d.cell(row, step);
-    let mut out = format!("Row {}, step {}   •   ", row + 1, step + 1);
+    let mut out = told!("Row {row}, step {step}   •   ", row = row + 1, step = step + 1);
     if !c.on {
-        out += "Off";
+        out += say("Off");
     } else {
-        out += &format!("{}%", c.velocity);
+        out += &told!("{velocity}%", velocity = c.velocity);
         if c.chance < 100 {
-            out += &format!(", chance {}%", c.chance);
+            out += &told!(", chance {chance}%", chance = c.chance);
         }
         if c.repeats > 1 {
-            out += &format!(", {} times", c.repeats);
+            out += &told!(", {repeats} times", repeats = c.repeats);
         }
-        out += &format!(", length {}%", c.gate);
+        out += &told!(", length {gate}%", gate = c.gate);
         if c.tie {
-            out += ", tied";
+            out += say(", tied");
         }
     }
     out
@@ -411,7 +411,7 @@ impl Studio {
         let r = e.row.min(ROWS - 1);
         let mut out = vec![
             turn,
-            tool("Note effects", "Row", format!("{} of {ROWS}", r + 1), false),
+            tool("Note effects", "Row", told!("{number} of {ROWS}", number = r + 1, ROWS), false),
             tool("Note effects", "Value", field_name(d, e.field), false),
         ];
         let groups = [
@@ -440,7 +440,7 @@ impl Studio {
                 label = "Moved by";
             } else if k == at(r, own::KEY) {
                 if let Some(name) = self.rows_pad(v as u8) {
-                    value = format!("{value} {name}").chars().take(15).collect();
+                    value = crate::lang::letters(told!("{value} {name}", value, name), 15);
                 }
             }
             let on = match i {
@@ -488,7 +488,7 @@ impl Studio {
 
     fn rows_edit(&mut self, status: &str, change: impl FnOnce(&mut Device)) -> Result<()> {
         if let Some(why) = self.rows_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let at = self.rows_at().context("This effect is gone")?;
         let mut chain = self.fx_notes()?;
@@ -529,7 +529,7 @@ impl Studio {
                     _ if d > 0 => 0,
                     _ => n - 1,
                 };
-                let status = format!("Pattern   •   {}", PATTERNS[next].0);
+                let status = told!("Pattern   •   {what}", what = PATTERNS[next].0);
                 self.rows_edit(&status, |d| *d = d.clone().strummed(next))?;
                 self.rows_tidy();
                 Ok(())
@@ -552,7 +552,7 @@ impl Studio {
                 let k = self.rows_setting(&device, i).context("Unknown control")?;
                 let spec = &device.kind.specs()[k];
                 let v = spec.turn(device.get(k), d);
-                let status = format!("{}   •   {}", spec.name, spec.show(v));
+                let status = told!("{name}   •   {show}", name = spec.name, show = spec.show(v));
                 self.rows_edit(&status, |d| d.values[k] = v)?;
                 self.rows_tidy();
                 Ok(())
@@ -565,7 +565,7 @@ impl Studio {
         let r = &mut self.midi.fx.rows;
         let n = names(&device).len();
         r.field = cycle(r.field % n, n, d);
-        self.status = format!("Steps show   •   {}", field_name(&device, r.field));
+        self.status = said!("Steps show   •   {field_name}", field_name = field_name(&device, r.field));
         Ok(())
     }
     /// Go to another step or another row.
@@ -587,7 +587,7 @@ impl Studio {
     /// Say what the chosen step is.
     fn rows_tell(&mut self, d: &Device) {
         let r = &self.midi.fx.rows;
-        self.status = told(d, (r.row, r.step));
+        self.status = told(d, (r.row, r.step)).into();
     }
     /// Change the chosen step.
     fn rows_change(&mut self, change: impl FnOnce(&mut Device, (usize, usize))) -> Result<()> {
@@ -608,7 +608,7 @@ impl Studio {
     }
     pub(in crate::studio) fn rows_tie(&mut self) -> Result<()> {
         if let Some(why) = self.rows_single() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.rows_change(|d, (row, step)| {
             let c = d.cell_mut(row, step);
@@ -637,8 +637,8 @@ impl Studio {
     /// What a row is called: a strum has one, and no number for it.
     fn rows_named(&self, row: usize) -> String {
         match self.rows_device().is_some_and(|d| strums(&d)) {
-            true => "The pattern".into(),
-            false => format!("Row {}", row + 1),
+            true => say("The pattern").into(),
+            false => told!("Row {row}", row = row + 1),
         }
     }
     /// Why this device has no ties and no other rows.
@@ -649,7 +649,7 @@ impl Studio {
     }
     pub(in crate::studio) fn rows_mute(&mut self) -> Result<()> {
         if let Some(why) = self.rows_single() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let k = at(self.midi.fx.rows.row.min(ROWS - 1), own::MUTE);
         self.rows_turn(k)
@@ -658,13 +658,13 @@ impl Studio {
         let device = self.rows_device().context("This effect is gone")?;
         let spec = &device.kind.specs()[k];
         let v = spec.turn(device.get(k), 1);
-        let status = format!("{}   •   {}", spec.name, spec.show(v));
+        let status = told!("{name}   •   {show}", name = spec.name, show = spec.show(v));
         self.rows_edit(&status, |d| d.values[k] = v)
     }
     pub(in crate::studio) fn rows_shift(&mut self, by: i32) -> Result<()> {
         let row = self.midi.fx.rows.row.min(ROWS - 1);
         let to = if by > 0 { "later" } else { "earlier" };
-        let status = format!("{} turned one step {to}", self.rows_named(row));
+        let status = told!("{rows_named} turned one step {to}", rows_named = self.rows_named(row), to);
         self.rows_edit(&status, |d| match strums(d) {
             true => {
                 let n = d.stroke_count();
@@ -681,7 +681,7 @@ impl Studio {
     pub(in crate::studio) fn rows_random(&mut self, d: i32) -> Result<()> {
         let row = self.midi.fx.rows.row.min(ROWS - 1);
         if d < 0 {
-            let status = format!("{} is empty", self.rows_named(row));
+            let status = told!("{rows_named} is empty", rows_named = self.rows_named(row));
             return self.rows_edit(&status, |d| {
                 let all = if strums(d) { strokes::MOST } else { LONG };
                 (0..all).for_each(|i| wipe(d, (row, i)))
@@ -689,9 +689,9 @@ impl Studio {
         }
         self.midi.fx.rows.rolls += 1;
         let seed = hash(self.now.id, self.midi.fx.rows.rolls);
-        let status = format!(
-            "{} by chance   •   Ctrl+Z brings it back",
-            self.rows_named(row)
+        let status = told!(
+            "{rows_named} by chance   •   Ctrl+Z brings it back",
+            rows_named = self.rows_named(row)
         );
         self.rows_edit(&status, |d| match strums(d) {
             true => d.shake_strokes(seed),
@@ -707,7 +707,7 @@ impl Studio {
     /// Keep what comes out as a clip, from the bar at the playhead on.
     pub(in crate::studio) fn rows_write(&mut self) -> Result<()> {
         if let Some(why) = self.rows_unwritten() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let at = self.rows_at().context("This effect is gone")?;
         let map = self.now.session.sections();
@@ -717,8 +717,7 @@ impl Studio {
         let to = tempo::bar(&map, first + u64::from(bars));
         let mut made = (0, 0);
         let named = self.names_clips();
-        let many = if bars == 1 { "bar" } else { "bars" };
-        let status = format!("{bars} {many} written to a clip");
+        let status = counted!(bars, "{n} bar written to a clip", "{n} bars written to a clip");
         self.midi_apply(&status, |s, i| {
             made = s.write_made(i, at, (from, to))?;
             if named {
@@ -727,9 +726,10 @@ impl Studio {
             Ok(())
         })?;
         self.now.clip = made.0;
-        self.status = format!(
-            "{status}, {}   •   The effect is off now, so that nothing plays twice",
-            roll::plural(made.1)
+        self.status = said!(
+            "{status}, {what}   •   The effect is off now, so that nothing plays twice",
+            status,
+            what = roll::plural(made.1)
         );
         Ok(())
     }
@@ -746,14 +746,14 @@ impl Studio {
         let found = own.then_some(chosen).or(is(Kind::Rows)).or(is(Kind::Strum));
         let Some(at) = found else {
             self.open_notefx(Page::Devices)?;
-            self.status = "Add the note effect Step rows or Strum here first".into();
+            self.status = say("Add the note effect Step rows or Strum here first").into();
             return Ok(());
         };
         self.open_notefx(Page::Pattern)?;
         self.midi.fx.device = at;
         self.rows_grab();
         self.rows_tidy();
-        self.status = "Arrows move, Space turns a step on, Alt+arrows change it".into();
+        self.status = say("Arrows move, Space turns a step on, Alt+arrows change it").into();
         Ok(())
     }
     /// Go to one step, with the keys.
@@ -773,7 +773,7 @@ impl Studio {
     pub(in crate::studio) fn rows_leave(&mut self) -> Result<()> {
         self.midi.fx.rows.focus = false;
         self.panel.focus = Some(1);
-        self.status = "Tab goes through the controls and back to the steps".into();
+        self.status = say("Tab goes through the controls and back to the steps").into();
         Ok(())
     }
     /// The steps come after the last control and before the first. True if they
@@ -789,7 +789,7 @@ impl Studio {
             return false;
         }
         self.rows_grab();
-        self.status = "Steps   •   Arrows move, Space turns a step on or off".into();
+        self.status = say("Steps   •   Arrows move, Space turns a step on or off").into();
         true
     }
 
@@ -813,7 +813,7 @@ impl Studio {
                 fill(&mut old);
                 self.rows_tell(&old);
                 if let Some(why) = self.rows_refusal() {
-                    anyhow::bail!(why);
+                    bail!(why);
                 }
                 let field = self.midi.fx.rows.field;
                 self.midi.fx.rows.held = Some(Held {
@@ -879,7 +879,7 @@ impl Studio {
         }
         put(&mut h.new, cell, field, v);
         let name = field_name(&h.new, field);
-        self.status = format!("Step {}   •   {name} {}", first + 1, spec.show(v));
+        self.status = said!("Step {first}   •   {name} {show}", first = first + 1, name, show = spec.show(v));
         true
     }
     pub(in crate::studio) fn rows_release(&mut self) -> Result<()> {
@@ -903,7 +903,7 @@ impl Studio {
     /// A right click makes a step as if it had never been touched.
     pub(in crate::studio) fn rows_secondary(&mut self, part: Part) -> Result<()> {
         if let Some(why) = self.rows_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.rows_grab();
         match part {

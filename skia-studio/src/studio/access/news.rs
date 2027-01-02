@@ -61,7 +61,7 @@ fn told(text: &str, t: &Tree, focus: usize) -> bool {
     }
     let main = text.split("   ").next().unwrap_or(text);
     if t.nodes[focus].role == Role::Toggle {
-        own.extend(["on".into(), "off".into()]);
+        own.extend([say("on").into(), say("off").into()]);
     }
     let unit = |w: &String| matches!(w.as_str(), "db" | "l" | "r");
     let number = |w: &String| w.contains(|c: char| c.is_ascii_digit());
@@ -88,7 +88,7 @@ pub(super) fn switched(old: &Tree, new: &Tree) -> Option<String> {
         }
         let of = &new.nodes[n.parent].name;
         let of = of.split(',').next().unwrap_or(of);
-        let text = format!("{} {}, {of}", n.name, if on(n) { "on" } else { "off" });
+        let text = told!("{name} {what}, {of}", name = n.name, what = if on(n) { "on" } else { "off" }, of = known(of));
         if !all.iter().any(|a| a.0 == n.name) {
             all.push((&n.name, text));
         }
@@ -195,7 +195,7 @@ mod tests {
     fn news(state: &str, found: &str, status: &str) -> [String; 3] {
         [state.into(), found.into(), status.into()]
     }
-    fn tree(name: &str, value: &str) -> Tree {
+    fn tree(name: &'static str, value: &str) -> Tree {
         let mut t = Tree::new("Test");
         let mut n = Node::new(mark("x"), Role::Slider, name);
         n.value = value.into();

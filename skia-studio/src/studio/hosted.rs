@@ -269,7 +269,7 @@ impl Studio {
         self.hosted.uid = uid;
         self.hosted.bank = 0;
         self.refresh_tools(self.desk.height);
-        self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
+        self.status = say("Left click raises, right click lowers, Ctrl makes fine steps").into();
         Ok(())
     }
     /// The page for the channel on show, whatever is on it.
@@ -311,8 +311,8 @@ impl Studio {
         let p = p.context("This plug-in is gone")?;
         ensure!(
             p.approved(),
-            "Approve {} on the Mix page first",
-            p.path().display()
+            "Approve {path} on the Mix page first",
+            path = p.path().display()
         );
         let wanted = Wanted {
             sides: p.side_bits(),
@@ -403,17 +403,17 @@ impl Studio {
                 .seat_of(p.uid())
                 .is_some_and(|s| self.seat_off(s)) =>
             {
-                ("Deactivated".into(), false)
+                (say("Deactivated").into(), false)
             }
-            None if !p.approved() => ("Not approved here".into(), true),
-            None => ("Not loaded".into(), false),
-            Some((Status::Loading, _)) => ("Loading".into(), false),
+            None if !p.approved() => (say("Not approved here").into(), true),
+            None => (say("Not loaded").into(), false),
+            Some((Status::Loading, _)) => (say("Loading").into(), false),
             Some((Status::Failed(why), _)) => (why, true),
             Some((Status::Running, i)) => {
                 let late = i.misses.load(std::sync::atomic::Ordering::Relaxed);
                 match late {
-                    0 => ("Running".into(), false),
-                    n => (format!("Running, {n} late"), false),
+                    0 => (say("Running").into(), false),
+                    n => (told!("Running, {n} late", n), false),
                 }
             }
         }
@@ -425,14 +425,14 @@ impl Studio {
             all.find(|t| id != 0 && t.lane.routing.id == id)
         };
         match key {
-            Key::None => "Nothing".into(),
-            Key::Track(id) => track(id).map_or("Missing track".into(), |t| t.lane.name.clone()),
+            Key::None => say("Nothing").into(),
+            Key::Track(id) => track(id).map_or(say("Missing track").into(), |t| t.lane.name.clone()),
             Key::Bus(id) => s
                 .routing
                 .bus(id)
-                .map_or("Missing bus".into(), |b| b.name.clone()),
-            Key::Input(jack) => format!("Input {}", jack.label()),
-            Key::Own => "This chain, ahead of its devices".into(),
+                .map_or(say("Missing bus").into(), |b| b.name.clone()),
+            Key::Input(jack) => told!("Input {jack}", jack = jack.label()),
+            Key::Own => say("This chain, ahead of its devices").into(),
         }
     }
 
@@ -484,9 +484,9 @@ impl Studio {
             tool(
                 G,
                 "Device",
-                now.map_or("None".into(), |(_, _, p)| match count {
+                now.map_or(say("None").into(), |(_, _, p)| match count {
                     0 | 1 => p.name(),
-                    n => format!("{}, one of {n}", p.name()),
+                    n => told!("{what}, one of {n}", what = p.name(), n),
                 }),
                 false,
             ),
@@ -506,9 +506,9 @@ impl Studio {
                 let list = self.hosted.presets.get(&uid);
                 let preset = match (list, self.hosted.chosen.get(&uid)) {
                     (Some(l), Some(&at)) if at < l.len() => l[at].name.clone(),
-                    (Some(l), _) if l.is_empty() => "None".into(),
-                    (Some(l), _) => format!("{} to choose from", l.len()),
-                    _ => "Look".into(),
+                    (Some(l), _) if l.is_empty() => say("None").into(),
+                    (Some(l), _) => told!("{what} to choose from", what = l.len()),
+                    _ => say("Look").into(),
                 };
                 out.extend([
                     tool(G, "Power", if on { "On" } else { "Off" }, on),
@@ -516,7 +516,7 @@ impl Studio {
                         G,
                         "Own window",
                         match self.window_refusal(p) {
-                            _ if editing => "Open",
+                            _ if editing => crate::lang::twice::arm::IS_OPEN,
                             Some(why) => why,
                             None => "Show",
                         },
@@ -527,16 +527,16 @@ impl Studio {
                     tool(
                         "State",
                         "Processor",
-                        kept.map_or("—".into(), |i| format!("{:.1}%", i.load() * 100.)),
+                        kept.map_or("—".into(), |i| told!("{load:.1}%", load = i.load() * 100.)),
                         false,
                     ),
                     tool(
                         "State",
                         "Latency",
-                        format!(
-                            "{} frames, {:.1} ms",
-                            p.latency(),
-                            p.latency() as f64 * 1000. / RATE as f64
+                        told!(
+                            "{latency} frames, {what:.1} ms",
+                            latency = p.latency(),
+                            what = p.latency() as f64 * 1000. / RATE as f64
                         ),
                         false,
                     ),
@@ -554,19 +554,19 @@ impl Studio {
                     tool(
                         "Setup",
                         "Window scale",
-                        p.scale.map_or("Screen".into(), |s| format!("{s}%")),
+                        p.scale.map_or(say("Screen").into(), |s| told!("{s}%", s)),
                         p.scale.is_some(),
                     ),
                     tool(
                         "Setup",
                         "Longest tail",
                         match (p.ring, p.has().tail) {
-                            (0, _) => "Off".into(),
-                            (n, 0) => format!("{n} s"),
+                            (0, _) => say("Off").into(),
+                            (n, 0) => told!("{n} s", n),
                             (n, t) if u64::from(t) > u64::from(n) * RATE as u64 => {
-                                format!("{n} s, asks for more")
+                                told!("{n} s, asks for more", n)
                             }
-                            (n, t) => format!("{n} s, asks {:.1} s", t as f64 / RATE as f64),
+                            (n, t) => told!("{n} s, asks {what:.1} s", n, what = t as f64 / RATE as f64),
                         },
                         p.ring > 0,
                     ),
@@ -578,11 +578,11 @@ impl Studio {
                 let last = self.hosted_param(3);
                 let last = last.and_then(|(o, x)| auto::info(&self.now.session, o, &x));
                 out.extend([
-                    tool(G, "Bank", format!("{} of {banks}", bank + 1), false),
+                    tool(G, "Bank", told!("{bank} of {banks}", bank = bank + 1, banks), false),
                     tool(
                         G,
                         "Last touched",
-                        last.map_or("None yet".into(), |i| i.name),
+                        last.map_or(say("None yet").into(), |i| i.name),
                         false,
                     ),
                 ]);
@@ -597,7 +597,7 @@ impl Studio {
                     let moves = self.now.session.steers(seat.owner, &curve);
                     let on = x.bypass && x.value > x.min;
                     let text = self.hosted_value(seat, p, x.id);
-                    out.push(tool(group, &x.name, text, moves || on));
+                    out.push(tool(group, x.name.clone(), text, moves || on));
                 }
             }
             3 => self.hosting_tools(p, &mut out),
@@ -619,7 +619,7 @@ impl Studio {
                         "Side-chain",
                         "Listens to",
                         match p.sides().len() {
-                            0 => "No such input".into(),
+                            0 => say("No such input").into(),
                             _ => self.heard_name(side),
                         },
                         p.tap(self.side_shown(p)).is_some(),
@@ -634,8 +634,8 @@ impl Studio {
                         "Side-chain",
                         "Further outputs",
                         match outs {
-                            0 => "None".into(),
-                            n => format!("{used} of {n} in use"),
+                            0 => say("None").into(),
+                            n => told!("{used} of {n} in use", used, n),
                         },
                         used > 0,
                     ),
@@ -646,8 +646,8 @@ impl Studio {
                         "Notes",
                         "Record notes",
                         match &self.hosted.capture {
-                            Some(c) => format!("{} so far", c.sent.len()),
-                            None => "Start".into(),
+                            Some(c) => told!("{sent} so far", sent = c.sent.len()),
+                            None => say("Start").into(),
                         },
                         self.hosted.capture.is_some(),
                     ),
@@ -692,8 +692,8 @@ impl Studio {
                         "Voice stack",
                         "Most voices",
                         match room {
-                            Some((1, each)) => format!("1 note x {each}"),
-                            Some((notes, each)) => format!("{notes} notes x {each}"),
+                            Some((1, each)) => told!("1 note x {each}", each),
+                            Some((notes, each)) => told!("{notes} notes x {each}", notes, each),
                             None => "—".into(),
                         },
                         false,
@@ -703,9 +703,9 @@ impl Studio {
                         "Moved per note",
                         match moves {
                             _ if !p.instrument() => "—".into(),
-                            0 => "None".into(),
-                            1 => "1 setting".into(),
-                            n => format!("{n} settings"),
+                            0 => say("None").into(),
+                            1 => say("1 setting").into(),
+                            n => told!("{n} settings", n),
                         },
                         moves > 0,
                     ),
@@ -719,15 +719,15 @@ impl Studio {
             Spot::Own => {
                 let p = self.now.session.plugin(seat);
                 match p.is_some_and(Plugin::instrument) {
-                    true => "Instrument".into(),
-                    false => "Into the chain".into(),
+                    true => say("Instrument").into(),
+                    false => say("Into the chain").into(),
                 }
             }
-            Spot::Player(i) => format!("Note effect {}", i + 1),
+            Spot::Player(i) => told!("Note effect {number}", number = i + 1),
             Spot::Module(id) => {
                 let p = self.sound_patch();
                 p.and_then(|p| Some((p.index_of(id)?, p.len())))
-                    .map_or(String::new(), |(i, n)| format!("{} of {n}", i + 1))
+                    .map_or(String::new(), |(i, n)| told!("{number} of {n}", number = i + 1, n))
             }
         }
     }
@@ -735,9 +735,9 @@ impl Studio {
         match self.sound_owner() {
             Owner::Bus(id) => {
                 let bus = self.now.session.routing.bus(id);
-                bus.map_or("Bus".into(), |b| b.name.clone())
+                bus.map_or(say("Bus").into(), |b| b.name.clone())
             }
-            _ => format!("Track {}", self.now.track + 1),
+            _ => told!("Track {track}", track = self.now.track + 1),
         }
     }
 
@@ -755,7 +755,7 @@ impl Studio {
         let Some((seat, on, p)) = self.hosted_seat() else {
             return match k {
                 2 => self.add_plugin(),
-                _ => anyhow::bail!(NONE),
+                _ => bail!(NONE),
             };
         };
         let p = &p.clone();
@@ -773,15 +773,15 @@ impl Studio {
             (page @ 4.., _) => self.guest_tool(page, seat, p, k, d)?,
             (0, 2) => self.plugin_power(seat, !on)?,
             (0, 3) => self.plugin_window(uid)?,
-            (0, 4) => self.status = format!("{name}   •   {}", self.hosted_status(p).0),
+            (0, 4) => self.status = said!("{name}   •   {hosted_status}", name, hosted_status = self.hosted_status(p).0),
             (0, 5) => self.plugin_reload(uid)?,
             (0, 6) => {
                 self.status =
-                    format!("{name} needs this share of one processor core while it plays");
+                    said!("{name} needs this share of one processor core while it plays", name);
             }
             (0, 7) => {
                 self.status =
-                    format!("Everything else waits for {name}, so all tracks stay in step");
+                    said!("Everything else waits for {name}, so all tracks stay in step", name);
             }
             (0, 8) => self.plugin_preset(uid, d)?,
             (0, 9) => {
@@ -789,7 +789,7 @@ impl Studio {
                 let dir = panels::folder("Presets")?;
                 self.hosted.wanted = Some(uid);
                 self.browse(dir)?;
-                self.status = format!("Choose a preset for {name}: .{ending} or its own kind");
+                self.status = said!("Choose a preset for {name}: .{ending} or its own kind", name, ending);
             }
             (0, 10) => self.plugin_preset_save(uid)?,
             (0, 11) => self.plugin_remove(seat, &name)?,
@@ -813,7 +813,7 @@ impl Studio {
                     p.sized = None;
                     Ok(())
                 })?;
-                self.status = "Used when its window opens the next time".into();
+                self.status = say("Used when its window opens the next time").into();
             }
             (0, 15) => {
                 const TAILS: [u16; 9] = [0, 1, 2, 5, 10, 15, 20, 30, plugins::MAX_RING];
@@ -834,7 +834,7 @@ impl Studio {
                 self.hosted.page = 1;
                 self.hosted_reveal(id);
                 let key = self.desk.map.label("control.learn");
-                self.status = format!("{key} binds the next knob that moves to it");
+                self.status = said!("{key} binds the next knob that moves to it", key);
             }
             (1, _) => {
                 let (owner, param) = self.hosted_param(k).context("Unknown control")?;
@@ -845,15 +845,15 @@ impl Studio {
             (2, 4) => {
                 let outs: Vec<_> = p.has().outs.iter().map(|o| o.name.clone()).collect();
                 self.status = match outs.is_empty() {
-                    true => format!("{name} has only one output"),
-                    false => format!("{name}   •   {}", outs.join(", ")),
+                    true => said!("{name} has only one output", name),
+                    false => said!("{name}   •   {outs}", name, outs = outs.join(", ")),
                 };
             }
             (2, 5) => self.plugin_outputs()?,
             (2, 6 | 7 | 9) => {
                 self.status =
-                    "Note effects change the notes of a track before its plug-in instrument \
-                     or patch plays them"
+                    say("Note effects change the notes of a track before its plug-in instrument \
+                     or patch plays them")
                         .into();
             }
             (2, 8) => self.capture_notes()?,
@@ -903,12 +903,15 @@ impl Studio {
             (2, 16) => {
                 self.status = match p.room().filter(|_| stacks(seat, p)) {
                     Some((notes, each)) => {
-                        format!(
-                            "{name} says it has {} voices   •   {notes} at once with {each} each",
-                            p.has().voices
+                        said!(
+                            "{name} says it has {voices} voices   •   {notes} at once with {each} each",
+                            name,
+                            voices = p.has().voices,
+                            notes,
+                            each
                         )
                     }
-                    None => format!("{name} does not say how many voices it has for one key"),
+                    None => said!("{name} does not say how many voices it has for one key", name),
                 };
             }
             (2, 17) => {
@@ -916,10 +919,10 @@ impl Studio {
                 let names = p.params().iter().filter(|x| has.moves_notes(x.id));
                 let names: Vec<_> = names.map(|x| x.name.as_str()).collect();
                 self.status = match names.is_empty() {
-                    true => format!("{name} moves its parameters for all notes at once"),
-                    false => format!(
-                        "Modulators move these for each note   •   {}",
-                        names.join(", ")
+                    true => said!("{name} moves its parameters for all notes at once", name),
+                    false => said!(
+                        "Modulators move these for each note   •   {names}",
+                        names = names.join(", ")
                     ),
                 };
             }
@@ -927,11 +930,11 @@ impl Studio {
                 let all = p.controls.iter().map(|c| auto::control_name(c.0));
                 let all: Vec<_> = all.collect();
                 self.status = match all.is_empty() {
-                    true => "No controllers are sent".into(),
-                    false => all.join(", "),
+                    true => say("No controllers are sent").into(),
+                    false => all.join(", ").into(),
                 };
             }
-            _ => anyhow::bail!("Unknown control"),
+            _ => bail!("Unknown control"),
         }
         Ok(())
     }
@@ -1021,7 +1024,7 @@ impl Studio {
             self.plugin_controls(uid)?;
             if none {
                 self.status =
-                    format!("{name} has no window of its own   •   Its parameters are here");
+                    said!("{name} has no window of its own   •   Its parameters are here", name);
             }
             return Ok(());
         }
@@ -1036,7 +1039,7 @@ impl Studio {
         };
         let name = p.name();
         i.order(Job::Editor(place, name.clone()));
-        self.status = format!("Opening the window of {name}");
+        self.status = said!("Opening the window of {name}", name);
         Ok(())
     }
     pub(super) fn plugin_window_now(&mut self) -> Result<()> {
@@ -1062,10 +1065,10 @@ impl Studio {
             _ => "the settings from before that, as it stopped again at once",
         };
         self.status = match all.len() {
-            1 => format!("Loading it again with {with}"),
-            n => format!(
-                "Loading it and {} others again, which stopped with it",
-                n - 1
+            1 => said!("Loading it again with {with}", with),
+            n => said!(
+                "Loading it and {number} others again, which stopped with it",
+                number = n - 1
             ),
         };
         Ok(())
@@ -1103,9 +1106,9 @@ impl Studio {
         if !found.is_empty() {
             let name = match &found[..] {
                 [(_, p)] => p.name(),
-                _ => "Plug-in".into(),
+                _ => say("Plug-in").into(),
             };
-            self.saying = Some(format!("{name} settings from before it stopped"));
+            self.saying = Some(told!("{name} settings from before it stopped", name));
             let done = self.change(|s, _, _| {
                 for (seat, new) in &found {
                     *s.plugin_mut(*seat).context("This plug-in is gone")? = new.clone();
@@ -1168,7 +1171,7 @@ impl Studio {
             }
             Ok(())
         })?;
-        self.status = format!("{name} removed   •   Ctrl+Z to undo");
+        self.status = said!("{name} removed   •   Ctrl+Z to undo", name = own(name));
         Ok(())
     }
     fn plugin_move(&mut self, seat: Seat, d: i32) -> Result<()> {
@@ -1201,7 +1204,7 @@ impl Studio {
     /// last one of the chain. It sounds the same there.
     fn plugin_join(&mut self, seat: Seat) -> Result<()> {
         let Owner::Track(i) = seat.owner.host() else {
-            anyhow::bail!(NONE);
+            bail!(NONE);
         };
         let l = self.now.session.tracks[i]
             .lane
@@ -1215,7 +1218,7 @@ impl Studio {
             l.sound.enabled || l.sound.is_empty(),
             "Turn the track sound on first, or this plug-in would fall silent as well"
         );
-        self.saying = Some("Move plug-in into the chain".into());
+        self.saying = Some(say("Move plug-in into the chain").into());
         let done = self.change(|s, _, _| {
             let l = s.tracks[i].lane.within_mut(seat.way.path()).context(NONE)?;
             let on = !std::mem::take(&mut l.bypass);
@@ -1260,7 +1263,7 @@ impl Studio {
             // It may have no number yet, which only a listener needs.
             Feed::Track(i) => {
                 let t = self.now.session.tracks.get(i);
-                t.map_or("Missing track".into(), |t| t.lane.name.clone())
+                t.map_or(say("Missing track").into(), |t| t.lane.name.clone())
             }
         }
     }
@@ -1303,14 +1306,14 @@ impl Studio {
                 Ok(())
             })?;
             if !refused.is_empty() {
-                self.status = format!(
-                    "{} would feed back into itself   •   Passed over",
-                    refused.join(", ")
+                self.status = said!(
+                    "{refused} would feed back into itself   •   Passed over",
+                    refused = refused.join(", ")
                 );
             }
             return Ok(());
         }
-        anyhow::bail!("Nothing here can be listened to without feeding back into itself")
+        bail!("Nothing here can be listened to without feeding back into itself")
     }
     /// Tracks for the further outputs of the selected track's instrument.
     pub(super) fn plugin_outputs(&mut self) -> Result<()> {
@@ -1318,16 +1321,16 @@ impl Studio {
         ensure!(!self.capturing(), commands::TAKING);
         let track = self.now.track;
         let mut made = vec![];
-        self.saying = Some("Output tracks".into());
+        self.saying = Some(say("Output tracks").into());
         let done = self.change(|s, _, _| {
             made = s.spread_outputs(track)?;
             Ok(())
         });
         self.saying = None;
         done?;
-        self.status = format!(
-            "{} made for the other outputs   •   Ctrl+Z to undo",
-            arrange::count(made.len(), "track")
+        self.status = said!(
+            "{what} made for the other outputs   •   Ctrl+Z to undo",
+            what = arrange::count(made.len(), "track")
         );
         Ok(())
     }
@@ -1343,7 +1346,7 @@ impl Studio {
             .bus(self.now.session.routing.main)
             .is_none()
         {
-            self.saying = Some("Mix effects".into());
+            self.saying = Some(say("Mix effects").into());
             let done = self.change(|s, _, _| s.routing.whole_mix().map(drop));
             self.saying = None;
             done?;
@@ -1353,7 +1356,7 @@ impl Studio {
         self.sound_of_bus(Some(main));
         self.hosted.open = true;
         self.refresh_tools(self.desk.height);
-        self.status = "The whole mix goes through this bus on its way to the master".into();
+        self.status = say("The whole mix goes through this bus on its way to the master").into();
         Ok(())
     }
 
@@ -1365,7 +1368,7 @@ impl Studio {
             let files = self.now.session.plugin(seat).context(NONE)?.preset_files();
             self.hosted.presets.insert(uid, files);
             self.hosted_order(uid, Job::Presets)?;
-            self.status = "Looking for its presets".into();
+            self.status = say("Looking for its presets").into();
             return Ok(());
         };
         ensure!(!list.is_empty(), "This plug-in offers no presets");
@@ -1381,7 +1384,7 @@ impl Studio {
             false => " and more that are not listed",
         };
         self.hosted.chosen.insert(uid, at);
-        self.status = format!("{} of {n}{more}   •   {}", at + 1, preset.name);
+        self.status = said!("{at} of {n}{more}   •   {name}", at = at + 1, n, more, name = preset.name);
         self.plugin_preset_load(uid, preset)
     }
     pub(super) fn plugin_preset_now(&mut self, d: i32) -> Result<()> {
@@ -1471,7 +1474,7 @@ impl Studio {
             self.show_plugin(uid)?;
         }
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        self.status = format!("Loading {name}");
+        self.status = said!("Loading {name}", name = own(&name));
         Ok(true)
     }
     /// The file list shows everything that could be a preset.
@@ -1502,7 +1505,7 @@ impl Studio {
         if let Some(i) = runs {
             self.hosted.keeping = Some((uid, Instant::now()));
             i.order(Job::Keep);
-            self.status = format!("Asking {} for its settings", i.label);
+            self.status = said!("Asking {label} for its settings", label = i.label);
             return Ok(());
         }
         let seat = self.now.session.seat_of(uid).context(NONE)?;
@@ -1513,7 +1516,7 @@ impl Studio {
             "Show its window or play first, so that it can hand over its settings"
         );
         let path = self.plugin_preset_write(uid, None)?;
-        self.status = format!("Saved   •   {}", path.display());
+        self.status = said!("Saved   •   {path}", path = path.display());
         Ok(())
     }
     /// Write a preset file, from this state or from the one of the project.
@@ -1563,7 +1566,7 @@ impl Studio {
         if !self.mix_has_files() {
             self.mix_find()?;
         }
-        self.status = format!("Choose a file, then Trust & run puts it on {name}");
+        self.status = said!("Choose a file, then Trust & run puts it on {name}", name);
         Ok(())
     }
     /// The channel on show, and the module there that a new one comes behind.
@@ -1645,7 +1648,7 @@ impl Studio {
             return self.plugin_place_within(within, plugin, old);
         }
         let mut new = None;
-        self.saying = Some(format!("Insert {}", plugin.name()));
+        self.saying = Some(told!("Insert {plugin}", plugin = plugin.name()));
         let done = self.change(|s, _, _| {
             let mut after = after;
             if let Some(seat) = old.filter(|o| o.owner == owner && o.way == Way::default()) {
@@ -1657,7 +1660,7 @@ impl Studio {
                                 &mut s.routing.buses[at].effects
                             }
                             Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
-                            Owner::Slot(..) => anyhow::bail!("This plug-in is gone"),
+                            Owner::Slot(..) => bail!("This plug-in is gone"),
                         };
                         let at = sound.index_of(id).context("This plug-in is gone")?;
                         let before = at.checked_sub(1).and_then(|i| sound.module(i));
@@ -1705,7 +1708,7 @@ impl Studio {
             Where::Inside => "into this chain",
             _ => "behind the chosen device",
         };
-        self.status = format!("Choose a file, then Trust & run puts it {name}");
+        self.status = said!("Choose a file, then Trust & run puts it {name}", name);
         Ok(())
     }
     fn plugin_place_within(
@@ -1722,7 +1725,7 @@ impl Studio {
             p.is_some_and(|p| hosted::role(p) == hosted::role(&plugin))
         });
         self.now.track = w.track;
-        let label = format!("Insert {}", plugin.name());
+        let label = told!("Insert {plugin}", plugin = plugin.name());
         let placed = self.hosted.placed;
         self.nest_change(&label, |t, around| {
             if let Some(seat) = same {
@@ -1770,7 +1773,7 @@ impl Studio {
             p.is_some_and(|p| p.path() == new.path() && !p.held)
         });
         if !settled {
-            self.saying = Some(format!("Approve {}", found[0].2.name()));
+            self.saying = Some(told!("Approve {what}", what = found[0].2.name()));
             let done = self.change(|s, _, _| {
                 for (seat, _, new) in &found {
                     let p = s.plugin_mut(*seat).context(NONE)?;
@@ -1788,7 +1791,7 @@ impl Studio {
         for (_, uid, _) in &found {
             self.plugin_reload(*uid)?;
         }
-        self.status = format!("{} approved and ready", found[0].2.name());
+        self.status = said!("{what} approved and ready", what = found[0].2.name());
         Ok(true)
     }
     /// Remember which plug-ins cannot run yet, ahead of approving a file.
@@ -1977,7 +1980,7 @@ impl Studio {
         }
         if self.hosted.capture.is_some() && self.play.is_none() {
             if let Err(e) = self.capture_notes() {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
         if let (Some(c), Some(play)) = (&mut self.hosted.capture, &self.play) {
@@ -2009,7 +2012,7 @@ impl Studio {
                     p.window = at;
                 }
                 if let Err(e) = self.plugin_window(uid) {
-                    self.status = format!("{}: {e:#}", i.label);
+                    self.status = said!("{label}: {e:#}", label = i.label, e);
                 }
             }
             return;
@@ -2051,11 +2054,11 @@ impl Studio {
                 let sides = before != (p.side_bits(), p.taps().collect::<Vec<_>>());
                 if (moved || sides) && self.play.is_some() {
                     self.status = match moved {
-                        true => format!("{name} has another latency. The mix follows"),
-                        false => format!("{name} has other side inputs. The mix follows"),
+                        true => said!("{name} has another latency. The mix follows", name),
+                        false => said!("{name} has other side inputs. The mix follows", name),
                     };
                     if let Err(e) = self.rebuild() {
-                        self.status = format!("{e:#}");
+                        self.status = said!("{e:#}", e);
                     }
                 }
             }
@@ -2064,7 +2067,7 @@ impl Studio {
                     p.learn(params);
                     i.agree(p);
                 }
-                self.status = format!("{name} has other parameters now");
+                self.status = said!("{name} has other parameters now", name);
             }
             Word::Saved(params, state) => self.hosted_saved(i, seat, params, state),
             Word::Offers => {
@@ -2073,20 +2076,20 @@ impl Studio {
             }
             Word::Menu(param, items) => {
                 if let Err(e) = self.guest_menu_came(uid, param, items) {
-                    self.status = format!("{name}: {e:#}");
+                    self.status = said!("{name}: {e:#}", name, e);
                 }
             }
             Word::Kept(state) => {
                 if self.hosted.keeping.take_if(|k| k.0 == uid).is_some() {
                     self.status = match self.plugin_preset_write(uid, Some(state)) {
-                        Ok(path) => format!("Saved   •   {}", path.display()),
-                        Err(e) => format!("{name}: {e:#}"),
+                        Ok(path) => said!("Saved   •   {path}", path = path.display()),
+                        Err(e) => said!("{name}: {e:#}", name, e),
                     };
                 }
             }
             Word::Meant(id, words, value) => {
                 if let Err(e) = self.strand_meant((uid, id), &words, value) {
-                    self.status = format!("{name}: {e:#}");
+                    self.status = said!("{name}: {e:#}", name, e);
                 }
             }
             // What follows from these comes as a word of its own.
@@ -2098,7 +2101,7 @@ impl Studio {
             }
             Word::News(News::Do(id, deed)) => {
                 if let Err(e) = self.guest_deed(uid, id, deed) {
-                    self.status = format!("{name}: {e:#}");
+                    self.status = said!("{name}: {e:#}", name, e);
                 }
             }
             Word::News(News::Page(page)) => self.guest_page(seat, uid, page),
@@ -2114,7 +2117,7 @@ impl Studio {
             }
             Word::News(News::Said(how, words)) => {
                 if how >= 2 {
-                    self.status = format!("{name}: {words}");
+                    self.status = said!("{name}: {words}", name, words);
                 }
             }
             Word::Presets(mut list) => {
@@ -2122,16 +2125,16 @@ impl Studio {
                 list.append(files);
                 *files = list;
                 self.status = match files.len() {
-                    0 => format!("{name} offers no presets"),
-                    n => format!("{name} has {}", arrange::count(n, "preset")),
+                    0 => said!("{name} offers no presets", name),
+                    n => said!("{name} has {what}", name, what = arrange::count(n, "preset")),
                 };
                 if self.hosted.guests.listing.take_if(|x| *x == uid).is_some() {
                     if let Err(e) = self.guest_presets_listed(uid) {
-                        self.status = format!("{e:#}");
+                        self.status = said!("{e:#}", e);
                     }
                 }
             }
-            Word::Editor(Ok(())) => self.status = format!("{name} is open in its own window"),
+            Word::Editor(Ok(())) => self.status = said!("{name} is open in its own window", name),
             Word::Editor(Err(e)) => {
                 // Its parameters can always be shown.
                 let shown =
@@ -2139,11 +2142,11 @@ impl Studio {
                 if shown {
                     let _ = self.plugin_controls(uid);
                 }
-                self.status = format!("{name}: {e}");
+                self.status = said!("{name}: {e}", name, e);
             }
             Word::News(News::Key(n)) => {
                 if let Err(e) = self.guest_key(n as usize) {
-                    self.status = format!("{e:#}");
+                    self.status = said!("{e:#}", e);
                 }
             }
             Word::News(News::Sized(w, h)) => {
@@ -2151,7 +2154,7 @@ impl Studio {
                     p.sized = Some((w, h));
                 }
             }
-            Word::Problem(e) => self.status = format!("{name}: {e}"),
+            Word::Problem(e) => self.status = said!("{name}: {e}", name, e),
             Word::News(News::Closed(at)) => {
                 if let Some(p) = self.now.session.plugin_mut(seat).filter(|_| at.is_some()) {
                     p.window = at;
@@ -2164,10 +2167,14 @@ impl Studio {
                 self.hosted.due.remove(&uid);
                 self.hosted.asked.remove(&uid);
                 // Whoever took it along is the one to read about.
-                if !(i.taken_along() && self.status.contains(" stopped: ")) {
-                    self.status = format!(
-                        "{name} stopped: {e}   •   Reload brings it back, the rest goes on"
-                    );
+                let told = |name, e| {
+                    told!("{name} stopped: {e}   •   Reload brings it back, the rest goes on", name, e)
+                };
+                // What stands between the name and the reason.
+                let (none, end) = (lang::own(""), lang::own("\n"));
+                let sign = told(none, end).split('\n').next().unwrap_or_default().to_string();
+                if !(i.taken_along() && self.status.contains(&sign)) {
+                    self.status = told(lang::own(&name), lang::own(&e)).into();
                 }
             }
         }
@@ -2218,7 +2225,7 @@ impl Studio {
         let info = auto::info(&self.now.session, seat.owner, &param);
         if let Some(info) = info {
             let v = info.scale.norm(value);
-            self.status = format!("{}   •   {}", info.label(), info.scale.show(v));
+            self.status = said!("{info}   •   {show}", info = info.label(), show = info.scale.show(v));
         }
         if leaves {
             self.strand_hand(seat.owner, param);
@@ -2292,7 +2299,7 @@ impl Studio {
         let base = self.hosted.base.take().filter(|b| b.id == self.now.id);
         match base {
             Some(base) if base.session.plugin(seat) != self.now.session.plugin(seat) => {
-                self.saying = Some(format!("{name} settings"));
+                self.saying = Some(told!("{name} settings", name));
                 self.commit_step(base);
             }
             _ => {}
@@ -2444,7 +2451,7 @@ impl Studio {
             track,
             sent: vec![],
         });
-        self.status = "Noting down what it plays. The same control ends it".into();
+        self.status = say("Noting down what it plays. The same control ends it").into();
         Ok(())
     }
     fn capture_done(&mut self, c: Capture) -> Result<()> {
@@ -2524,7 +2531,7 @@ impl Studio {
         q.notes = notes;
         let from = &s.tracks[c.track];
         let mut t = session::sequence_track(
-            format!("{} (played)", from.lane.name),
+            told!("{name} (played)", name = from.lane.name),
             q,
             from.lane.voice,
             0,
@@ -2545,7 +2552,7 @@ impl Studio {
         t.lane.modular = from.lane.modular.clone();
         t.lane.sound = from.lane.sound.clone();
         let at = c.track + 1;
-        self.saying = Some("Record plug-in notes".into());
+        self.saying = Some(say("Record plug-in notes").into());
         let done = self.change(|s, _, _| {
             ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
             s.tracks[c.track].lane.mute = true;
@@ -2564,9 +2571,9 @@ impl Studio {
         });
         self.saying = None;
         done?;
-        self.status = format!(
-            "{} on a track of their own   •   The original is muted",
-            arrange::count(count, "note")
+        self.status = said!(
+            "{what} on a track of their own   •   The original is muted",
+            what = arrange::count(count, "note")
         );
         Ok(())
     }
@@ -2598,7 +2605,7 @@ fn sound_of(s: &mut Session, seat: Seat) -> Result<&mut audio::sound::Patch> {
             let l = s.tracks[i].lane.within_mut(seat.way.path());
             &mut l.context("This plug-in is gone")?.sound
         }
-        Owner::Slot(..) => anyhow::bail!("This plug-in is gone"),
+        Owner::Slot(..) => bail!("This plug-in is gone"),
     })
 }
 

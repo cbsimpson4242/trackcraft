@@ -5,6 +5,7 @@ use super::*;
 use crate::{paint, workspace};
 use keymap::Chord;
 use skia_safe::{surfaces, Bitmap};
+use std::collections::BTreeSet;
 
 pub const SIZES: [(u32, u32); 2] = [(1440, 900), (1160, 740)];
 
@@ -33,6 +34,45 @@ pub fn look(a: &mut Studio, (w, h): (u32, u32)) -> Bitmap {
     out.alloc_pixels_flags(&surface.image_info());
     assert!(surface.read_pixels_to_bitmap(&out, (0, 0)));
     out
+}
+/// Names that somebody gave, which no language has.
+pub fn names(a: &Studio) -> BTreeSet<String> {
+    fn names(v: &serde_json::Value, out: &mut BTreeSet<String>) {
+        match v {
+            serde_json::Value::Object(all) => {
+                for (k, v) in all {
+                    match v.as_str() {
+                        Some(s) if ["name", "title"].contains(&k.as_str()) => {
+                            out.insert(s.into());
+                        }
+                        _ => names(v, out),
+                    }
+                }
+            }
+            serde_json::Value::Array(all) => all.iter().for_each(|v| names(v, out)),
+            _ => {}
+        }
+    }
+    // What the pictures of these tests were given: projects, templates, scenes
+    // and what the machine calls its parts.
+    let made = ["Harbour", "Quartet", "Synth", "Scene 1", "Main speakers", "1 DP-1", "2 eDP-1", "This is made up", "Wayland", "tsc",
+        "Demo", "Untitled", "Mix.wav", "drums", "Music", "Song", "Filter", "MP3 320 kbps 48 kHz", "Ogg Vorbis q6 48 kHz", "Opus 160 kbps 48 kHz",
+        // The language is called so in every language.
+        "English"];
+    // How a clip is stretched, in two letters.
+    let signs = crate::session::stretch::Mode::ALL.map(crate::studio::stretch::sign);
+    let mut all: BTreeSet<String> = made.map(String::from).into();
+    all.extend(signs.map(String::from));
+    all.insert("{project} - {track} - {marker}".into());
+    all.insert(a.title.clone());
+    let s = &a.now.session;
+    let lanes: Vec<_> = s.tracks.iter().map(|t| &t.lane).collect();
+    let parts = serde_json::json!([lanes, s.routing, s.folders, s.launcher, s.cues]);
+    names(&parts, &mut all);
+    // Sounds that come with the program have names of their own.
+    let sounds = crate::session::library::factory::all();
+    all.extend(sounds.iter().filter(|i| i.what != crate::session::library::What::Device).map(|i| i.about.name.clone()));
+    all
 }
 pub fn fonts() -> paint::Fonts {
     paint::Fonts::new().unwrap()

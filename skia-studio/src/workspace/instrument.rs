@@ -114,11 +114,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
 
 pub(super) type Area = (f32, f32, f32, f32);
 /// Framed picture with a title and a note on the right. Returns the inside.
-pub(super) fn frame(d: &mut Draw<'_>, (x, y, w, h): Area, title: &str, note: &str) -> Area {
+pub(super) fn frame(d: &mut Draw<'_>, (x, y, w, h): Area, title: impl Show, note: &str) -> Area {
+    let title = &title.said();
     screen(d, x, y, w, h);
     d.bold(x + 8., y + 10., 10., title, MID);
     let room = w - 24. - d.measure_bold(title, 10.);
-    let note = fit(d, note, 10., room);
+    let note = fit(d, known(note), 10., room);
     d.right(x + w - 8., y + 10., 10., &note, DIM);
     (x + 8., y + 20., w - 16., h - 26.)
 }
@@ -169,7 +170,7 @@ fn part(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) 
             trace(d, area, accent, false, line);
         }
         Picture::Filter => {
-            let area = frame(d, area, &show("filter.type"), "Before envelope and keys");
+            let area = frame(d, area, show("filter.type"), "Before envelope and keys");
             let all = parts_picture::response(p);
             let gain = |f: f32| along(&all, f / parts_picture::HERTZ / (all.len() - 1) as f32);
             let cutoff = p.get("filter.cutoff").unwrap_or(0.);
@@ -179,7 +180,7 @@ fn part(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) 
             let filter = g == "filter_env";
             let title = ["Amp envelope", "Filter envelope"][usize::from(filter)];
             let all = parts_picture::outline(p, filter);
-            let area = frame(d, area, title, &format!("{:.2} s", all.seconds));
+            let area = frame(d, area, title, &told!("{seconds:.2} s", seconds = all.seconds));
             if let Some(up) = all.up {
                 let (x, y, w, h) = area;
                 d.rect(x + w * up, y, 1., h, 0., LINE_MID);
@@ -233,8 +234,8 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
     match picture {
         Picture::Wave(i) => {
             let title = match p.kind {
-                Kind::Phase => format!("Operator {i}"),
-                _ => format!("Oscillator {i}"),
+                Kind::Phase => told!("Operator {i}", i),
+                _ => told!("Oscillator {i}", i),
             };
             let note = match p.kind {
                 Kind::Wavetable if p.waves[i - 1].is_some() => p.waves[i - 1]
@@ -246,7 +247,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
                     let at = layout.find(&id).unwrap_or(0);
                     layout.param(at).show(p.at(at))
                 }
-                _ => "One cycle".into(),
+                _ => say("One cycle").into(),
             };
             let area = frame(d, area, &title, &note);
             let (x, y, w, h) = area;
@@ -278,7 +279,7 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
             let all = (on + adsr.release) / 0.75;
             let up = all * 0.25 + on;
             let long = (ms("attack") + ms("decay") + ms("release")) / 1000.;
-            let area = frame(d, area, title, &format!("{long:.2} s"));
+            let area = frame(d, area, title, &told!("{long:.2} s", long));
             let (x, y, w, h) = area;
             for at in [adsr.attack, on, up] {
                 d.rect(x + w * at / all, y, 1., h, 0., LINE_MID);
@@ -371,8 +372,8 @@ fn matrix(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
     let (cw, rh) = ((w - 16.) / 4., (h - 14.) / 4.);
     for i in 0..4 {
         let (cx, ry) = (x + 16. + i as f32 * cw, y + 14. + i as f32 * rh);
-        d.center(cx + cw / 2., y + 6., 9., &(i + 1).to_string(), DIM);
-        d.center(x + 6., ry + rh / 2., 9., &(i + 1).to_string(), DIM);
+        d.center(cx + cw / 2., y + 6., 9., (i + 1).to_string(), DIM);
+        d.center(x + 6., ry + rh / 2., 9., (i + 1).to_string(), DIM);
         for j in 0..4 {
             let depth = p.get(&format!("to{}.from{}", i + 1, j + 1)).unwrap_or(0.);
             let cx = x + 16. + j as f32 * cw;
@@ -380,7 +381,7 @@ fn matrix(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
             d.bezel(cx + 1., ry + 1., cw - 3., rh - 3., 2., RULE, face);
             if depth > 0. && rh >= 14. {
                 let ink = ink_on(face);
-                d.center(cx + cw / 2., ry + rh / 2., 9., &format!("{depth:.0}"), ink);
+                d.center(cx + cw / 2., ry + rh / 2., 9., &told!("{depth:.0}", depth), ink);
             }
         }
     }
@@ -397,7 +398,7 @@ fn drawbars(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
         d.rect(cx - 1.5, y, 3., h - 14., 1., ROD);
         d.rect(cx - 3., y, 6., len + 1., 1., mix(WELL, accent, 0.7));
         d.rect(cx - cw * 0.35, y + len, cw * 0.7, 9., 2., cap);
-        d.center(cx, y + h - 4., 10., &format!("{value}"), TEXT);
+        d.center(cx, y + h - 4., 10., &told!("{value}", value), TEXT);
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -429,7 +430,7 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
         } else {
             DIM
         };
-        let label = fit(d, name.as_deref().unwrap_or("Empty"), 11., bw - 12.);
+        let label = fit(d, lang::Name::or(name.as_deref().unwrap_or_default(), "Empty"), 11., bw - 12.);
         d.text(px + 7., py + bh / 2. - 5., 11., &label, ink);
         let key = key_name((s.patch.base() as usize + pad).min(127) as u8);
         d.text(
@@ -454,7 +455,7 @@ fn pads(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, h
                 px + bw - 6.,
                 py + bh / 2. + 9.,
                 9.,
-                &format!("Choke {choke}"),
+                &told!("Choke {choke}", choke),
                 MID,
             );
         }
@@ -467,9 +468,9 @@ fn zones(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, 
     let upper = (h * 0.55).round();
     let count = p.zones.len();
     let note = match count {
-        0 => "Drop samples or a folder here".into(),
-        1 => "1 zone".into(),
-        n => format!("{n} zones"),
+        0 => say("Drop samples or a folder here").into(),
+        1 => say("1 zone").into(),
+        n => told!("{n} zones", n),
     };
     let map = frame(d, (x, y, w, upper), "Keys and velocities", &note);
     let (mx, my, mw, mh) = (map.0, map.1, map.2, map.3 - 10.);
@@ -478,7 +479,7 @@ fn zones(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, x: f32, y: f32, w: f32, 
         let kx = mx + octave as f32 * 12. * kw;
         d.rect(kx, my, 1., mh, 0., LINE_LOW);
         if octave % 2 == 1 {
-            d.text(kx + 2., my + mh + 6., 9., &key_name(octave * 12), DIM);
+            d.text(kx + 2., my + mh + 6., 9., key_name(octave * 12), DIM);
         }
     }
     let order = (0..count).filter(|i| *i != s.zone).chain([s.zone]);
@@ -566,17 +567,22 @@ pub(super) fn describe(v: &View<'_>, i: usize) -> String {
     match s.page {
         Page::Pads | Page::Mixer => {
             let key = key_name((s.patch.base() as usize + i).min(127) as u8);
-            let name = s.patch.pad_name(i).unwrap_or("Empty".into());
-            format!(
-                "Pad {} on {key}: {name}. Click to hear, drop a sample to use it",
-                i + 1
+            let name = s.patch.pad_name(i).unwrap_or(say("Empty").into());
+            told!(
+                "Pad {number} on {key}: {name}. Click to hear, drop a sample to use it",
+                number = i + 1,
+                key,
+                name
             )
         }
         _ => s.patch.zones.get(i).map_or(String::new(), |z| {
-            let keys = format!("{} to {}", key_name(z.low), key_name(z.high));
-            format!(
-                "{}, keys {keys}, velocities {} to {}",
-                z.name, z.soft, z.loud
+            let keys = told!("{key_name} to {key_name2}", key_name = key_name(z.low), key_name2 = key_name(z.high));
+            told!(
+                "{name}, keys {keys}, velocities {soft} to {loud}",
+                name = z.name,
+                keys,
+                soft = z.soft,
+                loud = z.loud
             )
         }),
     }

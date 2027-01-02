@@ -262,10 +262,10 @@ impl Studio {
             Level::Device => device(),
             Level::Kind => {
                 let kind = place.as_ref().and_then(|p| self.kind_of(at.track, p.0));
-                kind.map_or_else(device, |k| format!("Every {}", k.name))
+                kind.map_or_else(device, |k| told!("Every {name}", name = k.name))
             }
             Level::Strip => s.strip_name(self.seat_strip(at)),
-            Level::Project => "Project".into(),
+            Level::Project => say("Project").into(),
         }
     }
     pub(in crate::studio) fn level_title(&self, level: Level) -> String {
@@ -347,7 +347,7 @@ impl Studio {
         let turn = (0..all.len()).map(|i| &all[(from + i) % all.len()]);
         let mut turn = turn.filter(|l| only.is_none_or(|o| o == l.level));
         let found = turn.find(|l| l.page.tags.contains(&tag));
-        let l = found.with_context(|| format!("No page here has the tag \"{tag}\""))?;
+        let l = found.with_context(|| told!("No page here has the tag \"{tag}\"", tag))?;
         Ok(at.on(l.level, l.at))
     }
     #[cfg(test)]
@@ -359,15 +359,17 @@ impl Studio {
     pub(super) fn remote_says(&mut self) {
         let level = self.remote_level();
         let whose = self.level_title(level);
-        self.status = match self.remote_page() {
+        self.status = Said::from(match self.remote_page() {
             Some((page, i, n)) => {
-                format!(
-                    "Remote controls   •   {whose}   •   {} {}/{n}",
-                    page.name,
-                    i + 1
+                told!(
+                    "Remote controls   •   {whose}   •   {name} {number}/{n}",
+                    whose,
+                    name = page.name,
+                    number = i + 1,
+                    n
                 )
             }
-            None => format!("Remote controls   •   {whose} has none"),
-        };
+            None => told!("Remote controls   •   {whose} has none", whose),
+        });
     }
 }

@@ -104,7 +104,7 @@ pub(super) fn killed(work: fn(&Path) -> Result<()>) -> Result<()> {
         if ended.is_some() || Instant::now() > until {
             let _ = child.kill();
             let _ = child.wait();
-            anyhow::bail!("the session did not get to its end: {ended:?}");
+            bail!("the session did not get to its end: {ended:?}");
         }
         std::thread::sleep(Duration::from_millis(20));
     }

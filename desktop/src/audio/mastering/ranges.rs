@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which parts of a song become files: all of it, one stretch, or one file for
 //! each stretch that markers make.
+use crate::lang::say;
 use crate::session::Session;
-use anyhow::{ensure, Result};
+use anyhow::Result;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Which {
@@ -64,7 +65,7 @@ pub fn stretches(s: &Session, named: bool) -> Result<Vec<Stretch>> {
         out.push(Stretch {
             from: 0,
             to: first,
-            name: "Start".into(),
+            name: say("Start").into(),
         });
     }
     for (n, c) in cues().enumerate() {
@@ -76,7 +77,7 @@ pub fn stretches(s: &Session, named: bool) -> Result<Vec<Stretch>> {
             from: c.frame,
             to: next(c.frame),
             name: match name {
-                "" => format!("Marker {}", n + 1),
+                "" => told!("Marker {number}", number = n + 1),
                 name => name.into(),
             },
         });

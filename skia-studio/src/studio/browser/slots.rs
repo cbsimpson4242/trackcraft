@@ -129,7 +129,7 @@ fn add(folder: &Path, about: &About, content: &Content) -> Result<PathBuf> {
     for n in 1..1000 {
         let mut about = about.clone();
         if n > 1 {
-            about.name = format!("{} {n}", about.name);
+            about.name = told!("{name} {n}", name = about.name, n);
         }
         let path = keep::path_for(folder, kind, &about.name);
         if path.exists() {
@@ -143,7 +143,7 @@ fn add(folder: &Path, about: &About, content: &Content) -> Result<PathBuf> {
         keep::write(&path, about, content, false)?;
         return Ok(path);
     }
-    anyhow::bail!("There are too many presets called {}", about.name)
+    bail!("There are too many presets called {name}", name = about.name)
 }
 /// Take over whatever is in the folders of earlier versions and is not in
 /// `known`.
@@ -159,7 +159,7 @@ fn import(old: &Path, folder: &Path, known: &BTreeSet<String>, creator: &str) ->
             let to = read().and_then(|(name, content)| {
                 let mut about = About::named(&name);
                 about.creator = creator.into();
-                about.tags = vec!["Imported".into()];
+                about.tags = vec![say("Imported").into()];
                 let made = path.metadata().and_then(|m| m.modified()).ok();
                 let since = made.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
                 about.date = lib::day(since.map_or(0, |d| d.as_secs()));
@@ -178,8 +178,8 @@ fn import(old: &Path, folder: &Path, known: &BTreeSet<String>, creator: &str) ->
                 let p = super::super::sound::recall(&dir, n)?;
                 let one = lone(&p);
                 let name = match (one, p.modules.first()) {
-                    (true, Some(m)) => format!("{} slot {}", m.title(), n + 1),
-                    _ => format!("Sound slot {}", n + 1),
+                    (true, Some(m)) => told!("{what} slot {number}", what = m.title(), number = n + 1),
+                    _ => told!("Sound slot {number}", number = n + 1),
                 };
                 Ok((name, of_sound(p, one)))
             },
@@ -198,7 +198,7 @@ fn import(old: &Path, folder: &Path, known: &BTreeSet<String>, creator: &str) ->
                 ),
             };
             let name = match p.name.as_str() {
-                "" => format!("{} slot {}", p.kind.name(), n + 1),
+                "" => told!("{kind} slot {number}", kind = p.kind.name(), number = n + 1),
                 name => name.to_string(),
             };
             Ok((name, of_voice(p, bank)))
@@ -213,7 +213,7 @@ fn import(old: &Path, folder: &Path, known: &BTreeSet<String>, creator: &str) ->
             key,
             &|| {
                 let chain = super::super::midi::notefx::recall(&dir, n)?;
-                Ok((format!("Note effects slot {}", n + 1), of_notes(chain)))
+                Ok((told!("Note effects slot {number}", number = n + 1), of_notes(chain)))
             },
         );
     }
@@ -259,8 +259,8 @@ impl Studio {
         let slot = slot % SLOTS;
         ensure!(
             !self.slot_used(shelf, slot),
-            "Slot {} is in use. Choose another",
-            slot + 1
+            "Slot {slot} is in use. Choose another",
+            slot = slot + 1
         );
         let folder = self
             .library_folder()
@@ -274,10 +274,10 @@ impl Studio {
         let path = add(&folder, &about, &content)?;
         let id = scan::id_of(Some(&folder), &path);
         self.browser.note(|b| b.slots.insert(shelf.key(slot), id));
-        self.status = format!(
-            "Slot {} is the preset {} in your library",
-            slot + 1,
-            lib::stem(&path)
+        self.status = said!(
+            "Slot {slot} is the preset {what} in your library",
+            slot = slot + 1,
+            what = lib::stem(&path)
         );
         self.library_look(vec![path]);
         Ok(())
@@ -287,7 +287,7 @@ impl Studio {
     pub(in crate::studio) fn slot_load(&self, shelf: Shelf, slot: usize) -> Result<Rack> {
         let slot = slot % SLOTS;
         let path = self.slot_path(shelf, slot).filter(|p| p.is_file());
-        let path = path.with_context(|| format!("Slot {} is empty", slot + 1))?;
+        let path = path.with_context(|| told!("Slot {slot} is empty", slot = slot + 1))?;
         let (content, _) = Preset::read(&path)?.content()?;
         let mut content = self.ports_find(content);
         let what = content.kind();
@@ -299,9 +299,9 @@ impl Studio {
         };
         ensure!(
             right,
-            "Slot {} stands for a preset of another kind: {}",
-            slot + 1,
-            what.name().to_lowercase()
+            "Slot {slot} stands for a preset of another kind: {what}",
+            slot = slot + 1,
+            what = lang::lower(what.name())
         );
         let mut rack = rack;
         if !rack.plugins().is_empty() {
@@ -376,7 +376,7 @@ impl Studio {
                 });
                 if left > 0 {
                     self.status =
-                        format!("Up to {MAX_FOLDERS} folders. {left} more were left out");
+                        said!("Up to {MAX_FOLDERS} folders. {left} more were left out", MAX_FOLDERS, left);
                 }
                 self.browser_moved();
             }
@@ -414,12 +414,12 @@ impl Studio {
         });
         let n = files.len();
         self.library_look(files);
-        self.status = format!(
-            "{} from earlier versions in your library",
-            arrange::count(n, "sound")
+        self.status = said!(
+            "{what} from earlier versions in your library",
+            what = arrange::count(n, "sound")
         );
         if let Some(first) = bad.first() {
-            self.status += &format!("   •   {} could not be read, such as {first}", bad.len());
+            self.status += &told!("   •   {bad} could not be read, such as {first}", bad = bad.len(), first);
         }
     }
 }

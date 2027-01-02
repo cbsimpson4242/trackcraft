@@ -17,6 +17,7 @@
 //! not know is left out when the preset is used and stays in the file when its
 //! description changes. Nothing in it says where or by whom it was made, unless
 //! someone writes that into the description.
+use crate::lang::{known, Show};
 use super::{head::MAX_HEADER, *};
 use crate::audio::plugins::{self, Plugin, Store};
 use serde_json::{Map, Value};
@@ -388,11 +389,11 @@ const LARGE: &str = "This preset is too large";
 fn head(input: &mut impl BufRead) -> std::result::Result<Head, Refusal> {
     let refuse = |name, why: &str| Refusal {
         name,
-        why: why.into(),
+        why: known(why).show().into(),
     };
     let mut line = vec![];
     let read = input.take(MAX_HEAD).read_until(b'\n', &mut line);
-    read.map_err(|e| refuse(None, &format!("Cannot be read: {e}")))?;
+    read.map_err(|e| refuse(None, &told!("Cannot be read: {e}", e)))?;
     let sign: Option<Sign> = serde_json::from_slice(&line).ok();
     let Some(sign) = sign.filter(|s| s.trackcraft == "preset") else {
         return Err(refuse(None, "Not a preset, or damaged"));
@@ -414,7 +415,7 @@ fn head(input: &mut impl BufRead) -> std::result::Result<Head, Refusal> {
 pub fn peek(path: &Path) -> std::result::Result<Head, Refusal> {
     let file = File::open(path).map_err(|e| Refusal {
         name: None,
-        why: format!("Cannot be read: {e}"),
+        why: told!("Cannot be read: {e}", e),
     })?;
     head(&mut BufReader::with_capacity(4096, file))
 }
@@ -703,8 +704,8 @@ pub fn trouble(p: &Plugin) -> Option<String> {
     }
     let name = p.name();
     Some(match p.path().is_absolute() && p.path().exists() {
-        true => format!("{name} is not approved on this computer"),
-        false => format!("{name} is not installed on this computer"),
+        true => told!("{name} is not approved on this computer", name),
+        false => told!("{name} is not installed on this computer", name),
     })
 }
 /// The same for what a preset says it needs.
@@ -717,9 +718,9 @@ pub fn missing(needs: &[Need], trusted: &[PathBuf], there: &[PathBuf]) -> Option
         if has(trusted, n) {
             None
         } else if has(there, n) {
-            Some(format!("{} is not approved on this computer", n.name))
+            Some(told!("{name} is not approved on this computer", name = n.name))
         } else {
-            Some(format!("{} is not installed on this computer", n.name))
+            Some(told!("{name} is not installed on this computer", name = n.name))
         }
     })
 }

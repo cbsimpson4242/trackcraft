@@ -10,7 +10,7 @@ use super::{
     palette::{Entry, Pick},
     *,
 };
-use anyhow::Context as _;
+use crate::lang::Context as _;
 use std::cell::Cell;
 
 /// Most commands on one bar.
@@ -125,12 +125,12 @@ pub fn describe(part: Part) -> String {
     match part {
         Part::Button(i) => {
             let c = &registry().list[usize::from(i)];
-            format!("{}. Right-click for its place, Ctrl+drag moves it", c.name)
+            told!("{name}. Right-click for its place, Ctrl+drag moves it", name = c.name)
         }
-        Part::Add => "Choose a command for the bar".into(),
-        Part::More(true) => "Show the buttons after these".into(),
-        Part::More(false) => "Show the buttons before these".into(),
-        Part::Ground => "Commands that you pinned".into(),
+        Part::Add => say("Choose a command for the bar").into(),
+        Part::More(true) => say("Show the buttons after these").into(),
+        Part::More(false) => say("Show the buttons before these").into(),
+        Part::Ground => say("Commands that you pinned").into(),
     }
 }
 
@@ -187,11 +187,11 @@ impl Studio {
                 let why = self.command_blocked(i);
                 let name = &registry().list[i].name;
                 match why {
-                    Some(why) => format!("{name}   •   Not now: {why}"),
-                    None => format!("{name}   •   Enter uses it, Ctrl+arrows move it"),
+                    Some(why) => said!("{name}   •   Not now: {why}", name, why),
+                    None => said!("{name}   •   Enter uses it, Ctrl+arrows move it", name),
                 }
             }
-            None => "Pin a command   •   Enter opens the list".into(),
+            None => say("Pin a command   •   Enter opens the list").into(),
         };
     }
     fn pins_step(&mut self, d: i32) -> Result<()> {
@@ -229,7 +229,7 @@ impl Studio {
     fn pins_run(&mut self, i: usize) -> Result<()> {
         self.desk.pins.focus = None;
         if let Some(why) = self.command_blocked(i) {
-            anyhow::bail!("{}: {why}", registry().list[i].name);
+            bail!("{name}: {why}", name = registry().list[i].name, why);
         }
         self.command_run(i, 1)
     }
@@ -245,18 +245,18 @@ impl Studio {
     /// Pin a command, or take it off.
     pub(super) fn pins_toggle(&mut self, i: usize) -> Result<()> {
         if let Some(why) = self.pins_refusal(i) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         let c = &registry().list[i];
         let bar = &mut self.desk.pins;
         self.status = if bar.has(i) {
             bar.kept.list.retain(|p| *p != c.id);
-            format!("{} is off the bar", c.name)
+            said!("{name} is off the bar", name = c.name)
         } else {
             bar.kept.list.push(c.id.to_string());
             // Whoever pins something wants to see it.
             bar.kept.shown = true;
-            format!("{} is on the bar", c.name)
+            said!("{name} is on the bar", name = c.name)
         };
         Ok(())
     }
@@ -268,7 +268,7 @@ impl Studio {
             let c = &registry().list[i];
             Entry {
                 name: c.name.to_string(),
-                category: c.category.into(),
+                category: say(c.category).into(),
                 about: c.about.to_string(),
                 keys: self.key_text(&c.id),
                 why,

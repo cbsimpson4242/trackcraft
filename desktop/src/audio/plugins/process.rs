@@ -7,6 +7,7 @@
 //!
 //! An export never runs a plugin inside of the program: those that would be
 //! share a process instead.
+use crate::lang::{own, say};
 use super::*;
 use std::{collections::BTreeMap, os::unix::process::ExitStatusExt, sync::Weak};
 
@@ -339,10 +340,10 @@ impl Process {
         let status = self.wait(limit);
         let mut fate = locked(&self.fate);
         let Some(status) = status else {
-            return "The plugin process closed its connection".into();
+            return say("The plugin process closed its connection").into();
         };
         if !self.is_shared() {
-            return format!("The plugin process crashed ({status})");
+            return told!("The plugin process crashed ({status})", status);
         }
         let fate = fate.get_or_insert_with(|| {
             let mut words = [0; 9];
@@ -361,7 +362,7 @@ impl Process {
     }
     fn words(&self, who: u64, fate: &Fate) -> String {
         let all = locked(&self.guests);
-        let label = |who: u64| all.iter().find(|g| g.who == who).map(|g| g.label.as_str());
+        let label = |who: u64| all.iter().find(|g| g.who == who).map(|g| g.label.clone());
         let others: Vec<&str> = all
             .iter()
             .filter(|g| g.who != who)
@@ -369,27 +370,28 @@ impl Process {
             .collect();
         let along = match &others[..] {
             [] => String::new(),
-            some => format!(". It took {} along, in the same process", list(some)),
+            some => told!(". It took {list} along, in the same process", list = list(some)),
         };
         let how = &fate.how;
         match fate.who {
             Some(w) if w == who && fate.crashed => {
-                format!("The plugin process crashed ({how}){along}")
+                told!("The plugin process crashed ({how}){along}", how, along)
             }
             Some(w) if w == who => format!("{how}{along}"),
             Some(w) => {
-                let label = label(w).unwrap_or("another plugin");
+                let label = label(w).unwrap_or(told!("another plugin"));
                 let what = if fate.crashed {
-                    format!("crashed ({how})")
+                    told!("crashed ({how})", how)
                 } else {
-                    "did not respond in time".into()
+                    told!("did not respond in time")
                 };
-                format!("Stopped along with {label}, which {what} in the same process")
+                told!("Stopped along with {label}, which {what} in the same process", label, what)
             }
             // A thread that a plugin made on its own.
-            None => format!(
-                "The plugin process crashed ({how}). One of the plugins in it did it: {}",
-                list(&all.iter().map(|g| g.label.as_str()).collect::<Vec<_>>())
+            None => told!(
+                "The plugin process crashed ({how}). One of the plugins in it did it: {map}",
+                how,
+                map = list(&all.iter().map(|g| g.label.as_str()).collect::<Vec<_>>())
             ),
         }
     }
@@ -398,7 +400,7 @@ fn list(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => one.to_string(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        [first @ .., last] => told!("{first} and {last}", first = first.join(", "), last = own(last)),
     }
 }
 impl Drop for Process {

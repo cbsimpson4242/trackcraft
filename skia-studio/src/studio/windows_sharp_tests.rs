@@ -72,7 +72,7 @@ pub fn made(profile: &str, look: theme::Theme) -> Result<Studio> {
 /// Panels are moved into their place in a window. That is by whole pixels, or
 /// everything in them would be soft.
 #[test]
-fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
+pub(super) fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
     let mut wrong = vec![];
     for profile in PROFILES {
         for look in [theme::Theme::Dark, theme::Theme::Light] {
@@ -325,7 +325,7 @@ fn drawn_curve(a: &mut Studio) -> Result<()> {
     run(a, "shape.edit")
 }
 #[test]
-fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> {
+pub(super) fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> {
     let mut wrong = vec![];
     // The main window, the lower panel of a further one, and under a finger.
     for (profile, w, pane) in [("", 0, 0), ("dual-edit", 1, 1), ("tablet", 0, 0)] {

@@ -574,7 +574,7 @@ impl Instance {
         };
         let thread = thread::Builder::new().name("plugin".into());
         if let Err(e) = thread.spawn(run) {
-            new.fail(format!("Cannot start a thread for the plugin: {e}"));
+            new.fail(told!("Cannot start a thread for the plugin: {e}", e));
         }
         new
     }
@@ -902,11 +902,11 @@ fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
     }
     let has = link
         .open(&request, plugin.state.bytes()?)
-        .with_context(|| format!("Cannot open {}", plugin.label))?;
+        .with_context(|| told!("Cannot open {label}", label = plugin.label))?;
     ensure!(
         has.instrument || !plugin.instrument,
-        "{} is not an instrument",
-        plugin.label
+        "{label} is not an instrument",
+        label = plugin.label
     );
     ensure!(
         has.latency <= wanted.rate.hz() * 2,
@@ -1032,7 +1032,7 @@ impl Instance {
         socket.set_write_timeout(Some(OPEN_TIMEOUT))?;
         // Whatever ended the process says why.
         let gone = || match self.status() {
-            Status::Failed(why) => anyhow!("{why}"),
+            Status::Failed(why) => anyhow!("{why}", why),
             _ => anyhow!("The plugin process closed its connection"),
         };
         socket.write_all(&message).map_err(|_| gone())?;
@@ -1040,7 +1040,7 @@ impl Instance {
         loop {
             match talk.replies.recv_timeout(Duration::from_millis(100)) {
                 Ok((0, reply)) => return Ok(reply),
-                Ok((_, why)) => bail!("{}", String::from_utf8_lossy(&why)),
+                Ok((_, why)) => bail!("{what}", what = String::from_utf8_lossy(&why).into_owned()),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(gone()),
                 Err(_) => {
                     let now = self.progress.load(Relaxed);

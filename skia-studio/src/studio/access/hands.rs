@@ -31,7 +31,7 @@ impl Studio {
     /// A button that runs a command of the list.
     pub(super) fn command_card(&self, i: usize) -> Option<Card> {
         let c = commands::registry().list.get(i)?;
-        let card = Card::new(Role::Button, &*c.name, vec![room("bar", Role::Panel, "Transport")]);
+        let card = Card::new(Role::Button, c.name.to_string(), vec![room("bar", Role::Panel, "Transport")]);
         Some(match switched(self, i) {
             Some(on) => card.on(on),
             None if c.id == "snap.division" => card.value(&self.snap_name()),
@@ -43,7 +43,7 @@ impl Studio {
 
     pub(super) fn hand_card(&self, part: tools::Part, said: &str) -> Option<Card> {
         use tools::Part as T;
-        let bar = |name: &str| vec![room(format!("tools {name}"), Role::Panel, name)];
+        let bar = |name: &'static str| vec![room(format!("tools {name}"), Role::Panel, name)];
         Some(match part {
             T::Pick(editor, tool) => {
                 let of = match editor {
@@ -52,7 +52,7 @@ impl Studio {
                     Editor::Audio => "Tools of the audio editor",
                     Editor::Curve => "Tools of the automation curve",
                 };
-                let mut c = Card::new(Role::Toggle, format!("{} tool", tool.name()), bar(of))
+                let mut c = Card::new(Role::Toggle, told!("{tool} tool", tool = tool.name()), bar(of))
                     .on(self.tool_of(editor) == Some(tool));
                 c.about = said.into();
                 c
@@ -71,8 +71,8 @@ impl Studio {
                         c.chosen = self.layer_active() == Some(i);
                         c
                     }
-                    Switch::Eye => Card::new(Role::Toggle, format!("Show {name}"), list).on(!l.hidden),
-                    Switch::Lock => Card::new(Role::Toggle, format!("Lock {name}"), list).on(l.locked),
+                    Switch::Eye => Card::new(Role::Toggle, told!("Show {name}", name), list).on(!l.hidden),
+                    Switch::Lock => Card::new(Role::Toggle, told!("Lock {name}", name), list).on(l.locked),
                 }
             }
             T::Back => Card::new(Role::Button, "View before the last zoom", bar("Overview")),
@@ -92,7 +92,7 @@ impl Studio {
                 Card::new(Role::Toggle, s.name(), vec![self.page_room()]).on(on)
             }
             T::Mod(m) => {
-                let name = format!("Hold {}", m.name());
+                let name = told!("Hold {what}", what = m.name());
                 Card::new(Role::Toggle, name, strip()).on(self.touch_held(m).0)
             }
             T::Escape => Card::new(Role::Button, "Escape", strip()),
@@ -104,20 +104,20 @@ impl Studio {
     pub(super) fn tell_ring(&self, s: &mut Sheet) -> Option<Focus> {
         let r = self.ring()?;
         let half = if r.more { "second half" } else { "first half" };
-        let name = format!("Actions for {}, {half}", r.under.name().to_lowercase());
+        let name = told!("Actions for {under}, {half}", under = lang::lower(r.under.name()), half);
         let at = s.room(s.frame, &room("ring", Role::Dialog, name));
         s.tree.nodes[at].state |= State::MODAL;
         let way = |n: usize| Way::Hit(Action::Touch(touch::Part::Ring(n as u8)));
         let items = self.ring_items();
         let list = room("ring actions", Role::List, "Actions");
         s.list(at, &list, items.len(), r.pick, |n| {
-            let name = say::list([items[n].name, items[n].why.unwrap_or_default()]);
+            let name = say::list([&*items[n].name, items[n].why.map_or("", say)]);
             let mut row = Row::new(format!("ring {n}"), name, way(n));
             row.off = items[n].why.is_some();
             row
         });
         let turn = if r.more { "Back to the first half" } else { "More actions" };
-        let b = s.node(&format!("ring {}", ring::AROUND), Role::Button, turn);
+        let b = s.node(&format!("ring {what}", what = ring::AROUND), Role::Button, turn);
         s.put(at, b, way(ring::AROUND));
         Some(Focus::Key(match r.pick {
             Some(n) => format!("ring {n}"),
@@ -159,7 +159,7 @@ impl Studio {
         let own = Card::new(Role::Button, label, self.carried_rooms());
         let none = value == "-";
         let turned = |role| {
-            let mut c = own.clone().value(if none { "none" } else { &value });
+            let mut c = own.clone().value(if none { say("none") } else { &value });
             (c.role, c.steps) = (role, true);
             c
         };
@@ -191,8 +191,8 @@ impl Studio {
         let shown = self.carried();
         let page = s.rooms(&self.carried_rooms());
         let text = match &shown.trace {
-            None if shown.all.is_empty() => "Select notes or events for their curves".to_string(),
-            None => "No event curve yet".into(),
+            None if shown.all.is_empty() => say("Select notes or events for their curves").to_string(),
+            None => say("No event curve yet").into(),
             Some(t) => {
                 let name = self.carried_name(&t.to, &t.label).0;
                 let of = say::count(shown.same.len(), if self.events_shown() { "event" } else { "note" });
@@ -204,12 +204,12 @@ impl Studio {
                         let at = curve::time_name(t, p.at);
                         let of = points.len();
                         let (at, to) = (say::value(&at), say::value(&to));
-                        format!("point {} of {of}, {at}, {to}", i + 1)
+                        told!("point {number} of {of}, {at}, {to}", number = i + 1, of, at, to)
                     }
-                    (Some(_), n) => format!("{} chosen", say::count(n, "point")),
+                    (Some(_), n) => told!("{what} chosen", what = say::count(n, "point")),
                     _ => say::count(points.len(), "point"),
                 };
-                say::list([&*format!("Event curve for {}", say::line(&name)), &of, &point])
+                say::list([&*told!("Event curve for {what}", what = say::line(&name)), &of, &point])
             }
         };
         let mut n = s.node("event curve", Role::Panel, text);
@@ -229,30 +229,30 @@ impl Studio {
         let id = id.strip_suffix(".lower").unwrap_or(id);
         let rows = self.stretch_rows();
         let row = rows.iter().find(|r| r.id() == id)?;
-        Some(format!("stretch {}", row.id()))
+        Some(format!("stretch {id}", id = row.id()))
     }
     /// Its modes and settings. The marked one has the keys if the page does.
     pub(super) fn tell_stretch(&self, s: &mut Sheet) -> Focus {
         let rows = self.stretch_rows();
         let map = self.stretch_map();
         let now = map.as_ref().map(|w| w.style().mode);
-        let name = format!("Stretch, {}", self.stretch_scope().to_lowercase());
+        let name = told!("Stretch, {stretch_scope}", stretch_scope = lang::lower(&self.stretch_scope()));
         let page = s.rooms(&[self.page_room()]);
         let at = self.stretch_row();
         let all = room("stretch", Role::List, name);
         let list = s.list(page, &all, rows.len(), Some(at), |i| {
             let r = rows[i];
             let name = match r {
-                Line::Mode(m) if now == Some(m) => format!("{}, in use", m.name()),
-                Line::Mode(m) => m.name().into(),
+                Line::Mode(m) if now == Some(m) => told!("{what}, in use", what = m.name()),
+                Line::Mode(m) => say(m.name()).into(),
                 Line::Setting(x) => {
                     let value = map.as_ref().map_or(String::new(), |w| say::value(&x.value(w)));
                     say::list([x.name(), &value])
                 }
-                Line::Usual => format!("New clips, {}", self.now.session.usual_mode().name()),
+                Line::Usual => told!("New clips, {usual_mode}", usual_mode = self.now.session.usual_mode().name()),
             };
-            let mut row = Row::new(format!("stretch {}", r.id()), name, Way::Stretch(r.id()));
-            row.about = r.about().into();
+            let mut row = Row::new(format!("stretch {id}", id = r.id()), name, Way::Stretch(r.id()));
+            row.about = say(r.about()).into();
             row
         });
         for (n, i) in s.tree.nodes[list].children.clone().into_iter().enumerate() {
@@ -260,7 +260,7 @@ impl Studio {
                 s.tree.nodes[i].acts = vec![Act::Press, Act::Up, Act::Down];
             }
         }
-        Focus::Key(format!("stretch {}", rows[at].id()))
+        Focus::Key(format!("stretch {id}", id = rows[at].id()))
     }
     /// Use a row of it, or turn it one step.
     pub(super) fn stretch_step(&mut self, id: &str, d: i32) -> Result<()> {
@@ -279,33 +279,33 @@ impl Studio {
         let s = &self.now.session;
         let head = |id: u16| {
             let f = s.folder(id)?;
-            let own = room(format!("folder column {id}"), Role::Panel, format!("{}, folder", f.name));
+            let own = room(format!("folder column {id}"), Role::Panel, told!("{name}, folder", name = f.name));
             Some((f, vec![self.page_room(), own]))
         };
         Some(match part {
             G::Group(id, j) => {
                 let (f, mut rooms) = head(id)?;
-                let list = room(format!("folder slots {id}"), Role::List, format!("Slots of {}", f.name));
+                let list = room(format!("folder slots {id}"), Role::List, told!("Slots of {name}", name = f.name));
                 rooms.push(list);
                 let all = launch::groups::numbers(s, Some(id));
                 let clips = s.folder_tracks(id).filter(|i| !s.slot_free(*i, j));
                 let own = s.sweep(Rail::Bus(f.bus), j).filter(|_| f.bus != 0);
                 let state = match self.live.state_of(all.clone(), j) {
                     launch::Now::Idle => String::new(),
-                    now => format!("{now:?}").to_lowercase(),
+                    now => lang::small(&now),
                 };
                 let held = match clips.count() {
-                    0 => "empty".into(),
+                    0 => say("empty").into(),
                     n => say::count(n, "clip"),
                 };
                 let held = match own {
                     Some(x) => {
                         let moves = launch::sweeps::about(s, Rail::Bus(f.bus), x);
-                        say::list([&*held, &format!("automation of {moves}")])
+                        say::list([&*held, &told!("automation of {moves}", moves)])
                     }
                     None => held,
                 };
-                let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
+                let name = say::list([&*told!("Scene {number}", number = j + 1), &held, &state]);
                 let mut c = Card::new(Role::ListItem, name, rooms);
                 c.chosen = self.live.head && self.live.folder == Some(id) && self.live.slot == j;
                 c.about = say::name(&workspace::said(v, Grid(part)));
@@ -335,7 +335,7 @@ impl Studio {
         };
         let (row, name) = (rail.number(), self.rail_name(rail));
         let Some(j) = j else {
-            let own = room(format!("column {row}"), Role::Panel, format!("{name}, launcher"));
+            let own = room(format!("column {row}"), Role::Panel, told!("{name}, launcher", name));
             let label = match part {
                 G::RailLabel(_) => "Select this bus",
                 G::RailStop(_) => "Stop the automation",
@@ -347,20 +347,20 @@ impl Studio {
             Rail::Track(i) => i,
             Rail::Bus(_) => row,
         };
-        let list = room(format!("slots {key}"), Role::List, format!("Slots of {name}"));
+        let list = room(format!("slots {key}"), Role::List, told!("Slots of {name}", name));
         let held = match s.sweep(rail, j) {
             Some(x) => {
                 let own = x.cue().name.as_str();
-                let moves = format!("automation of {}", launch::sweeps::about(s, rail, x));
+                let moves = told!("automation of {what}", what = launch::sweeps::about(s, rail, x));
                 say::list([own, &moves])
             }
-            None => "empty".into(),
+            None => say("empty").into(),
         };
         let state = match self.live.state(row, j) {
             launch::Now::Idle => String::new(),
-            now => format!("{now:?}").to_lowercase(),
+            now => lang::small(&now),
         };
-        let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
+        let name = say::list([&*told!("Scene {number}", number = j + 1), &held, &state]);
         let mut c = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
         c.about = match self.live.read_out(row, j) {
             Some(turn) => turn,
@@ -381,8 +381,8 @@ impl Studio {
         let f = s.folders.get(k)?;
         let span @ (a, b) = *s.folder_blocks(f.id).get(n)?;
         let clips = say::count(s.folder_clips(f.id, span).len(), "clip");
-        let name = format!("{clips}, {} to {}", say::frame(s, a), say::frame(s, b));
-        let list = room(format!("blocks {}", f.id), Role::List, format!("Clips in {}", f.name));
+        let name = told!("{clips}, {what} to {with}", clips, what = say::frame(s, a), with = say::frame(s, b));
+        let list = room(format!("blocks {id}", id = f.id), Role::List, told!("Clips in {name}", name = f.name));
         let mut c = Card::new(Role::ListItem, name, vec![list]);
         c.chosen = self.block_picked(f.id, span);
         Some(c)
@@ -401,14 +401,14 @@ impl Studio {
         let mut chosen = (0..blocks.len()).filter(|i| has(*i));
         let one = chosen.next().filter(|_| chosen.next().is_none());
         let name = say::line(&self.strand_name(p.owner, &p.param).1);
-        let list = room("automation clips", Role::List, format!("Automation clips of {name}"));
+        let list = room("automation clips", Role::List, told!("Automation clips of {name}", name));
         s.list(s.frame, &list, blocks.len(), one, |i| {
             let b = &blocks[i];
             let name = match b.name.as_str() {
-                "" => format!("Automation clip {}", i + 1),
-                name => format!("Automation clip {name}"),
+                "" => told!("Automation clip {number}", number = i + 1),
+                name => told!("Automation clip {name}", name = lang::own(name)),
             };
-            let place = format!("{} to {}", say::frame(own, b.at), say::frame(own, b.end()));
+            let place = told!("{what} to {with}", what = say::frame(own, b.at), with = say::frame(own, b.end()));
             let word = |on: bool, word: &'static str| if on { word } else { "" };
             let name = say::list([
                 &*name,

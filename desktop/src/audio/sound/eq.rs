@@ -103,7 +103,7 @@ const fn specs() -> [Spec; COUNT] {
         MIX,
         lin("Output", -24., 24., 0., Db),
         lin("Auto gain", 0., 1., 0., Switch),
-        lin("Scale", 0., 2., 1., Percent),
+        lin(crate::lang::twice::MATHS_SCALE, 0., 2., 1., Percent),
         a0,
         a1,
         a2,

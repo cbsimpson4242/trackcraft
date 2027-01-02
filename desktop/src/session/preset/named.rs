@@ -8,7 +8,8 @@ use crate::{
     audio::{instruments, modular, modulation, sound},
     session::{notefx, rig::Kind as Rigs},
 };
-use anyhow::{Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use serde_json::{Map, Value};
 
 /// Settings that are called something else now: the family, the kind, the name
@@ -119,7 +120,7 @@ fn kind_of(map: &Map<String, Value>) -> &str {
 pub fn known<K: serde::de::DeserializeOwned>(name: &str, what: &str) -> Result<K> {
     let kind = wire::read(Value::String(name.into()), &mut vec![]);
     kind.ok()
-        .with_context(|| format!("This version has no {what} called {name}"))
+        .with_context(|| told!("This version has no {what} called {name}", what = crate::lang::known(what), name = crate::lang::known(name)))
 }
 
 /// Name the numbers that a device keeps under `row`.

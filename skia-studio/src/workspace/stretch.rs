@@ -74,7 +74,7 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
     // The way to its keys, and what it is about.
     let title = run("stretch.page");
     let hot = heat(v, title);
-    let scope = fit(d, &a.stretch_scope(), 10., w * 0.4);
+    let scope = fit(d, a.stretch_scope(), 10., w * 0.4);
     d.bold(x + 9., y + 13.5, 11., "Stretch", mix(TEXT, HOT, hot * 0.5));
     d.right(x + w - 26., y + 13.5, 10., &scope, HOT);
     d.hit(title, x, y + 4., w - 22., 19.);
@@ -112,6 +112,13 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
     if !one {
         d.rect(x + left, top, 1., line * most as f32, 0., RULE);
     }
+    // The names stand in a column, as wide as those of another language need.
+    let names = rows.iter().filter_map(|r| match r {
+        Row::Mode(m) => Some(d.measure(m.name(), 11.) + 25.),
+        _ => None,
+    });
+    let names = names.fold(66f32, f32::max).min(left * 0.4).ceil();
+    let names = if lang::now().is_some() { names } else { 66. };
     for (n, row) in rows.iter().enumerate() {
         let (x, w, k) = match n < modes || one {
             true => (x, left, n),
@@ -143,8 +150,8 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
                 // On its own ground the accent is too faint to read.
                 let ink = if on && n != marked { HOT } else { TEXT };
                 d.text(x + 17., cy, 11., m.name(), ink);
-                let about = fit(d, m.about(), 10., w - 70. - 8.);
-                d.text(x + 66., cy, 10., &about, MID);
+                let about = fit(d, m.about(), 10., w - names - 12.);
+                d.text(x + names, cy, 10., &about, MID);
                 d.hit(action, x + 3., ry, w - 6., line);
             }
             Row::Setting(s) => {
@@ -155,7 +162,7 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
             Row::Usual => {
                 let mode = v.session.usual_mode();
                 let own = v.session.stretching.is_some();
-                let what = ("New clips", mode.name().into(), own);
+                let what = ("New clips", say(mode.name()).into(), own);
                 setting(d, v, row.id(), what, (x, ry, w, line));
             }
         }
@@ -174,7 +181,7 @@ fn setting(
     d: &mut Draw<'_>,
     v: &View<'_>,
     id: &str,
-    (name, value, on): (&str, String, bool),
+    (name, value, on): (&'static str, String, bool),
     (x, y, w, h): (f32, f32, f32, f32),
 ) {
     let (up, down) = (run(id), run(&format!("{id}.lower")));
@@ -192,12 +199,13 @@ fn setting(
     d.hit(down, l, y, arrow, h);
     d.hit(up, l + arrow, y, x + w - 3. - l - arrow, h);
 }
-fn wrap(d: &Draw<'_>, words: &str, size: f32, w: f32) -> Vec<String> {
+fn wrap(d: &Draw<'_>, words: impl Show, size: f32, w: f32) -> Vec<String> {
+    let words = words.show();
     let mut lines = vec![String::new()];
     for word in words.split(' ') {
         let last = lines.last_mut().unwrap();
-        let longer = format!("{last} {word}");
-        if d.measure(longer.trim(), size) <= w {
+        let longer = told!("{last} {word}", last = own(last), word = own(word));
+        if d.measure(own(longer.trim()), size) <= w {
             *last = longer.trim().into();
         } else {
             lines.push(word.into());
@@ -220,7 +228,8 @@ pub(super) fn tag(d: &Draw<'_>, c: &Clip, room: f32, whole: f32) -> (&'static st
         return ("", 0.);
     };
     let (name, short) = mode.map_or(("Several modes", "··"), |m| (m.name(), sign(m)));
-    let wide = |t: &str| d.measure(t, 10.) + 17.;
+    let name = say(name);
+    let wide = |t: &str| d.measure(own(t), 10.) + 17.;
     match wide(name) <= room {
         true => (name, wide(name)),
         false => (short, wide(short)),
@@ -237,7 +246,7 @@ pub(super) fn waiting(d: &mut Draw<'_>, v: &View<'_>, (i, c): (usize, &Clip), b:
     let (high, low) = (d.py(b.y + b.h - 4.), 3.);
     d.rect(b.l, high, w, low, 0., EDGE);
     d.rect(b.l, high, w * percent as f32 / 100., low, 0., HOT);
-    let label = format!("{doing}  {percent}%");
+    let label = told!("{doing}  {percent}%", doing, percent);
     let label = fit(d, &label, 10., w - 12.);
     if b.h >= 22. && !label.is_empty() {
         let wide = d.measure(&label, 10.) + 8.;

@@ -139,11 +139,11 @@ fn bars_long(v: &View<'_>, frames: u64, from: u64) -> String {
     let s = v.session.section(from);
     let n = frames as f64 / s.bpm_at(from).beat() / s.measure();
     let n = (n * 100.).round() / 100.;
-    if n < 0.01 {
+    crate::lang::decimal(if n < 0.01 {
         "<0.01".into()
     } else {
         n.to_string()
-    }
+    })
 }
 
 /// The mark of a state. Every one has a shape of its own.
@@ -277,9 +277,9 @@ fn corner(d: &mut Draw<'_>, v: &View<'_>, l: &Layout, scenes: usize) {
         }
         put(d, part, x, y, w, 23.);
     }
-    let text = format!("{} of {scenes}", v.live.slot + 1);
+    let text = told!("{slot} of {scenes}", slot = v.live.slot + 1, scenes);
     let room = x - l.x - 6.;
-    let text = [format!("Scene {text}"), text]
+    let text = [told!("Scene {text}", text), text]
         .into_iter()
         .find(|t| d.measure_bold(t, 11.) <= room);
     if let Some(text) = text {
@@ -410,11 +410,11 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     let heard = if live.sounding(i).is_some() { i } else { row };
     let state = match live.sounding(heard) {
         Some(j) => match live.count(heard).and_then(|c| Some((c.round, c.of?))) {
-            Some((round, of)) => format!("Scene {}, {round} of {of}", j + 1),
-            None => format!("Scene {}", j + 1),
+            Some((round, of)) => told!("Scene {number}, {round} of {of}", number = j + 1, round, of),
+            None => told!("Scene {number}", number = j + 1),
         },
-        None if owned => "Stopped".into(),
-        None => "Arrangement".into(),
+        None if owned => lang::say("Stopped").into(),
+        None => lang::say("Arrangement").into(),
     };
     let two = h >= 34.;
     let ny = if two { cy - 7. } else { cy };
@@ -486,17 +486,17 @@ fn slot(
             d.rect(l, rail, (d.px(l + (r - l) * part as f32) - l).max(0.), 2., 0., TEXT);
             match c.of {
                 Some(of) => [
-                    format!("Rec round {} of {of}", c.round),
-                    format!("Rec {}/{of}", c.round),
+                    told!("Rec round {round} of {of}", round = c.round, of),
+                    told!("Rec {round}/{of}", round = c.round, of),
                 ],
-                None => [format!("Rec round {}", c.round), format!("Rec {}", c.round)],
+                None => [told!("Rec round {round}", round = c.round), told!("Rec {round}", round = c.round)],
             }
         } else if going {
-            [format!("Rec {long} bars"), format!("Rec {long}")]
+            [told!("Rec {long} bars", long), told!("Rec {long}", long)]
         } else {
             match live.told(i, j) {
-                Some([long, short]) => [format!("Rec {long}"), format!("Rec {short}")],
-                None => ["Rec soon".into(), "Soon".into()],
+                Some([long, short]) => [told!("Rec {long}", long), told!("Rec {short}", short)],
+                None => [lang::say("Rec soon").into(), lang::say("Soon").into()],
             }
         };
         say(d, &texts, x + 21., cy, w - 26., TEXT);
@@ -620,11 +620,11 @@ fn slot(
             _ => "",
         };
         let texts = if !word.is_empty() {
-            [word.into(), word[..4].into()]
+            lettered(word)
         } else if !cue.name.is_empty() {
             [cue.name.clone(), cue.name.clone()]
         } else {
-            [format!("{n} bar{}", if n == "1" { "" } else { "s" }), n]
+            [counted!(usize::from(n != "1") + 1, "{bars} bar", "{bars} bars", bars = n), n]
         };
         let own = if c.linked() {
             clips::link(d, l, y + 8.5, 9., ink, face)
@@ -731,7 +731,7 @@ fn chips(d: &mut Draw<'_>, v: &View<'_>, l: &Layout) {
             x + 8.,
             y + 23.,
             10.,
-            &format!("{} of {pages}", now + 1),
+            &told!("{now} of {pages}", now = now + 1, pages),
             TEXT,
         );
         put(d, part, x, y, w, h);
@@ -817,11 +817,11 @@ fn ghost(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
             let bus = v.session.routing.bus(id).map_or("", |b| &b.name);
             (named(&x.cue().name, bus, j), sweeps::hue_in(v, rail, x))
         }
-        Part::Scene(j) => (format!("Scene {}", j + 1), FAINT),
+        Part::Scene(j) => (told!("Scene {number}", number = j + 1), FAINT),
         Part::Group(id, j) => {
             let f = v.session.folder(id);
-            let name = f.map_or("", |f| f.name.as_str());
-            (format!("{name}, scene {}", j + 1), FAINT)
+            let name = f.map_or(String::new(), |f| f.name.clone());
+            (told!("{name}, scene {number}", name, number = j + 1), FAINT)
         }
         _ => return,
     };
@@ -829,12 +829,12 @@ fn ghost(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
 }
 fn named(own: &str, row: &str, j: usize) -> String {
     match own.is_empty() {
-        true => format!("{row} {}", j + 1),
+        true => told!("{row} {number}", row = known(row), number = j + 1),
         false => own.into(),
     }
 }
 fn carry(d: &mut Draw<'_>, at: (f32, f32), text: &str, hue: u32, w: f32) {
-    let text = fit(d, text, 11., 160.);
+    let text = fit(d, own(text), 11., 160.);
     let tw = d.measure(&text, 11.) + 22.;
     let x = (at.0 + 12.).min(w - tw - 4.);
     let y = at.1 + 10.;
@@ -852,14 +852,14 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         };
         if let Some(x) = s.sweep(Rail::Track(i), j) {
             let does = sweeps::told(v, (Rail::Track(i), j), x);
-            return format!("Scene {}, {}: {does}", j + 1, t.lane.name);
+            return told!("Scene {number}, {name}: {does}", number = j + 1, name = t.lane.name, does);
         }
         let does = match (live.state(i, j), t.lane.slot(j)) {
             (Now::Armed, _) => match live.told_fully(i, j) {
-                Some(turn) => format!("{turn}, click to cancel"),
-                None => "waits for its first bar, click to cancel".into(),
+                Some(turn) => told!("{turn}, click to cancel", turn),
+                None => lang::say("waits for its first bar, click to cancel").into(),
             },
-            (Now::Recording, _) => "recording, click to end and loop it".into(),
+            (Now::Recording, _) => lang::say("recording, click to end and loop it").into(),
             (now, Some(c)) => {
                 let mode = match c.cue().mode {
                     crate::session::launcher::Mode::Trigger => "click to launch",
@@ -868,23 +868,23 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 };
                 let is = match now {
                     Now::Idle => String::new(),
-                    now => format!("{now:?}, ").to_lowercase(),
+                    now => format!("{}, ", lang::small(&now)),
                 };
                 let is = match live.told_fully(i, j) {
-                    Some(turn) => format!("{is}{turn}, "),
+                    Some(turn) => told!("{is}{turn}, ", is, turn),
                     None => is,
                 };
-                format!("{is}{mode}, drag to move, right-click for settings")
+                told!("{is}{mode}, drag to move, right-click for settings", is, mode)
             }
-            (_, None) if live.armed(i) => "click to record".into(),
-            (_, None) if pinnable(v, i) => "click to pin the selected clip".into(),
-            _ => "empty, select a clip on this track to pin it".into(),
+            (_, None) if live.armed(i) => lang::say("click to record").into(),
+            (_, None) if pinnable(v, i) => lang::say("click to pin the selected clip").into(),
+            _ => lang::say("empty, select a clip on this track to pin it").into(),
         };
-        format!("Scene {}, {}: {does}", j + 1, t.lane.name)
+        told!("Scene {number}, {name}: {does}", number = j + 1, name = t.lane.name, does)
     };
     match part {
         Part::Cell(i, j) | Part::Play(i, j) => slot(i, j),
-        Part::Scene(j) => format!("Launch scene {} on every track, drag to move it", j + 1),
+        Part::Scene(j) => told!("Launch scene {number} on every track, drag to move it", number = j + 1),
         Part::Group(..)
         | Part::GroupLabel(_)
         | Part::GroupFold(_)
@@ -893,22 +893,22 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::Rail(..) | Part::RailLabel(_) | Part::RailStop(_) | Part::RailBack(_) => {
             sweeps::describe(v, part)
         }
-        Part::Label(_) => "Select this track".into(),
-        Part::Arm(_) => "Arm this track to record into empty slots".into(),
-        Part::Stop(_) => "Stop the launched clip on this track".into(),
-        Part::Back(_) => "Return this track to the arrangement".into(),
-        Part::StopAll => "Stop every launched clip".into(),
-        Part::BackAll => "Return every track to the arrangement".into(),
-        Part::AddScene => "Add a scene at the end".into(),
-        Part::More(_) => "More settings. Tab goes through all of them".into(),
-        Part::Turn(_) => "Scroll through the scenes".into(),
-        Part::Across | Part::Down => "Drag to scroll".into(),
+        Part::Label(_) => lang::say("Select this track").into(),
+        Part::Arm(_) => lang::say("Arm this track to record into empty slots").into(),
+        Part::Stop(_) => lang::say("Stop the launched clip on this track").into(),
+        Part::Back(_) => lang::say("Return this track to the arrangement").into(),
+        Part::StopAll => lang::say("Stop every launched clip").into(),
+        Part::BackAll => lang::say("Return every track to the arrangement").into(),
+        Part::AddScene => lang::say("Add a scene at the end").into(),
+        Part::More(_) => lang::say("More settings. Tab goes through all of them").into(),
+        Part::Turn(_) => lang::say("Scroll through the scenes").into(),
+        Part::Across | Part::Down => lang::say("Drag to scroll").into(),
         Part::Comp(p) => takes::describe(p).into(),
-        Part::Lanes => "The takes of the chosen slot".into(),
-        Part::Help => "Close this list".into(),
+        Part::Lanes => lang::say("The takes of the chosen slot").into(),
+        Part::Help => lang::say("Close this list").into(),
         Part::Area => String::new(),
         Part::Chip(k) => live.chips.get(k).map_or(String::new(), |c| {
-            format!("{}: {}. {}", c.label, c.value, about(c.knob, live))
+            told!("{label}: {value}. {about}", label = c.label, value = c.value, about = about(c.knob, live))
         }),
     }
 }
@@ -960,6 +960,12 @@ fn about(knob: Knob, live: &Live) -> &'static str {
     }
 }
 
+/// A word for a cell, and its first letters for a narrow one.
+fn lettered(word: &'static str) -> [String; 2] {
+    let word: String = crate::lang::say(word).into();
+    let short = word.chars().take(4).collect();
+    [word, short]
+}
 #[cfg(test)]
 mod tests {
     use super::*;

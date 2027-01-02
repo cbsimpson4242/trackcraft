@@ -136,13 +136,13 @@ impl Session {
         let t = self.tracks.get(track).context("Select a clip of audio")?;
         ensure!(
             t.sounds().is_some(),
-            "{} plays notes. Bounce it first, and split what that gives",
-            t.lane.name
+            "{name} plays notes. Bounce it first, and split what that gives",
+            name = t.lane.name
         );
         ensure!(
             !t.lane.rest.track,
-            "{} is deactivated. Reactivate it before splitting it",
-            t.lane.name
+            "{name} is deactivated. Reactivate it before splitting it",
+            name = t.lane.name
         );
         Ok(t)
     }
@@ -260,7 +260,7 @@ impl Session {
         let mut all = all.filter_map(|i| Some((i, here(i)?)));
         let name = &p.name;
         all.next()
-            .with_context(|| format!("The audio of {name} changed meanwhile. Split it again"))
+            .with_context(|| told!("The audio of {name} changed meanwhile. Split it again", name))
     }
 }
 
@@ -269,7 +269,7 @@ impl Plan {
     pub fn name(&self) -> String {
         match &self.parts[..] {
             [one] => one.name.clone(),
-            all => format!("{} tracks", all.len()),
+            all => told!("{all} tracks", all = all.len()),
         }
     }
     /// The clips it is about, by the audio that they play, for a mark on them.
@@ -508,7 +508,7 @@ fn stretched(warp: &elastic::Warp, media: &Arc<Media>, progress: &Progress) -> R
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let done = work.join();
-        done.unwrap_or_else(|_| Err(anyhow::anyhow!("The split stopped")))
+        done.unwrap_or_else(|_| Err(anyhow!("The split stopped")))
     })
 }
 

@@ -208,21 +208,21 @@ impl Studio {
         };
         match place(t) {
             0 => name,
-            n => format!("{name}, {}", PLACES[n].0.to_lowercase()),
+            n => told!("{name}, {what}", name, what = lang::lower(PLACES[n].0)),
         }
     }
     /// What a control shows for something that can listen.
     pub(super) fn heard_name(&self, who: Who) -> String {
         if !self.keyed(who) {
-            return "Own signal".into();
+            return say("Own signal").into();
         }
         match self.now.session.ear(who) {
             Some(t) => self.tap_name(&t),
             None if self.takes_channel(who) => match self.now.session.channel_key(who.owner()) {
-                Some(t) => format!("Channel: {}", self.tap_name(&t)),
-                None => "Channel: nothing".into(),
+                Some(t) => told!("Channel: {tap_name}", tap_name = self.tap_name(&t)),
+                None => say("Channel: nothing").into(),
             },
-            None => "Nothing".into(),
+            None => say("Nothing").into(),
         }
     }
     pub(super) fn source_place(&self, who: Who) -> &'static str {
@@ -240,8 +240,8 @@ impl Studio {
     pub(super) fn side_source(&mut self, seat: Seat, p: &Plugin, d: i32) -> Result<()> {
         ensure!(
             !p.sides().is_empty(),
-            "{} has no side-chain input",
-            p.name()
+            "{what} has no side-chain input",
+            what = p.name()
         );
         self.source_tool(Who::Side(seat, self.side_shown(p)), d)
     }
@@ -251,11 +251,11 @@ impl Studio {
         let (all, at) = (p.sides(), self.side_shown(p));
         let who = Who::Side(seat, at);
         let none = all.is_empty();
-        let or = |text: String| if none { "None".into() } else { text };
+        let or = |text: String| if none { say("None").into() } else { text };
         let channels = all.get(at).map_or(0, |b| b.channels);
         let name = match all.len() {
             0 | 1 => or(p.side_name(at)),
-            n => format!("{}, {} of {n}", p.side_name(at), at + 1),
+            n => told!("{side_name}, {at} of {n}", side_name = p.side_name(at), at = at + 1, n),
         };
         let wide = match channels {
             0 => "Not in use",
@@ -265,7 +265,7 @@ impl Studio {
         };
         out.extend([
             tool("Plug-in", "Side input", name, false),
-            tool("Plug-in", "Input channels", or(wide.into()), false),
+            tool("Plug-in", "Input channels", or(say(wide).into()), false),
             tool(
                 G,
                 "Listens to",
@@ -282,8 +282,8 @@ impl Studio {
             let k = first + i;
             out.push(match all.get(k) {
                 Some(_) => {
-                    let name = format!("{} {}", k + 1, p.side_name(k));
-                    tool(group, &name, self.heard_name(Who::Side(seat, k)), k == at)
+                    let name = told!("{number} {side_name}", number = k + 1, side_name = p.side_name(k));
+                    tool(group, name, self.heard_name(Who::Side(seat, k)), k == at)
                 }
                 None => tool(group, "—", "", false),
             });
@@ -291,17 +291,17 @@ impl Studio {
     }
     pub(super) fn side_tool(&mut self, seat: Seat, p: &Plugin, k: usize, d: i32) -> Result<()> {
         let (count, at) = (p.sides().len(), self.side_shown(p));
-        ensure!(count > 0, "{} has no side-chain input", p.name());
+        ensure!(count > 0, "{what} has no side-chain input", what = p.name());
         let who = Who::Side(seat, at);
         match k {
             2 => {
                 self.sources.sight.side = (at as i32 + d).rem_euclid(count as i32) as usize;
             }
             3 => {
-                self.status = format!(
-                    "{} of {} takes this many channels of what it listens to",
-                    p.side_name(at),
-                    p.name()
+                self.status = said!(
+                    "{side_name} of {what} takes this many channels of what it listens to",
+                    side_name = p.side_name(at),
+                    what = p.name()
                 );
             }
             4 => return self.source_tool(who, d),
@@ -353,27 +353,27 @@ impl Studio {
         let mut all = vec![];
         if self.takes_channel(who) {
             let mut without = line(
-                "Its own signal".into(),
-                "No key".into(),
-                "The device listens to what it works on".into(),
+                say("Its own signal").into(),
+                say("No key").into(),
+                say("The device listens to what it works on").into(),
                 Choice::Without,
             );
             without.now = !keyed;
             all.push(without);
             let name = match s.channel_key(who.owner()) {
-                Some(t) => format!("Key of the channel: {}", self.tap_name(&t)),
-                None => "Key of the channel, which has none yet".into(),
+                Some(t) => told!("Key of the channel: {tap_name}", tap_name = self.tap_name(&t)),
+                None => say("Key of the channel, which has none yet").into(),
             };
-            let about = "What every device here hears that has no source of its own";
-            all.push(line(name, "Channel".into(), about.into(), Choice::Nothing));
+            let about = say("What every device here hears that has no source of its own");
+            all.push(line(name, say("Channel").into(), about.into(), Choice::Nothing));
         } else {
             let about = match who {
-                Who::Modulator(..) => "The modulator follows the sound of its own device",
-                _ => "It hears silence",
+                Who::Modulator(..) => say("The modulator follows the sound of its own device"),
+                _ => say("It hears silence"),
             };
             all.push(line(
-                "Nothing".into(),
-                "No source".into(),
+                say("Nothing").into(),
+                say("No source").into(),
                 about.into(),
                 Choice::Nothing,
             ));
@@ -381,8 +381,8 @@ impl Studio {
         if who.takes_own() {
             all.push(line(
                 self.key_name(Key::Own),
-                "Own chain".into(),
-                "What comes into this chain, before any device has changed it".into(),
+                say("Own chain").into(),
+                say("What comes into this chain, before any device has changed it").into(),
                 Choice::Tap(Tap::OWN),
             ));
         }
@@ -390,9 +390,9 @@ impl Studio {
         if let Some(t) = own.filter(|t| s.source_owner(*t).is_some()) {
             for &(name, pre, first) in &PLACES[..places(who, t.key)] {
                 all.push(line(
-                    format!("{}, {}", self.key_name(t.key), name.to_lowercase()),
-                    "Where".into(),
-                    "The same source, taken here".into(),
+                    told!("{key_name}, {name}", key_name = self.key_name(t.key), name = lang::lower(name)),
+                    say("Where").into(),
+                    say("The same source, taken here").into(),
                     Choice::Tap(Tap { pre, first, ..t }),
                 ));
             }
@@ -415,29 +415,29 @@ impl Studio {
             }
             let mut l = line(name.into(), category, String::new(), choice);
             l.about = match (same, &who) {
-                (true, _) => "This channel, behind everything on it. One block late".into(),
-                (_, Who::Device(..) | Who::Channel(_)) => "Its whole sound".into(),
-                (_, who) if who.aside() => "Its whole sound, one block late".into(),
-                _ => "Its whole sound".into(),
+                (true, _) => say("This channel, behind everything on it. One block late").into(),
+                (_, Who::Device(..) | Who::Channel(_)) => say("Its whole sound").into(),
+                (_, who) if who.aside() => say("Its whole sound, one block late").into(),
+                _ => say("Its whole sound").into(),
             };
             l.why = closing.get(i).is_some_and(|c| *c).then_some(RING);
             l.now = keyed && heard == Some(owner);
             all.push(l);
         };
         for (i, t) in s.tracks.iter().enumerate() {
-            let category = format!("Track {}", i + 1);
+            let category = told!("Track {number}", number = i + 1);
             channel(i, &t.lane.name, category, Owner::Track(i), Choice::Track(i));
         }
         for (i, b) in s.routing.buses.iter().enumerate() {
             let choice = Choice::Tap(Tap::at(Key::Bus(b.id)).unwrap_or(Tap::NOTHING));
-            channel(tracks + i, &b.name, "Bus".into(), Owner::Bus(b.id), choice);
+            channel(tracks + i, &b.name, say("Bus").into(), Owner::Bus(b.id), choice);
         }
         if who.takes_all() {
             for jack in self.source_jacks(own.and_then(|t| t.jack())) {
                 let mut l = line(
                     self.jack_name(true, jack),
-                    "Input".into(),
-                    "An input of the audio device, as it comes in".into(),
+                    say("Input").into(),
+                    say("An input of the audio device, as it comes in").into(),
                     Choice::Tap(Tap::input(jack)),
                 );
                 if self.control.net.guard.is_some() {
@@ -470,7 +470,7 @@ impl Studio {
             name: l.name,
             category: l.category,
             about: match l.now {
-                true => format!("Heard now   •   {}", l.about),
+                true => told!("Heard now   •   {about}", about = l.about),
                 false => l.about,
             },
             keys: String::new(),
@@ -545,9 +545,11 @@ impl Studio {
             Some(_) if who.aside() => ", one block late",
             _ => "",
         };
-        self.status = format!(
-            "{title} listens to: {}{late}   •   Ctrl+Z to undo",
-            self.heard_name(who)
+        self.status = said!(
+            "{title} listens to: {heard_name}{late}   •   Ctrl+Z to undo",
+            title,
+            heard_name = self.heard_name(who),
+            late
         );
     }
     /// Another place at the same channel.
@@ -558,7 +560,7 @@ impl Studio {
         let n = places(who, was.key) as i32;
         let next = (place(&was) as i32 + d).rem_euclid(n) as usize;
         let (_, pre, first) = PLACES[next];
-        self.saying = Some("Side-chain tap".into());
+        self.saying = Some(say("Side-chain tap").into());
         let done = self.change(|s, _, _| s.listen(who, Some(Tap { pre, first, ..was })));
         self.saying = None;
         done?;
@@ -652,12 +654,12 @@ impl Studio {
         let on = self.source_hears();
         let db = 20. * self.sources.level.max(1e-9).log10();
         let level = match (&self.sources.look, &self.play) {
-            (Some(_), Some(_)) if db > -90. => format!("{db:.0} dB"),
-            (Some(_), Some(_)) => "Silent".into(),
+            (Some(_), Some(_)) if db > -90. => told!("{db:.0} dB", db),
+            (Some(_), Some(_)) => say("Silent").into(),
             _ => "—".into(),
         };
         let text = if on { "On" } else { "Off" };
-        let mut t = tool(group, HEAR, format!("{text}  {level}"), on);
+        let mut t = tool(group, HEAR, told!("{text}  {level}", text, level), on);
         t.level = ((db + 60.) / 60.).clamp(0., 1.);
         t
     }
@@ -671,7 +673,7 @@ impl Studio {
     /// Hear the key in the place of the device, and the device again.
     pub(super) fn source_hear(&mut self) -> Result<()> {
         if let Some(why) = self.source_hear_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.source_tick(0.);
         let (who, hole) = self.sources.look.as_ref().context(FIRST)?;
@@ -679,8 +681,8 @@ impl Studio {
         hole.hear(on);
         let title = self.now.session.listener_title(*who);
         self.status = match on {
-            true => format!("The key of {title} is heard in its place, until you leave this page"),
-            false => format!("{title} is heard again"),
+            true => said!("The key of {title} is heard in its place, until you leave this page", title),
+            false => said!("{title} is heard again", title),
         };
         Ok(())
     }
@@ -732,9 +734,9 @@ impl Studio {
         let name = match owner {
             Some(Owner::Bus(id)) => self.key_name(Key::Bus(id)),
             Some(Owner::Track(i)) => s.tracks[i].lane.name.clone(),
-            _ => "None".into(),
+            _ => say("None").into(),
         };
-        let key = owner.map_or("None".into(), |o| self.heard_name(Who::Channel(o)));
+        let key = owner.map_or(say("None").into(), |o| self.heard_name(Who::Channel(o)));
         let mut out = vec![
             tool(GROUP, "Channel", name, self.routing.about_bus()),
             tool(GROUP, "Show", SHOWS[show], false),
@@ -742,8 +744,8 @@ impl Studio {
                 GROUP,
                 "Lines",
                 match all.len() {
-                    0 => "None".into(),
-                    n => format!("{} to {} of {n}", top + 1, (top + LINES).min(n)),
+                    0 => say("None").into(),
+                    n => told!("{top} to {what} of {n}", top = top + 1, what = (top + LINES).min(n), n),
                 },
                 false,
             ),
@@ -765,9 +767,9 @@ impl Studio {
                     };
                     let mut hears = self.tap_name(&l.tap);
                     if l.shared {
-                        hears += " (channel)";
+                        hears += say(" (channel)");
                     }
-                    tool(group, &format!("{} {name}", top + i + 1), hears, false)
+                    tool(group, format!("{} {name}", top + i + 1), hears, false)
                 }
                 None => tool(group, "—", "", false),
             };
@@ -839,7 +841,7 @@ impl Studio {
                 self.show_modulator(owner, way, id)?;
             }
         }
-        self.status = self.now.session.listener_name(who);
+        self.status = self.now.session.listener_name(who).into();
         Ok(())
     }
     pub(super) fn listeners_open(&mut self, owner: Owner, show: usize) -> Result<()> {
@@ -872,8 +874,8 @@ impl Studio {
         self.listeners_open(owner, 0)?;
         let n = self.listeners_of(owner, 0).len();
         self.status = match n {
-            0 => "Nobody listens to this channel".into(),
-            n => format!("{} to this channel", arrange::count(n, "listener")),
+            0 => say("Nobody listens to this channel").into(),
+            n => said!("{what} to this channel", what = arrange::count(n, "listener")),
         };
         Ok(())
     }

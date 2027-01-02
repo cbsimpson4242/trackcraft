@@ -161,7 +161,7 @@ impl Studio {
         let (mut seq, mut bank) = (before.clone(), own.clone());
         change(&mut seq, &mut bank)?;
         if seq == before && bank.len() == own.len() {
-            self.status = "Nothing to change".into();
+            self.status = say("Nothing to change").into();
             return Ok(false);
         }
         let way = self.way();

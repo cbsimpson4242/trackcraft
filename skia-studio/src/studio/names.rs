@@ -78,27 +78,27 @@ impl Studio {
             "That track changed. Press Esc and select it again"
         );
         if name == old {
-            self.status = "Name unchanged".into();
+            self.status = say("Name unchanged").into();
             return Ok(());
         }
         let base = self.now.clone();
         self.now.session.tracks[i].lane.name = name.clone();
         self.commit(base);
-        self.status = format!("Track renamed to {name}   •   Ctrl+Z to undo");
+        self.status = said!("Track renamed to {name}   •   Ctrl+Z to undo", name);
         Ok(())
     }
     pub(super) fn project_named(&mut self, text: &str) -> Result<()> {
         let name = clean(text)?;
         ensure!(!self.busy(), "Wait for the current file to finish");
         if name == self.title {
-            self.status = "Name unchanged".into();
+            self.status = say("Name unchanged").into();
             return Ok(());
         }
         // The name lives in the file name, so it is unsaved work.
         self.title = name;
         self.serial += 1;
         self.now.id = self.serial;
-        self.status = "Project renamed   •   Save as writes a file with this name".into();
+        self.status = say("Project renamed   •   Save as writes a file with this name").into();
         Ok(())
     }
 }
@@ -107,8 +107,8 @@ fn clean(text: &str) -> Result<String> {
     ensure!(!name.is_empty(), "Type a name first");
     ensure!(
         name.chars().count() <= MAX_NAME && !name.chars().any(char::is_control),
-        "Use a name up to {MAX_NAME} characters"
-    );
+        "Use a name up to {MAX_NAME} characters",
+        MAX_NAME);
     Ok(name.into())
 }
 fn file_name(path: &Path) -> String {
@@ -132,8 +132,8 @@ pub(super) fn target(text: &str, dir: impl FnOnce() -> Result<PathBuf>) -> Resul
     let path = any_target(text, dir)?;
     ensure!(
         path.symlink_metadata().is_err(),
-        "{} already exists. Choose another name",
-        file_name(&path)
+        "{what} already exists. Choose another name",
+        what = file_name(&path)
     );
     Ok(path)
 }

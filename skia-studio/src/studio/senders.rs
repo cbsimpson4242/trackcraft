@@ -56,16 +56,16 @@ impl Studio {
         }
         let Some(port) = &m.port else {
             return Some((
-                "Choose a MIDI port with “To port” under Slots".into(),
+                say("Choose a MIDI port with “To port” under Slots").into(),
                 false,
             ));
         };
         let name = self.port_name(port);
         if !self.control.ports.present(port) {
-            return Some((format!("The port {name} is missing"), true));
+            return Some((told!("The port {name} is missing", name), true));
         }
         if let Some(e) = self.control.ports.trouble(port) {
-            return Some((format!("{name}: {e}"), true));
+            return Some((format!("{}: {e}", name), true));
         }
         let module = m.id;
         let seat = Seat { owner, way, module };
@@ -74,6 +74,6 @@ impl Studio {
         if let Some(no) = own.and_then(|i| self.sender_refused(&all, i)) {
             return Some(no);
         }
-        Some((format!("Sends to {name}"), false))
+        Some((told!("Sends to {name}", name), false))
     }
 }

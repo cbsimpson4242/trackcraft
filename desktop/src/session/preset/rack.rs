@@ -33,7 +33,8 @@ use crate::{
         Device, Lane, Session, Track,
     },
 };
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::{say, Context};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -913,7 +914,8 @@ impl Rack {
                 && n.parts
                     .remove("off")
                     .is_some_and(|x| x == Value::Bool(true));
-            match &*n.family {
+            let family = n.family.clone();
+    match &*family {
                 "notes" => out.notes.0.push(notes_of(n, unknown)?),
                 "container" => out.rig = Some(rig::rig_of(n, freight, unknown)?),
                 "instrument" => {
@@ -973,7 +975,7 @@ impl Rack {
                         out.rest.plugin = off;
                     }
                 }
-                other => bail!("This version has no devices of the sort {other}"),
+                other => bail!("This version has no devices of the sort {other}", other = crate::lang::own(other)),
             }
         }
         if let Some(Value::Object(mut m)) = map.remove("modulation") {
@@ -1152,7 +1154,7 @@ fn spot(list: &mut Vec<sound::Module>, id: u16) -> Option<(&mut Vec<sound::Modul
 /// sound devices and modulators.
 fn on_lane<T>(s: &mut Session, owner: Owner, f: impl FnOnce(&mut Lane) -> Result<T>) -> Result<T> {
     match owner.host() {
-        Owner::Slot(..) => anyhow::bail!("Choose a track"),
+        Owner::Slot(..) => bail!("Choose a track"),
         Owner::Track(i) | Owner::Clip(i, _) => {
             f(&mut s.tracks.get_mut(i).context("Choose a track")?.lane)
         }
@@ -1373,7 +1375,7 @@ impl Session {
                 }
                 None => {
                     ensure!(rest, "This belongs on a track");
-                    done.lost.push("what works on notes".into());
+                    done.lost.push(say("what works on notes").into());
                     (rack.voice, rack.pad) = (None, None);
                     rack.rig = rack.rig.filter(|r| r.0.kind == Kind::Replacer);
                     rack.notes.0.clear();
@@ -1385,7 +1387,7 @@ impl Session {
         let more = !(rack.chain.is_empty() && rack.modular.nodes.is_empty());
         if track.is_none() && (more || rack.rig.is_some()) {
             ensure!(!rack.sound.is_empty(), "A bus takes sound devices only");
-            done.lost.push("devices that a bus does not have".into());
+            done.lost.push(say("devices that a bus does not have").into());
             rack.chain.clear();
             rack.modular = Default::default();
             rack.rig = None;
@@ -1615,8 +1617,8 @@ impl Session {
             ensure!(l.chain.len() <= 8, "Eight devices per chain");
             ensure!(
                 l.players.len() <= hosted::MAX_PLAYERS,
-                "Up to {} note effects in front of an instrument",
-                hosted::MAX_PLAYERS
+                "Up to {what} note effects in front of an instrument",
+                what = hosted::MAX_PLAYERS
             );
             let notes = l.sequence.as_ref().is_none_or(|s| s.fx.valid());
             ensure!(notes, notefx::Chain::full());
@@ -2168,7 +2170,7 @@ impl Rack {
             let bare = l.sound.is_empty();
             if !bare && !self.sound.routes.is_empty() {
                 done.lost
-                    .push("the macros and modulation of the sound".into());
+                    .push(say("the macros and modulation of the sound").into());
             }
             moved.modules = l.sound.append(&self.sound)?;
             moved.macros = bare;

@@ -56,7 +56,7 @@ impl Reader {
         ensure!(depth <= DEEP, "This file includes others too deeply");
         self.files += 1;
         ensure!(self.files <= FILES, "This file includes too many others");
-        let file = File::open(path).with_context(|| format!("No file {}", path.display()))?;
+        let file = File::open(path).with_context(|| told!("No file {path}", path = path.display()))?;
         ensure!(file.metadata()?.is_file(), "Not a regular file");
         let mut data = vec![];
         file.take(self.left + 1).read_to_end(&mut data)?;
@@ -74,7 +74,7 @@ impl Reader {
                 let name = rest.trim().trim_matches('"').replace('\\', "/");
                 match find(folder, &name) {
                     Some(next) => self.file(&next, folder, depth + 1)?,
-                    None => self.report.lost(format!("Included file not found: {name}")),
+                    None => self.report.lost(told!("Included file not found: {name}", name)),
                 }
                 continue;
             }
@@ -161,7 +161,7 @@ impl Reader {
             "global" => self.levels = Default::default(),
             "master" => (self.levels[1], self.levels[2]) = (vec![], vec![]),
             "group" => self.levels[2].clear(),
-            other => self.report.lost(format!("Section <{}>", tidy(other, 20))),
+            other => self.report.lost(told!("Section <{tidy}>", tidy = tidy(other, 20))),
         }
     }
     fn opcode(&mut self, name: String, value: String) {
@@ -192,7 +192,7 @@ impl Reader {
         };
         if self.regions.len() >= MAX_ZONES {
             self.report
-                .lost(format!("Regions after the first {MAX_ZONES}"));
+                .lost(told!("Regions after the first {MAX_ZONES}", MAX_ZONES));
             return;
         }
         let mut opcodes: Opcodes = vec![];
@@ -217,7 +217,7 @@ impl Reader {
                 name.as_str(),
                 "default_path" | "note_offset" | "octave_offset"
             ) {
-                self.report.lost(format!("Setting {name}"));
+                self.report.lost(told!("Setting {name}", name));
             }
         }
         let mut patch = plain();
@@ -244,7 +244,7 @@ impl Reader {
             };
             if name.starts_with('*') {
                 let name = tidy(name, 20);
-                self.report.lost(format!("Built-in sound {name}"));
+                self.report.lost(told!("Built-in sound {name}", name));
                 continue;
             }
             let place = format!("{}{name}", region.path).replace('\\', "/");
@@ -257,7 +257,7 @@ impl Reader {
                 if missing <= 20 {
                     let place = tidy(&place, 80);
                     self.report
-                        .lost(format!("Sample not found or not readable: {place}"));
+                        .lost(told!("Sample not found or not readable: {place}", place));
                 }
                 continue;
             };
@@ -271,7 +271,7 @@ impl Reader {
             }
         }
         ensure!(!patch.zones.is_empty(), "None of its samples could be read");
-        self.report.kept(format!("{} zones", patch.zones.len()));
+        self.report.kept(told!("{zones} zones", zones = patch.zones.len()));
         let bank = shelf.bank;
         Ok(Sound {
             patch,
@@ -348,7 +348,7 @@ impl Reader {
                     other => {
                         let other = tidy(other, 20);
                         self.report
-                            .lost(format!("Trigger {other}, played as attack"));
+                            .lost(told!("Trigger {other}, played as attack", other));
                     }
                 },
                 "seq_length" => count = whole.max(1),
@@ -376,7 +376,7 @@ impl Reader {
                 // These say what already happens here.
                 "bend_down" | "ampeg_start" | "xf_keycurve" | "xf_velcurve" | "off_mode" => {}
                 "pitch_keytrack" if v == 100. => {}
-                other => self.report.lost(format!("Opcode {other}")),
+                other => self.report.lost(told!("Opcode {other}", other = crate::lang::own(other))),
             }
         }
         if let Some(key) = key {
@@ -408,7 +408,7 @@ impl Reader {
         }
         (z.start, z.end) = (start, end);
         if count > TURNS.into() || turn > TURNS.into() {
-            self.report.lost(format!("Turns after the first {TURNS}"));
+            self.report.lost(told!("Turns after the first {TURNS}", TURNS));
             if turn > TURNS.into() {
                 return None;
             }

@@ -71,7 +71,7 @@ impl Studio {
     pub(super) fn tap_at(&mut self, now: Instant) -> Result<()> {
         ensure!(!self.tempo_led(), pace::FOLLOWING);
         let Some(bpm) = self.manners.taps.tap(now) else {
-            self.status = "Tap on, at least once more".into();
+            self.status = say("Tap on, at least once more").into();
             return Ok(());
         };
         let set = Bpm::neat(bpm);
@@ -83,15 +83,17 @@ impl Studio {
                 self.step_history(true, 1);
             }
             let at = self.cursor;
-            self.saying = Some("Tap tempo".into());
+            self.saying = Some(say("Tap tempo").into());
             let done = self.change(|s, _, _| s.set_bpm(at, set).map(|_| ()));
             self.saying = None;
             done?;
             self.manners.taps.made = Some(self.now.id);
         }
-        self.status = format!(
-            "{bpm:.2} BPM from {}   •   Set to {set}",
-            arrange::count(self.manners.taps.at.len(), "tap")
+        self.status = said!(
+            "{bpm:.2} BPM from {what}   •   Set to {set}",
+            bpm,
+            what = arrange::count(self.manners.taps.at.len(), "tap"),
+            set
         );
         Ok(())
     }
@@ -122,8 +124,8 @@ impl Studio {
         let mut on = false;
         self.levels("Solo", |s| on = solos::only(s, tracks, bus))?;
         self.status = match on {
-            false => "Nothing is soloed".into(),
-            true => format!("{name} alone"),
+            false => say("Nothing is soloed").into(),
+            true => said!("{name} alone", name),
         };
         Ok(())
     }
@@ -137,7 +139,7 @@ impl Studio {
             s.tracks.iter_mut().for_each(|t| t.lane.solo = false);
             s.routing.buses.iter_mut().for_each(|b| b.solo = false);
         })?;
-        self.status = "Nothing is soloed".into();
+        self.status = say("Nothing is soloed").into();
         Ok(())
     }
     pub fn mutes_clear(&mut self) -> Result<()> {
@@ -147,7 +149,7 @@ impl Studio {
             s.tracks.iter_mut().for_each(|t| t.lane.mute = false);
             s.routing.buses.iter_mut().for_each(|b| b.mute = false);
         })?;
-        self.status = "Nothing is muted".into();
+        self.status = say("Nothing is muted").into();
         Ok(())
     }
     pub(super) fn soloed(&self) -> bool {
@@ -196,7 +198,7 @@ impl Studio {
         let on = match (track.and_then(|i| s.tracks.get(i)), bus) {
             (Some(t), _) => !t.lane.routing.safe,
             (_, Some(id)) => !s.routing.bus(id).context("This bus is gone")?.safe,
-            _ => anyhow::bail!("Select a strip first"),
+            _ => bail!("Select a strip first"),
         };
         for (i, t) in s.tracks.iter_mut().enumerate() {
             if tracks.contains(&i) {
@@ -206,7 +208,7 @@ impl Studio {
         for b in s.routing.buses.iter_mut().filter(|b| Some(b.id) == bus) {
             b.safe = on;
         }
-        self.saying = Some("Solo safe".into());
+        self.saying = Some(say("Solo safe").into());
         self.commit(base);
         self.rebuild()?;
         self.status = match on {
@@ -242,7 +244,7 @@ impl Studio {
             }
             Stop::Stay => self.pause()?,
         }
-        self.status = "Stopped".into();
+        self.status = say("Stopped").into();
         Ok(())
     }
     fn began_at(&self) -> u64 {
@@ -261,20 +263,20 @@ impl Studio {
         let below = !self.arrange.focus && !self.inspector.focus && !self.layout.mixing();
         if below && self.roll_ready() && self.midi.roll.count() > 0 {
             self.roll_show_selection();
-            self.status = "Selected notes".into();
+            self.status = say("Selected notes").into();
             return Ok(());
         }
         if below && self.wave_ready() && self.wave_region_marked() {
             self.view_keep(tools::Editor::Audio, false);
             self.wave_show_region();
-            self.status = "Marked region".into();
+            self.status = say("Marked region").into();
             return Ok(());
         }
         let (a, b) = self
             .selected_time()
             .context("Select clips or mark time first")?;
         self.show_time(a, b);
-        self.status = "Zoomed to the selection".into();
+        self.status = say("Zoomed to the selection").into();
         Ok(())
     }
     pub(super) fn zoom_refusal(&self) -> Option<&'static str> {
@@ -308,7 +310,7 @@ impl Studio {
             self.arrange_refresh();
         }
         self.reveal_row(Row::Track(self.now.track));
-        self.status = format!("Row height {:.0}%", self.arrange.zoom * 100.);
+        self.status = said!("Row height {zoom:.0}%", zoom = self.arrange.zoom * 100.);
         Ok(())
     }
     /// Zoom time around a point of the arrangement or of an automation curve.

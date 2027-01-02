@@ -4,6 +4,7 @@
 //! selected, a row says whether they agree, and an edit reaches all of them.
 //! Stepping keeps the differences between them, typing makes them equal.
 use super::{arrange::On, clips::patterns::Aim, comment::brief, launch::Knob, Change as Operate, *};
+use std::borrow::Cow;
 #[path = "inspector/spread.rs"]
 pub mod spread;
 use crate::audio::{
@@ -160,7 +161,7 @@ pub enum Part {
 pub struct Row {
     pub field: Field,
     pub section: &'static str,
-    pub label: std::borrow::Cow<'static, str>,
+    pub label: Cow<'static, str>,
     pub value: String,
     /// The selected ones do not agree.
     pub mixed: bool,
@@ -179,7 +180,7 @@ impl Row {
             self.field,
             Volume | Pan | Gain | FadeIn | FadeOut | Stretch | Amount | Desk(_) | Knob(..)
         );
-        !value && matches!(self.value.as_str(), "On" | "Off")
+        !value && (self.value == say("On") || self.value == say("Off"))
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,7 +262,7 @@ fn span(text: &str, usual: &str, bar: f64) -> Result<Span> {
         "bar" | "bars" => Span::Beats(n * bar),
         "b" | "beat" | "beats" => Span::Beats(n),
         "tick" | "ticks" => Span::Beats(n / session::PPQ as f64),
-        _ => anyhow::bail!("Type an amount such as 2 beats, 1 bar or 20 ms"),
+        _ => bail!("Type an amount such as 2 beats, 1 bar or 20 ms"),
     })
 }
 
@@ -276,9 +277,9 @@ fn curve_name(s: &Session, track: usize, c: &audio::automation::Curve) -> String
 fn modulators(all: &Modulators) -> Vec<(Field, &'static str, String)> {
     let one = |m: &Modulator| {
         let routes = arrange::count(m.routes.len(), "route");
-        let mut text = format!("{}, {routes}", on_off(m.on));
+        let mut text = told!("{on_off}, {routes}", on_off = on_off(m.on), routes);
         if !m.name.is_empty() {
-            text = format!("{}, {}", on_off(m.on), m.name);
+            text = told!("{on_off}, {name}", on_off = on_off(m.on), name = m.name);
         }
         (Field::Modulator(m.id), m.kind.name(), text)
     };
@@ -297,24 +298,24 @@ pub(super) fn agree<T: PartialEq>(
 }
 fn decibels(x: f64) -> String {
     match x < 0.0005 {
-        true => "-inf dB".into(),
-        false => format!("{:.1} dB", (200. * x.log10()).round() / 10. + 0.),
+        true => say("-inf dB").into(),
+        false => told!("{what:.1} dB", what = (200. * x.log10()).round() / 10. + 0.),
     }
 }
 fn pan_name(p: f64) -> String {
     match (p * 100.).round() as i32 {
-        0 => "Centre".into(),
-        n if n < 0 => format!("{} L", -n),
-        n => format!("{n} R"),
+        0 => say("Centre").into(),
+        n if n < 0 => told!("{what} L", what = -n),
+        n => told!("{n} R", n),
     }
 }
 fn on_off(on: bool) -> String {
-    if on { "On" } else { "Off" }.into()
+    say(if on { "On" } else { "Off" }).into()
 }
 /// The same for a device that may be deactivated.
 fn resting(off: bool, text: String) -> String {
     if off {
-        "Deactivated".into()
+        say("Deactivated").into()
     } else {
         text
     }
@@ -327,41 +328,46 @@ pub(super) fn number(text: &str) -> Result<(f64, String)> {
         .unwrap_or(text.len());
     let n: f64 = text[..end]
         .parse()
-        .map_err(|_| anyhow::anyhow!("Type a number"))?;
+        .map_err(|_| anyhow!("Type a number"))?;
     ensure!(n.is_finite(), "Type a number");
-    Ok((n, text[end..].trim().to_lowercase()))
+    let unit = text[end..].trim().to_lowercase();
+    Ok((n, lang::meant(&unit, &UNITS).map_or(unit, String::from)))
 }
+/// Words that may follow a number.
+const UNITS: [&str; 10] = crate::texts![
+    "beat", "beats", "bar", "bars", "tick", "ticks", "left", "right", "sec", "seconds"
+];
 /// Decibels as linear gain, up to `most`. "-inf" and "off" are silence.
 fn gain(text: &str, most: f64) -> Result<f64> {
     let low = text.trim().to_lowercase();
-    if ["-inf", "off", "-inf db"].contains(&low.as_str()) {
+    if ["-inf", "-inf db"].contains(&low.as_str()) || lang::meant(&low, &SWITCH) == Some("off") {
         return Ok(0.);
     }
     let (n, unit) = number(text)?;
     let g = match unit.as_str() {
         "%" => n / 100.,
         "" | "db" => 10f64.xpowf(n / 20.),
-        _ => anyhow::bail!("Type a level such as -6 dB"),
+        _ => bail!("Type a level such as -6 dB"),
     };
     Ok(g.clamp(0., most))
 }
 fn pan(text: &str) -> Result<f64> {
     let low = text.trim().to_lowercase();
-    if low.starts_with('c') {
+    if low.starts_with('c') || low == say("Centre").to_lowercase() {
         return Ok(0.);
     }
     let (n, side) = number(&low)?;
     let n = match side.as_str() {
         "l" | "left" => -n.abs(),
         "r" | "right" | "" | "%" => n,
-        _ => anyhow::bail!("Type a place such as 30 L"),
+        _ => bail!("Type a place such as 30 L"),
     };
     Ok((n / 100.).clamp(-1., 1.))
 }
 /// "30 A", "30 B" or "C", from -1 to 1.
 fn fade_place(text: &str) -> Result<f64> {
     let low = text.trim().to_lowercase();
-    if low.starts_with('c') {
+    if low.starts_with('c') || low == say("Centre").to_lowercase() {
         return Ok(0.);
     }
     if let "a" | "b" = &low[..] {
@@ -371,30 +377,32 @@ fn fade_place(text: &str) -> Result<f64> {
     let n = match side.trim_start_matches('%').trim() {
         "a" => -n.abs(),
         "b" | "" => n,
-        _ => anyhow::bail!("Type a place such as 30 A"),
+        _ => bail!("Type a place such as 30 A"),
     };
     Ok((n / 100.).clamp(-1., 1.))
 }
 fn color_name(c: u8) -> String {
     if c == 0 {
-        "Automatic".into()
+        say("Automatic").into()
     } else {
-        format!("{c}")
+        told!("{c}", c)
     }
 }
+const SWITCH: [&str; 4] = crate::texts!["on", "yes", "off", "no"];
 /// "off" and "on", or anything that begins like them.
 fn switch(text: &str) -> Result<bool> {
-    match text.trim().to_lowercase().as_str() {
+    let text = text.trim().to_lowercase();
+    match lang::meant(&text, &SWITCH).unwrap_or(&text) {
         "on" | "yes" | "1" => Ok(true),
         "off" | "no" | "0" => Ok(false),
-        _ => anyhow::bail!("Type on or off"),
+        _ => bail!("Type on or off"),
     }
 }
 const KEYS: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 fn key_name(k: u8) -> String {
-    format!("{}{}", KEYS[k as usize % 12], k as i32 / 12 - 1)
+    told!("{what}{with}", what = KEYS[k as usize % 12], with = k as i32 / 12 - 1)
 }
 /// "C#4" or a MIDI key number.
 pub(super) fn key(text: &str) -> Result<u8> {
@@ -432,7 +440,7 @@ impl Session {
             .filter(|p| !p.is_empty())
             .map(|p| {
                 p.parse()
-                    .map_err(|_| anyhow::anyhow!("Type a place such as 5.1.1"))
+                    .map_err(|_| anyhow!("Type a place such as 5.1.1"))
             })
             .collect::<Result<_>>()?;
         ensure!(
@@ -468,11 +476,11 @@ impl Studio {
         self.spread_refresh();
         let mut rows = vec![];
         let s = &self.now.session;
-        let mut row = |section, field, label: &str, (value, mixed): (String, bool), typed| {
+        let mut add = |section, field, label: Cow<'static, str>, (value, mixed): (String, bool), typed| {
             rows.push(Row {
                 field,
                 section,
-                label: label.to_string().into(),
+                label,
                 value,
                 mixed,
                 typed,
@@ -480,6 +488,12 @@ impl Studio {
                 color: None,
             })
         };
+        // A word of the program, or a name that somebody gave.
+        macro_rules! row {
+            ($section:expr, $field:expr, $label:expr, $value:expr, $typed:expr $(,)?) => {
+                add($section, $field, $label.into(), $value, $typed)
+            };
+        }
         let mut spreads = self.spread_rows().into_iter().peekable();
         // Notes come first while they are being edited.
         let notes = self.picked_notes();
@@ -487,57 +501,57 @@ impl Studio {
             const N: &str = "Notes";
             let all = || notes.iter().map(|i| self.midi.roll.notes()[*i]);
             let ticks = |t: &u32| self.midi.roll.meters.place(*t);
-            row(
+            row!(
                 N,
                 Field::Pitch,
                 "Pitch",
                 agree(all().map(|n| n.key), |k| key_name(*k)),
                 true,
             );
-            row(
+            row!(
                 N,
                 Field::Velocity,
                 "Velocity",
                 agree(all().map(|n| n.velocity), u8::to_string),
                 true,
             );
-            row(
+            row!(
                 N,
                 Field::At,
                 "Start",
                 agree(all().map(|n| n.tick), ticks),
                 true,
             );
-            let long = |t: &u32| format!("{} ticks", t);
-            row(
+            let long = |t: &u32| told!("{what} ticks", what = t);
+            row!(
                 N,
                 Field::For,
                 "Length",
                 agree(all().map(|n| n.len), long),
                 true,
             );
-            row(
+            row!(
                 N,
                 Field::Chance,
                 "Chance",
-                agree(all().map(|n| n.ops.chance), |c| format!("{c}%")),
+                agree(all().map(|n| n.ops.chance), |c| told!("{c}%", c)),
                 true,
             );
-            row(
+            row!(
                 N,
                 Field::Repeats,
                 "Repeats",
                 agree(all().map(|n| n.ops.repeats), u8::to_string),
                 true,
             );
-            row(
+            row!(
                 N,
                 Field::When,
                 "Plays",
-                agree(all().map(|n| n.ops.occurrence), |o| o.name().into()),
+                agree(all().map(|n| n.ops.occurrence), |o| say(o.name()).into()),
                 false,
             );
-            row(
+            row!(
                 N,
                 Field::NoteMute,
                 "Mute",
@@ -546,21 +560,21 @@ impl Studio {
             );
         }
         for (field, label, value, typed) in self.range_rows() {
-            row("Points", field, label, value, typed);
+            row!("Points", field, label, value, typed);
         }
         while let Some((of, field, label, value)) = spreads.next_if(|r| r.0 != spread::Of::Clips) {
-            row(of.section(), field, label, (value, false), true);
+            row!(of.section(), field, label, (value, false), true);
         }
         for (field, label, value, typed) in self.events_rows() {
-            row("Events", field, label, value, typed);
+            row!("Events", field, label, value, typed);
         }
         let shapes = self.stretch_values();
         let shaped = !shapes.is_empty();
         for (field, label, value, typed) in shapes {
-            row("Stretch", field, label, value, typed);
+            row!("Stretch", field, label, value, typed);
         }
         let note = |text: &String| match brief(text) {
-            "" => "None".to_string(),
+            "" => say("None").to_string(),
             text => text.into(),
         };
         if self.grid_ready() {
@@ -573,24 +587,24 @@ impl Studio {
             };
             if let Some((rail, x)) = sweep {
                 let active = (on_off(!x.off), false);
-                row(on, Field::SlotActive, "Active", active, true);
+                row!(on, Field::SlotActive, "Active", active, true);
                 let text = (note(&x.comment), false);
-                row(on, Field::Comment, "Comment", text, true);
+                row!(on, Field::Comment, "Comment", text, true);
                 for (k, c) in x.curves.iter().enumerate() {
-                    let kind = kind_name(c.param.layer()).to_string();
+                    let kind = say(kind_name(c.param.layer())).to_string();
                     let info = audio::automation::info(s, rail.owner(), c.param.base());
                     let name = info.map_or(c.label.clone(), |i| i.name);
-                    row(on, Field::SlotCurve(k), &name, (kind, false), false);
+                    row!(on, Field::SlotCurve(k), name, (kind, false), false);
                 }
             } else if let Some(c) = slot {
-                row(
+                row!(
                     on,
                     Field::SlotActive,
                     "Active",
                     (on_off(!c.off), false),
                     true,
                 );
-                row(
+                row!(
                     on,
                     Field::Comment,
                     "Comment",
@@ -598,13 +612,13 @@ impl Studio {
                     true,
                 );
                 for (k, x) in c.curves.iter().enumerate() {
-                    let kind = kind_name(x.param.layer()).to_string();
+                    let kind = say(kind_name(x.param.layer())).to_string();
                     let name = curve_name(s, i, x);
-                    row(on, Field::SlotCurve(k), &name, (kind, false), false);
+                    row!(on, Field::SlotCurve(k), name, (kind, false), false);
                 }
             } else if self.live.head && self.live.bus.is_none() {
                 let text = s.scene(j).comment;
-                row(on, Field::Comment, "Comment", (note(&text), false), true);
+                row!(on, Field::Comment, "Comment", (note(&text), false), true);
             }
             for chip in self.grid_chips() {
                 use Knob::{Bars, Beats, Chance, Plays, SceneBars, SceneThen, Second, Then};
@@ -612,7 +626,7 @@ impl Studio {
                     chip.knob
                 {
                     let field = Field::Follow(chip.knob);
-                    row(on, field, chip.label, (chip.value, false), false);
+                    row!(on, field, chip.label, (chip.value, false), false);
                 }
             }
         }
@@ -630,11 +644,11 @@ impl Studio {
             let one = clips.iter().all(|c| c.0 == clips[0].0);
             let name = match name.is_empty() {
                 true if one => own.clone(),
-                true => "By track".into(),
+                true => say("By track").into(),
                 false => name,
             };
-            row(C, Field::ClipName, "Name", (name, mixed), true);
-            row(
+            row!(C, Field::ClipName, "Name", (name, mixed), true);
+            row!(
                 C,
                 Field::ClipColor,
                 "Color",
@@ -644,32 +658,32 @@ impl Studio {
             if clips.iter().any(|&(i, j)| !s.tracks[i].lane.clips[j].is_blank()) {
                 let links = clips.iter().map(|&(i, j)| (i, session::takes::Place::Clip(j)));
                 let links = agree(links.map(|x| self.link_text(x)), String::clone);
-                row(C, Field::Pattern, "Pattern", links, false);
-                row(C, Field::Equal, "Equal clips", ("Link".into(), false), false);
+                row!(C, Field::Pattern, "Pattern", links, false);
+                row!(C, Field::Equal, "Equal clips", (say("Link").into(), false), false);
             }
-            row(
+            row!(
                 C,
                 Field::Start,
                 "Start",
                 agree(all().map(|c| c.start), |f| s.position(*f)),
                 true,
             );
-            row(
+            row!(
                 C,
                 Field::Length,
                 "Length",
-                agree(all().map(beats), |b| format!("{b:.2} beats")),
+                agree(all().map(beats), |b| told!("{b:.2} beats", b)),
                 true,
             );
-            let secs = |f: &u64| format!("{:.3} s", *f as f64 / RATE as f64);
-            row(
+            let secs = |f: &u64| told!("{what:.3} s", what = *f as f64 / RATE as f64);
+            row!(
                 C,
                 Field::Offset,
                 "Source in",
                 agree(all().map(Region::source_start), secs),
                 true,
             );
-            row(
+            row!(
                 C,
                 Field::Gain,
                 "Gain",
@@ -677,17 +691,17 @@ impl Studio {
                 true,
             );
             let ms = |f: &u64| match f {
-                0 => "Off".into(),
-                f => format!("{} ms", (*f as f64 * 1000. / RATE as f64).round()),
+                0 => say("Off").into(),
+                f => told!("{what} ms", what = (*f as f64 * 1000. / RATE as f64).round()),
             };
-            row(
+            row!(
                 C,
                 Field::FadeIn,
                 "Fade in",
                 agree(all().map(|c| edit::fade_len(c, true)), ms),
                 true,
             );
-            row(
+            row!(
                 C,
                 Field::FadeOut,
                 "Fade out",
@@ -699,9 +713,9 @@ impl Studio {
                 let mode = |c: &Region| stretch::mode_of(c).unwrap_or(Ok(s.usual_mode()));
                 // The events of a clip each have their own.
                 let show = |m: &Result<session::stretch::Mode, ()>| {
-                    m.map_or("Several", |m| m.name()).to_string()
+                    say(m.map_or("Several", |m| m.name())).to_string()
                 };
-                row(
+                row!(
                     C,
                     Field::Stretch,
                     "Stretch",
@@ -709,7 +723,7 @@ impl Studio {
                     false,
                 );
             }
-            row(
+            row!(
                 C,
                 Field::Silent,
                 "Mute",
@@ -717,110 +731,110 @@ impl Studio {
                 true,
             );
             let active = agree(all().map(|c| !c.off), |on| on_off(*on));
-            row(C, Field::ClipActive, "Active", active, true);
+            row!(C, Field::ClipActive, "Active", active, true);
             if clips.iter().any(|c| s.tracks[c.0].sound_at(c.1)) {
                 let sounds = clips.iter().filter(|c| s.tracks[c.0].sound_at(c.1));
                 let past = sounds.map(|(i, j)| s.tracks[*i].lane.clips[*j].past);
                 let through = agree(past, |past| on_off(!*past));
-                row(C, Field::Through, "Through devices", through, true);
+                row!(C, Field::Through, "Through devices", through, true);
             }
             let text = agree(all().map(|c| &c.comment), |c| note(c));
-            row(C, Field::Comment, "Comment", text, true);
+            row!(C, Field::Comment, "Comment", text, true);
             if let [(i, j)] = clips[..] {
                 for (k, x) in s.tracks[i].lane.clips[j].curves.iter().enumerate() {
-                    let kind = kind_name(x.param.layer()).to_string();
+                    let kind = say(kind_name(x.param.layer())).to_string();
                     let name = curve_name(s, i, x);
-                    row(CURVES, Field::ClipCurve(k), &name, (kind, false), false);
+                    row!(CURVES, Field::ClipCurve(k), name, (kind, false), false);
                 }
             }
             const L: &str = "In the launcher";
-            row(
+            row!(
                 L,
                 Field::LoopOn,
                 "Loop",
                 agree(all().map(|c| c.cue().looped), |m| on_off(*m)),
                 true,
             );
-            let at = |q: &Option<Quantum>| q.map_or("Project".into(), |q| q.name().to_string());
-            row(
+            let at = |q: &Option<Quantum>| q.map_or(say("Project").into(), |q| say(q.name()).to_string());
+            row!(
                 L,
                 Field::LaunchAt,
                 "Launch at",
                 agree(all().map(|c| c.cue().quantum), at),
                 false,
             );
-            row(
+            row!(
                 L,
                 Field::LaunchMode,
                 "Mode",
-                agree(all().map(|c| c.cue().mode), |m| format!("{m:?}")),
+                agree(all().map(|c| c.cue().mode), |m| lang::choice(&m)),
                 false,
             );
         }
         for (of, field, label, value) in spreads {
-            row(of.section(), field, label, (value, false), true);
+            row!(of.section(), field, label, (value, false), true);
         }
         if let Some(f) = self.arrange.folder.and_then(|id| s.folder(id)) {
             const F: &str = "Folder";
             let one = |v: String| (v, false);
-            row(F, Field::Name, "Name", one(f.name.clone()), true);
-            row(
+            row!(F, Field::Name, "Name", one(f.name.clone()), true);
+            row!(
                 F,
                 Field::Color,
                 "Color",
                 one(color_name(f.look.color)),
                 true,
             );
-            row(F, Field::Stem, "Stem type", one(self.stem_told(&f.stem)), true);
-            row(F, Field::Bus, "Bus", one(on_off(f.bus != 0)), true);
+            row!(F, Field::Stem, "Stem type", one(self.stem_told(&f.stem)), true);
+            row!(F, Field::Bus, "Bus", one(on_off(f.bus != 0)), true);
             if let Some(b) = s.routing.bus(f.bus) {
-                row(
+                row!(
                     F,
                     Field::Output,
                     "Output",
                     one(self.output_name(b.output)),
                     false,
                 );
-                row(
+                row!(
                     F,
                     Field::Volume,
                     "Volume",
                     one(decibels(b.gain as f64)),
                     true,
                 );
-                row(F, Field::Pan, "Pan", one(pan_name(b.pan as f64)), true);
-                row(F, Field::Mute, "Mute", one(on_off(b.mute)), true);
-                row(F, Field::Solo, "Solo", one(on_off(b.solo)), true);
-                row(F, Field::Cue, "Cue", one(on_off(b.cue)), true);
-                let side = cue::side_name(b.side).to_string();
-                row(F, Field::Side, "Crossfader", one(side), false);
-                row(F, Field::Active, "Active", one(on_off(!b.off)), true);
-                row(F, Field::Comment, "Comment", one(note(&b.comment)), true);
+                row!(F, Field::Pan, "Pan", one(pan_name(b.pan as f64)), true);
+                row!(F, Field::Mute, "Mute", one(on_off(b.mute)), true);
+                row!(F, Field::Solo, "Solo", one(on_off(b.solo)), true);
+                row!(F, Field::Cue, "Cue", one(on_off(b.cue)), true);
+                let side = say(cue::side_name(b.side)).to_string();
+                row!(F, Field::Side, "Crossfader", one(side), false);
+                row!(F, Field::Active, "Active", one(on_off(!b.off)), true);
+                row!(F, Field::Comment, "Comment", one(note(&b.comment)), true);
             }
-            row(
+            row!(
                 F,
                 Field::Height,
                 "Height",
-                one(format!("{}%", f.look.percent())),
+                one(told!("{percent}%", percent = f.look.percent())),
                 true,
             );
             if let Some(b) = s.routing.bus(f.bus) {
                 for (field, label, value) in modulators(&b.modulation) {
-                    row("Modulators", field, label, one(value), true);
+                    row!("Modulators", field, label, one(value), true);
                 }
             }
         } else if let Some(t) = s.tracks.get(self.now.track) {
             const T: &str = "Track";
             let (tracks, _) = self.chosen();
             let all = || tracks.iter().map(|i| &s.tracks[*i].lane);
-            row(
+            row!(
                 T,
                 Field::Name,
                 "Name",
                 agree(all().map(|l| l.name.clone()), String::clone),
                 true,
             );
-            row(
+            row!(
                 T,
                 Field::Color,
                 "Color",
@@ -828,29 +842,29 @@ impl Studio {
                 true,
             );
             let marks = agree(all().map(|l| &l.stem), |t| self.stem_told(t));
-            row(T, Field::Stem, "Stem type", marks, true);
-            row(
+            row!(T, Field::Stem, "Stem type", marks, true);
+            row!(
                 T,
                 Field::Volume,
                 "Volume",
                 agree(all().map(|l| l.volume), |v| decibels(*v)),
                 true,
             );
-            row(
+            row!(
                 T,
                 Field::Pan,
                 "Pan",
                 agree(all().map(|l| l.pan), |p| pan_name(*p)),
                 true,
             );
-            row(
+            row!(
                 T,
                 Field::Mute,
                 "Mute",
                 agree(all().map(|l| l.mute), |m| on_off(*m)),
                 true,
             );
-            row(
+            row!(
                 T,
                 Field::Solo,
                 "Solo",
@@ -858,24 +872,24 @@ impl Studio {
                 true,
             );
             let cued = agree(all().map(|l| l.routing.cue), |m| on_off(*m));
-            row(T, Field::Cue, "Cue", cued, true);
-            let side = |s: &Option<Side>| cue::side_name(*s).to_string();
+            row!(T, Field::Cue, "Cue", cued, true);
+            let side = |s: &Option<Side>| say(cue::side_name(*s)).to_string();
             let side = agree(all().map(|l| l.routing.side), side);
-            row(T, Field::Side, "Crossfader", side, false);
+            row!(T, Field::Side, "Crossfader", side, false);
             let active = agree(all().map(|l| !l.rest.track), |m| on_off(*m));
-            row(T, Field::Active, "Active", active, true);
+            row!(T, Field::Active, "Active", active, true);
             let text = agree(all().map(|l| &l.comment), |c| note(c));
-            row(T, Field::Comment, "Comment", text, true);
+            row!(T, Field::Comment, "Comment", text, true);
             let armed = tracks.iter().map(|i| self.live.armed(*i));
-            row(T, Field::Arm, "Arm", agree(armed, |m| on_off(*m)), true);
+            row!(T, Field::Arm, "Arm", agree(armed, |m| on_off(*m)), true);
             let out = agree(all().map(|l| l.routing.output), |o| self.output_name(*o));
-            row(T, Field::Output, "Output", out, false);
+            row!(T, Field::Output, "Output", out, false);
             let group = |l: &&session::Lane| match (l.bus, l.duck) {
-                (true, _) => format!("{} fader", l.group + 1),
-                (_, true) => format!("{} ducks it", l.group + 1),
-                _ => "None".to_string(),
+                (true, _) => told!("{group} fader", group = l.group + 1),
+                (_, true) => told!("{group} ducks it", group = l.group + 1),
+                _ => say("None").to_string(),
             };
-            row(
+            row!(
                 T,
                 Field::Group,
                 "Group",
@@ -883,7 +897,7 @@ impl Studio {
                 true,
             );
             let from = tracks.iter().map(|i| self.source_name(*i));
-            row(
+            row!(
                 T,
                 Field::Source,
                 "Records",
@@ -891,53 +905,53 @@ impl Studio {
                 false,
             );
             let from = all().map(|l| l.midi.input.channel);
-            let text = |c: &Option<u8>| c.map_or("All".into(), |c| (c + 1).to_string());
+            let text = |c: &Option<u8>| c.map_or(say("All").into(), |c| (c + 1).to_string());
             let kinds = tracks.iter().map(|i| self.kinds_name(*i));
             let kinds = agree(kinds, |k| k.to_string());
-            row(T, Field::Kind, "Kind", kinds, false);
+            row!(T, Field::Kind, "Kind", kinds, false);
             let records = |k| s.tracks[tracks[0]].lane.records(k);
             if records(session::mixed::Kind::Notes) {
-                row(T, Field::Channel, "Channel", agree(from, text), false);
+                row!(T, Field::Channel, "Channel", agree(from, text), false);
             }
             if records(session::mixed::Kind::Audio) {
                 let heard = all().map(|l| l.record.monitor);
-                let heard = agree(heard, |m| m.name().to_string());
-                row(T, Field::Heard, "Heard", heard, false);
+                let heard = agree(heard, |m| say(m.name()).to_string());
+                row!(T, Field::Heard, "Heard", heard, false);
             }
             let input = self.device_title(true).to_string();
-            row(T, Field::Input, "Input, all", (input, false), false);
-            row(
+            row!(T, Field::Input, "Input, all", (input, false), false);
+            row!(
                 T,
                 Field::Monitor,
                 "Monitor, all",
                 (on_off(self.panel.listen), false),
                 true,
             );
-            row(
+            row!(
                 T,
                 Field::Height,
                 "Height",
-                agree(all().map(|l| l.look.percent()), |p| format!("{p}%")),
+                agree(all().map(|l| l.look.percent()), |p| told!("{p}%", p)),
                 true,
             );
             const D: &str = "Devices";
             let patch = t.lane.sequence.as_ref().map(|q| (q, q.patch.as_deref()));
             if let Some((q, patch)) = patch {
                 let name = match patch {
-                    _ if t.lane.mute_keys() => "No instrument".into(),
+                    _ if t.lane.mute_keys() => say("No instrument").into(),
                     _ if t.lane.rigged().is_some() => nest::tree::plays(&t.lane),
-                    Some(p) => p.kind.name().to_string(),
-                    None => format!("{:?}", q.instrument),
+                    Some(p) => say(p.kind.name()).to_string(),
+                    None => lang::choice(&q.instrument),
                 };
                 let off = match t.lane.rigged() {
                     Some(r) => r.off,
                     None => t.lane.rest.instrument,
                 };
                 let name = resting(off && !t.lane.mute_keys(), name);
-                row(D, Field::Instrument, "Plays", (name, false), false);
+                row!(D, Field::Instrument, "Plays", (name, false), false);
                 if let Some(p) = patch.filter(|_| t.lane.rigged().is_none()) {
-                    let name = if p.name.is_empty() { "Own" } else { &p.name };
-                    row(D, Field::Preset, "Preset", (name.into(), false), false);
+                    let name = if p.name.is_empty() { say("Own") } else { &p.name };
+                    row!(D, Field::Preset, "Preset", (name.into(), false), false);
                 }
             }
             // Everything in a container of instruments, step by step inwards.
@@ -955,74 +969,74 @@ impl Studio {
                     let value = if r.power {
                         on_off(r.on)
                     } else {
-                        "Plays".into()
+                        say("Plays").into()
                     };
                     let value = resting(r.off, value);
-                    row(
+                    row!(
                         D,
                         Field::Nested(r.way, r.item),
-                        &name,
+                        name,
                         (value, false),
                         false,
                     );
                 }
             }
             if let Some(d) = t.lane.chain.get(self.device_at()) {
-                let n = format!("{} {:?}", self.device_at() + 1, d.fx);
-                row(D, Field::Device, "Device", (n, false), false);
+                let n = format!("{} {}", self.device_at() + 1, lang::choice(&d.fx));
+                row!(D, Field::Device, "Device", (n, false), false);
                 let power = resting(d.off, on_off(d.enabled));
-                row(D, Field::Power, "Power", (power, false), true);
+                row!(D, Field::Power, "Power", (power, false), true);
                 let (name, value) = match d.fx {
-                    Fx::Filter => ("Cutoff", format!("{:.0} Hz", d.amount)),
-                    Fx::Drive => ("Drive", format!("{:.1} dB", d.amount)),
-                    Fx::Delay => ("Time", format!("{:.2} beats", d.amount)),
+                    Fx::Filter => ("Cutoff", told!("{amount:.0} Hz", amount = d.amount)),
+                    Fx::Drive => ("Drive", told!("{amount:.1} dB", amount = d.amount)),
+                    Fx::Delay => ("Time", told!("{amount:.2} beats", amount = d.amount)),
                     Fx::Dry => ("Amount", String::new()),
                 };
-                row(D, Field::Amount, name, (value, false), true);
+                row!(D, Field::Amount, name, (value, false), true);
             }
             if !t.lane.modular.nodes.is_empty() {
                 let p = &t.lane.modular;
-                let text = format!(
-                    "{}, {}",
-                    on_off(p.enabled),
-                    arrange::count(p.nodes.len(), "module")
+                let text = told!(
+                    "{on_off}, {what}",
+                    on_off = on_off(p.enabled),
+                    what = arrange::count(p.nodes.len(), "module")
                 );
                 let text = resting(t.lane.rest.patch, text);
-                row(D, Field::Patch, "Patch", (text, false), true);
+                row!(D, Field::Patch, "Patch", (text, false), true);
             }
             let sound = &t.lane.sound;
             if !sound.is_empty() {
-                let text = format!(
-                    "{}, {}",
-                    on_off(sound.enabled),
-                    arrange::count(sound.len(), "device")
+                let text = told!(
+                    "{on_off}, {what}",
+                    on_off = on_off(sound.enabled),
+                    what = arrange::count(sound.len(), "device")
                 );
-                row(D, Field::Sound, "Sound", (text, false), true);
+                row!(D, Field::Sound, "Sound", (text, false), true);
                 // Those inside splits as well, in reading order.
                 for (i, m) in (0..sound.len()).filter_map(|i| Some((i, sound.module(i)?))) {
                     let name = inset(&m.title(), sound.path(i).len());
                     let text = resting(m.off, on_off(m.on));
-                    row(D, Field::Module(m.id), &name, (text, false), false);
+                    row!(D, Field::Module(m.id), name, (text, false), false);
                 }
             }
             if let Some(p) = &t.lane.plugin {
                 let text = match t.lane.bypass {
-                    true => format!("{}, off", p.name()),
+                    true => told!("{what}, off", what = p.name()),
                     false => p.name().to_string(),
                 };
                 let text = resting(t.lane.rest.plugin, text);
-                row(D, Field::Plugin, "Plug-in", (text, false), true);
+                row!(D, Field::Plugin, "Plug-in", (text, false), true);
             }
             for (i, p) in t.lane.players.iter().enumerate() {
-                let text = format!("{}, {}", on_off(p.on), p.plugin.name());
+                let text = told!("{on_off}, {plugin}", on_off = on_off(p.on), plugin = p.plugin.name());
                 let text = resting(p.off, text);
-                row(D, Field::Player(i), "Note effect", (text, false), false);
+                row!(D, Field::Player(i), "Note effect", (text, false), false);
             }
             for (uid, id, name, value) in self.hosted_rows(self.now.track) {
-                row(D, Field::Knob(uid, id), &name, (value, false), true);
+                row!(D, Field::Knob(uid, id), name, (value, false), true);
             }
             for (field, label, value) in modulators(&t.lane.modulation) {
-                row("Modulators", field, label, (value, false), true);
+                row!("Modulators", field, label, (value, false), true);
             }
         }
         if self.arrange.folder.is_some() || !s.tracks.is_empty() {
@@ -1031,37 +1045,37 @@ impl Studio {
             let all = s.listeners();
             for (i, l) in self.listeners_among(&all, owner, 1).into_iter().enumerate() {
                 let (name, text) = (s.listener_title(l.who), self.tap_name(&l.tap));
-                row(EARS, Field::Ear(i), &name, (text, false), false);
+                row!(EARS, Field::Ear(i), name, (text, false), false);
             }
             for (i, l) in self.listeners_among(&all, owner, 0).into_iter().enumerate() {
                 let text = s.listener_name(l.who);
-                row(EARS, Field::Listener(i), "Heard by", (text, false), false);
+                row!(EARS, Field::Listener(i), "Heard by", (text, false), false);
             }
             let pages = self.remote_rows();
             let text = match pages.len() {
-                0 => "None".into(),
+                0 => say("None").into(),
                 n => arrange::count(n, "page"),
             };
             let section = REMOTES;
-            row(section, Field::Remotes, "Pages", (text, false), false);
+            row!(section, Field::Remotes, "Pages", (text, false), false);
             for (i, (name, text)) in pages.into_iter().enumerate() {
-                row(section, Field::Remote(i), &name, (text, false), false);
+                row!(section, Field::Remote(i), name, (text, false), false);
             }
         }
         if let Some(text) = self.marker_here().and_then(|m| self.comment_of(&m)) {
             let text = note(&text.to_string());
-            row(MARKER, Field::Comment, "Comment", (text, false), true);
+            row!(MARKER, Field::Comment, "Comment", (text, false), true);
         }
         for (k, name) in ["Position", "Cue level", "Cue mix"].into_iter().enumerate() {
             let text = self.desk_value(&Master::PARAMS[k]);
-            row(MASTER, Field::Desk(k), name, (text, false), true);
+            row!(MASTER, Field::Desk(k), name, (text, false), true);
             if k == 0 {
-                let law = s.routing.master.law.name().to_string();
-                row(MASTER, Field::Law, "Curve", (law, false), false);
+                let law = say(s.routing.master.law.name()).to_string();
+                row!(MASTER, Field::Law, "Curve", (law, false), false);
             }
         }
         let text = note(&s.info.comments);
-        row(PROJECT, Field::Comment, "Comment", (text, false), true);
+        row!(PROJECT, Field::Comment, "Comment", (text, false), true);
         // Colours and switches are drawn as such.
         let clip = clips.first().map(|&(i, j)| {
             let l = &s.tracks[i].lane;
@@ -1073,7 +1087,7 @@ impl Studio {
         };
         for r in &mut rows {
             let words = matches!(r.field, Field::Comment | Field::Name | Field::ClipName);
-            r.on = r.value.starts_with("On") && !r.mixed && !words;
+            r.on = r.value.starts_with(say("On")) && !r.mixed && !words;
             r.color = match r.field {
                 Field::ClipColor => clip,
                 Field::Color => track,
@@ -1097,12 +1111,12 @@ impl Studio {
     }
     pub(super) fn output_name(&self, o: Output) -> String {
         match o {
-            Output::Master => "Master".into(),
-            Output::Off => "Sends only".into(),
+            Output::Master => say("Master").into(),
+            Output::Off => say("Sends only").into(),
             Output::Port(jack) => self.jack_name(false, jack),
             Output::Bus(id) => {
                 let b = self.now.session.routing.bus(id);
-                b.map_or("Master".into(), |b| b.name.clone())
+                b.map_or(say("Master").into(), |b| b.name.clone())
             }
         }
     }
@@ -1122,13 +1136,12 @@ impl Studio {
     }
     fn inspect_say(&mut self) {
         if let Some(r) = self.inspector.rows.get(self.inspector.at) {
-            let value = if r.mixed {
-                "different values"
-            } else {
-                &r.value
+            let value = match r.mixed {
+                true => lang::Name::Word("different values"),
+                false => lang::Name::Own(&r.value),
             };
             let typed = if r.typed { "   T types a value" } else { "" };
-            self.status = format!("{} • {value}   Enter +   Shift+Enter −{typed}", r.label);
+            self.status = said!("{label} • {value}   Enter +   Shift+Enter −{typed}", label = known(&r.label), value, typed = known(typed));
         }
     }
     /// Show the panel and give it the keys.
@@ -1143,7 +1156,7 @@ impl Studio {
     pub(super) fn inspect_leave(&mut self) -> Result<()> {
         self.inspector.focus = false;
         self.arrange.focus = true;
-        self.status = "Keys go to the arrangement".into();
+        self.status = say("Keys go to the arrangement").into();
         Ok(())
     }
     /// The property with the focus.
@@ -1204,7 +1217,7 @@ impl Studio {
     /// Show the page that edits what a property belongs to.
     pub fn inspect_open(&mut self) -> Result<()> {
         if let Some(why) = self.inspect_open_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         let track = self.now.track;
@@ -1260,7 +1273,7 @@ impl Studio {
             _ => self.action(Action::Tab(Tab::Notes))?,
         }
         let key = self.desk.map.label("view.inspect");
-        self.status = format!("{key} gives the keys back to the inspector");
+        self.status = said!("{key} gives the keys back to the inspector", key);
         Ok(())
     }
     pub(super) fn inspect_open_refusal(&self) -> Option<&'static str> {
@@ -1289,8 +1302,8 @@ impl Studio {
         let r = r.context("Nothing is selected")?;
         ensure!(
             r.typed,
-            "{} has a list of choices. Enter takes the next one",
-            r.label
+            "{label} has a list of choices. Enter takes the next one",
+            label = r.label
         );
         let (f, title) = (r.field, r.label.to_string());
         if f == Field::Comment {
@@ -1520,9 +1533,9 @@ impl Studio {
     }
     fn inspect_label(&self, f: Field) -> String {
         let r = self.inspector.rows.iter().find(|r| r.field == f);
-        r.map_or("Change".into(), |r| match r.section {
-            "Clip" | "In the launcher" => format!("Clip {}", r.label.to_lowercase()),
-            s => format!("{s} {}", r.label.to_lowercase()),
+        r.map_or(say("Change").into(), |r| match r.section {
+            "Clip" | "In the launcher" => told!("Clip {label}", label = lang::lower(&r.label)),
+            s => told!("{s} {label}", s, label = lang::lower(&r.label)),
         })
     }
 
@@ -1563,7 +1576,7 @@ impl Studio {
                     Change::Set(t) => switch(t)?,
                     _ => !self.panel.listen,
                 };
-                self.status = "Use headphones for monitoring to prevent feedback".into();
+                self.status = say("Use headphones for monitoring to prevent feedback").into();
                 return Ok(());
             }
             (Field::Arm, _) => {
@@ -1591,7 +1604,7 @@ impl Studio {
                         self.spread_turn((of, v), Default::default(), *d, *fine)
                     }
                     Change::Set(t) => self.spread_typed((of, v), None, t),
-                    Change::Add(_) => anyhow::bail!(NO_AMOUNT),
+                    Change::Add(_) => bail!(NO_AMOUNT),
                 };
             }
             (Field::Range | Field::Dice, _) => {
@@ -1615,7 +1628,7 @@ impl Studio {
                 return match &change {
                     Change::Step(d, _) => self.spread_reseed(*d),
                     Change::Set(t) => self.spread_seed_set(t),
-                    Change::Add(_) => anyhow::bail!(NO_AMOUNT),
+                    Change::Add(_) => bail!(NO_AMOUNT),
                 };
             }
             (Field::Comment, _) => {
@@ -1688,7 +1701,7 @@ impl Studio {
                 let param = Master::PARAMS[k].clone();
                 return match &change {
                     Change::Step(d, fine) => self.desk_turn(&param, *d, *fine),
-                    Change::Add(_) => anyhow::bail!(NO_AMOUNT),
+                    Change::Add(_) => bail!(NO_AMOUNT),
                     Change::Set(t) => {
                         let v = match param {
                             Param::Crossfade => (fade_place(t)? + 1.) / 2.,
@@ -1785,7 +1798,7 @@ impl Studio {
             self.commit(base);
             self.saying = None;
             self.update_mix();
-            self.status = format!("{label}   •   Ctrl+Z to undo");
+            self.status = said!("{label}   •   Ctrl+Z to undo", label);
             return Ok(());
         }
         self.arrange_change(&label, |s| {
@@ -1830,7 +1843,7 @@ impl Studio {
         let flip = |on: bool| -> Result<bool> {
             Ok(match change {
                 Change::Set(t) => switch(t)?,
-                Change::Add(_) => anyhow::bail!(NO_AMOUNT),
+                Change::Add(_) => bail!(NO_AMOUNT),
                 Change::Step(d, _) => on ^ (d % 2 != 0),
             })
         };
@@ -1841,11 +1854,11 @@ impl Studio {
                     let n = number(t)?.0;
                     ensure!(
                         (0. ..=most as f64).contains(&n),
-                        "Colors go from 0 to {most}"
-                    );
+                        "Colors go from 0 to {most}",
+                        most);
                     n as u8
                 }
-                Change::Add(_) => anyhow::bail!(NO_AMOUNT),
+                Change::Add(_) => bail!(NO_AMOUNT),
                 Change::Step(d, _) => (now as i32 + d).rem_euclid(most as i32 + 1) as u8,
             })
         };
@@ -1894,7 +1907,7 @@ impl Studio {
                     folder.stem = match change {
                         Change::Set(t) => Type::parse(t)?,
                         Change::Step(d, _) => self.stem_step(&self.now.session, &folder.stem, *d),
-                        Change::Add(_) => anyhow::bail!(NO_AMOUNT),
+                        Change::Add(_) => bail!(NO_AMOUNT),
                     };
                     return Ok(());
                 }
@@ -1933,7 +1946,7 @@ impl Studio {
                 (Field::Solo, _) => b.solo = flip(b.solo)?,
                 (Field::Cue, _) => b.cue = flip(b.cue)?,
                 (Field::Side, Change::Step(d, _)) => b.side = Side::next(b.side, *d),
-                _ => anyhow::bail!("Type a name with T"),
+                _ => bail!("Type a name with T"),
             }
             return Ok(());
         }
@@ -1968,7 +1981,7 @@ impl Studio {
             let l = &mut s.tracks[i].lane;
             match (f, change) {
                 (Field::Name, Change::Set(t)) => l.name = t.clone(),
-                (Field::Name, _) => anyhow::bail!("Type a name with T"),
+                (Field::Name, _) => bail!("Type a name with T"),
                 (Field::Color, _) => l.look.color = hue(l.look.color, MAX_HUE)?,
                 (Field::Stem, Change::Set(t)) => l.stem = Type::parse(t)?,
                 (Field::Stem, Change::Step(d, _)) => {
@@ -1990,13 +2003,13 @@ impl Studio {
                     Ok((n, _)) => {
                         let most = session::MAX_GROUPS;
                         let known = (1. ..=most as f64).contains(&n);
-                        ensure!(known, "Groups go from 1 to {most}");
+                        ensure!(known, "Groups go from 1 to {most}", most);
                         l.group = n as u16 - 1;
                         l.bus |= !l.duck;
                     }
                     Err(_) => (l.bus, l.duck) = (false, false),
                 },
-                (Field::Group, Change::Add(_)) => anyhow::bail!(NO_AMOUNT),
+                (Field::Group, Change::Add(_)) => bail!(NO_AMOUNT),
                 (Field::Group, Change::Step(d, _)) => {
                     let now = if l.bus || l.duck {
                         l.group as i32 + 1
@@ -2030,7 +2043,7 @@ impl Studio {
                         _ => (0.0625, 2.),
                     };
                     let next = match change {
-                        Change::Add(_) => anyhow::bail!(NO_AMOUNT),
+                        Change::Add(_) => bail!(NO_AMOUNT),
                         Change::Set(t) => {
                             let (n, unit) = number(t)?;
                             n * if unit.starts_with('k') { 1000. } else { 1. }
@@ -2144,7 +2157,7 @@ impl Studio {
             match f {
                 Field::ClipName => match change {
                     Change::Set(name) => c.set_cue(|c| c.name = name.clone()),
-                    _ => anyhow::bail!("Type a name with T"),
+                    _ => bail!("Type a name with T"),
                 },
                 Field::ClipColor => {
                     let next = hue(c.cue().color, MAX_COLOR)?;
@@ -2159,7 +2172,7 @@ impl Studio {
                                 "ms" => n * RATE as f64 / 1000.,
                                 "bar" | "bars" => beats(n * bar),
                                 "" | "b" | "beat" | "beats" => beats(n),
-                                _ => anyhow::bail!("Type a length such as 4 beats"),
+                                _ => bail!("Type a length such as 4 beats"),
                             }
                         }
                         Change::Add(t) => match span(t, "beats", bar)? {
@@ -2185,7 +2198,7 @@ impl Studio {
                             match unit.as_str() {
                                 "ms" => n * RATE as f64 / 1000.,
                                 "" | "s" => n * RATE as f64,
-                                _ => anyhow::bail!("Type seconds, or ms"),
+                                _ => bail!("Type seconds, or ms"),
                             }
                         }
                         Change::Add(t) => match span(t, "s", bar)? {
@@ -2260,7 +2273,7 @@ impl Studio {
             let bar = meters.sizes(at).0 as f64 / session::PPQ as f64;
             match span(t, usual, bar)? {
                 Span::Beats(n) => Ok(n * session::PPQ as f64),
-                Span::Frames(_) => anyhow::bail!("Type beats, bars or ticks"),
+                Span::Frames(_) => bail!("Type beats, bars or ticks"),
             }
         };
         for i in picked {

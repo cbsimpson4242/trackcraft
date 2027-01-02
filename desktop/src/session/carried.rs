@@ -280,8 +280,8 @@ impl Carry {
         }
         ensure!(
             traces.len() <= MAX_TRACES,
-            "A note or event carries up to {MAX_TRACES} curves"
-        );
+            "A note or event carries up to {MAX_TRACES} curves",
+            MAX_TRACES);
         let twice = |i: usize| traces[..i].iter().any(|x| x.to == traces[i].to);
         ensure!(
             (0..traces.len()).all(|i| traces[i].valid() && !twice(i)),
@@ -639,8 +639,8 @@ impl Session {
         let count = self.tracks.get(track).map_or(0, |t| t.lane.carried().len());
         ensure!(
             count <= MAX_SETTINGS,
-            "Notes and events of a track move up to {MAX_SETTINGS} settings"
-        );
+            "Notes and events of a track move up to {MAX_SETTINGS} settings",
+            MAX_SETTINGS);
         Ok(())
     }
     /// Whether any note or event carries a curve.

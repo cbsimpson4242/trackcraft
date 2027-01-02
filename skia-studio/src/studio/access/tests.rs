@@ -19,6 +19,8 @@ mod front;
 mod hands;
 #[path = "steps_tests.rs"]
 mod steps;
+#[path = "words_tests.rs"]
+mod words;
 
 /// The project as it would be saved, whether it was edited yet or not.
 fn saved(a: &Studio) -> Vec<u8> {
@@ -51,7 +53,7 @@ impl Stage {
     fn run(&mut self, id: &str) -> Vec<String> {
         self.r.events.clear();
         if let Err(e) = self.a.perform(commands::index(id)) {
-            self.a.status = format!("{e:#}");
+            self.a.status = format!("{e:#}").into();
             self.a.access_fail(&format!("{e:#}"));
         }
         self.settle();
@@ -861,7 +863,7 @@ fn errors_interrupt_and_playing_is_said_but_not_too_often() {
     for i in 0..60 {
         now += Duration::from_millis(10);
         s.a.access.clock = Some(now);
-        s.a.status = format!("Export {i}%");
+        s.a.status = format!("Export {i}%").into();
         s.step();
     }
     s.settle();

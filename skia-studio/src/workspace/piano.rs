@@ -28,10 +28,12 @@ fn stepper(
     x: f32,
     y: f32,
     w: f32,
-    label: &str,
-    value: &str,
+    label: impl Show,
+    value: impl Show,
     parts: [Part; 2],
 ) {
+    let label = &label.said();
+    let value = &value.said();
     d.text(x, y + 9., 10., label, DIM);
     let at = x + w - 78.;
     for (k, part) in parts.into_iter().enumerate() {
@@ -75,7 +77,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
     }
     let s = v.settings;
     let sx = cx + 116.;
-    let range = format!("C{}", s.low as i32 - 1);
+    let range = told!("C{what}", what = s.low as i32 - 1);
     let octaves = s.octaves.to_string();
     let loud = p.velocity.to_string();
     for (k, (label, value, parts)) in [
@@ -129,7 +131,7 @@ pub(super) fn keyboard(d: &mut Draw<'_>, v: &View<'_>, keys: &crate::studio::pia
             d.center(px + pw / 2., ky + ph - 27., 10., t, ink);
         }
         if k % 12 == 0 && pw >= 16. {
-            d.center(px + pw / 2., ky + ph - 13., 9., &name(k), ink);
+            d.center(px + pw / 2., ky + ph - 13., 9., name(k), ink);
         }
     }
     for k in all.filter(|k| black(*k)) {

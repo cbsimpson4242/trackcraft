@@ -70,38 +70,38 @@ struct Span {
 fn refuse(all: &[Planned]) -> Result<()> {
     let clash = |c: Clash| all.iter().find(|p| p.clash == Some(c)).map(|p| &p.file);
     if let Some(file) = clash(Clash::Twice) {
-        anyhow::bail!(
-            "Several files would be called {file}. Put {{marker}} or {{number}} into the names"
-        );
+        bail!(
+            "Several files would be called {file}. Put {{marker}} or {{number}} into the names",
+            file);
     }
     if let Some(file) = clash(Clash::There) {
-        anyhow::bail!("{file} is there already. Put {{take}} into the names, or change them");
+        bail!("{file} is there already. Put {{take}} into the names, or change them", file);
     }
     Ok(())
 }
 /// So many of these names as lines of text, and what the others are.
 fn listed(what: &str, all: Result<Vec<Planned>>, most: usize) -> Vec<(String, bool)> {
     let mut out = match all {
-        Err(e) => vec![(format!("{what}: {e:#}"), true)],
+        Err(e) => vec![(told!("{what}: {e:#}", what = known(what), e), true)],
         Ok(all) => {
             let some = if all.len() > most { most - 1 } else { most };
             let mut out: Vec<_> = all
                 .iter()
                 .take(some)
                 .map(|p| match p.clash {
-                    Some(c) => (format!("{}   •   {}", p.file, c.why()), true),
+                    Some(c) => (told!("{file}   •   {why}", file = p.file, why = c.why()), true),
                     None => (p.file.clone(), false),
                 })
                 .collect();
             if let Some((first, _)) = out.first_mut() {
-                *first = format!("{what}: {first}");
+                *first = told!("{what}: {first}", what = known(what), first);
             }
             let rest = all.get(some..).unwrap_or(&[]);
             let taken = rest.iter().filter(|p| p.clash.is_some()).count();
             match (rest.len(), taken) {
                 (0, _) => {}
-                (n, 0) => out.push((format!("and {n} more"), false)),
-                (n, k) => out.push((format!("and {n} more, {k} with a name in use"), true)),
+                (n, 0) => out.push((told!("and {n} more", n), false)),
+                (n, k) => out.push((told!("and {n} more, {k} with a name in use", n, k), true)),
             }
             out
         }
@@ -132,8 +132,8 @@ impl Studio {
             Which::Chosen | Which::Between | Which::Named => None,
         };
         if let Some((from, to)) = part {
-            let what = s.which.name().to_lowercase();
-            ensure!(len == 0 || from < len, "The {what} is behind the song");
+            let what = lang::lower(s.which.name());
+            ensure!(len == 0 || from < len, "The {what} is behind the song", what);
             s.start = (from > 0).then_some(from);
             s.end = (to < len).then_some(to);
         }
@@ -160,7 +160,7 @@ impl Studio {
                 to: x.to,
                 tail: if x.to >= len { m.tail } else { 0 },
                 marker: x.name,
-                number: format!("{:02}", n + 1),
+                number: told!("{number:02}", number = n + 1),
             });
             return Ok(all.collect());
         }
@@ -340,9 +340,9 @@ impl Studio {
                 "Files",
                 "File names",
                 match (set.files.trim(), set.stems.trim()) {
-                    ("", "") => "Usual",
-                    ("", stems) => stems,
-                    (files, _) => files,
+                    ("", "") => lang::Name::Word("Usual"),
+                    ("", stems) => lang::Name::Own(stems),
+                    (files, _) => lang::Name::Own(files),
                 },
                 !set.files.trim().is_empty() || !set.stems.trim().is_empty(),
             ),
@@ -350,9 +350,9 @@ impl Studio {
                 "Files",
                 "Tags",
                 match (set.tags, filled) {
-                    (false, _) => "Off".to_string(),
-                    (_, 0) => "Nothing filled in".into(),
-                    (_, n) => format!("{n} filled in"),
+                    (false, _) => say("Off").to_string(),
+                    (_, 0) => say("Nothing filled in").into(),
+                    (_, n) => told!("{n} filled in", n),
                 },
                 set.tags && filled > 0,
             ),
@@ -373,21 +373,21 @@ impl Studio {
                 let name = which.name();
                 // It can still be made possible, so it stays chosen.
                 self.status = match self.export_spans() {
-                    Err(e) => format!("{name}   •   {e:#}"),
+                    Err(e) => said!("{name}   •   {e:#}", name, e),
                     Ok(all) if which.several() => {
-                        let files = if all.len() == 1 { "file" } else { "files" };
-                        format!("{name}   •   {} {files} from one export", all.len())
+                        let n = all.len();
+                        counted!(n, "{name}   •   {n} file from one export", "{name}   •   {n} files from one export", name).into()
                     }
                     Ok(all) => {
                         let (from, to) = (clock(all[0].from), clock(all[0].to));
-                        format!("{name}   •   {from} to {to}")
+                        said!("{name}   •   {from} to {to}", name, from, to)
                     }
                 };
                 Ok(())
             }
             1 => self.names_ask(),
             2 => self.tags_ask(),
-            _ => anyhow::bail!("Unknown mastering control"),
+            _ => bail!("Unknown mastering control"),
         }
     }
     pub fn export_which(&mut self) -> Result<()> {
@@ -441,7 +441,7 @@ impl Studio {
             let named = self.export_named(&spans, f.said(1))?;
             Ok(named.unwrap_or_else(|| {
                 let ending = self.mastering_spec().format.extension();
-                let file = format!("Studio-(time).{ending}");
+                let file = told!("Studio-(time).{ending}", ending);
                 vec![Planned { file, clash: None }]
             }))
         });
@@ -469,8 +469,8 @@ impl Studio {
         let set = &mut self.shelf.settings.export;
         (set.files, set.stems) = (files.into(), stems.into());
         self.status = match files {
-            "" => "Files have the names of the program".into(),
-            text => format!("Files are called {text}"),
+            "" => say("Files have the names of the program").into(),
+            text => said!("Files are called {text}", text = own(text)),
         };
         self.keep_settings();
         Ok(true)
@@ -480,7 +480,7 @@ impl Studio {
 
     pub fn tags_ask(&mut self) -> Result<()> {
         let (i, set) = (&self.now.session.info, &self.shelf.settings.export);
-        let text = |label: &str, text: &str, hint, most| {
+        let text = |label: &'static str, text: &str, hint, most| {
             let mut item = Item::text(label, text.into(), hint, most);
             if let Field::Text { fresh, .. } = &mut item.field {
                 // These are texts to add to, not suggestions.
@@ -495,7 +495,7 @@ impl Studio {
             text("Year", &i.year, "", 10),
             Item::switch("Write tags", set.tags, "Into every exported file"),
             Item::switch("Tempo", set.tempo, "Where it stays the same"),
-            Item::switch("Key", set.key, "Where the project has one"),
+            Item::switch(crate::lang::twice::arm::TONALITY, set.key, "Where the project has one"),
         ];
         let mut f = Dialog::new(Purpose::Tags, "Tags of exported files", items, "Use these");
         self.tags_live(&mut f);
@@ -523,38 +523,38 @@ impl Studio {
         let on = (f.on(4), f.on(5), f.on(6));
         let format = self.mastering.settings.format;
         let mut lines = match self.export_spans() {
-            Err(e) => vec![(format!("{e:#}"), true)],
-            Ok(_) if !on.0 => vec![("Files get no tags".into(), false)],
+            Err(e) => vec![(told!("{e:#}", e), true)],
+            Ok(_) if !on.0 => vec![(say("Files get no tags").into(), false)],
             Ok(spans) => {
                 let t = self.export_told(&s, &spans[0], on);
                 if t.is_empty() {
                     let why = "Fill in one of these, and every file gets them";
-                    vec![(why.into(), false)]
+                    vec![(say(why).into(), false)]
                 } else {
                     let first = if spans.len() > 1 { "First file: " } else { "" };
                     let comment = match t.comment.is_empty() {
-                        true => "No comment. It comes from the project page".into(),
+                        true => say("No comment. It comes from the project page").into(),
                         false => {
-                            format!("Comment of the project: {}", comment::brief(&t.comment))
+                            told!("Comment of the project: {what}", what = own(comment::brief(&t.comment)))
                         }
                     };
                     let tempo = match (on.1, t.tempo > 0.) {
-                        (false, _) => "No tempo".into(),
-                        (_, true) => format!("{} BPM", (t.tempo * 100.).round() / 100.),
-                        _ => "The tempo changes, so it is left out".into(),
+                        (false, _) => say("No tempo").into(),
+                        (_, true) => told!("{what} BPM", what = (t.tempo * 100.).round() / 100.),
+                        _ => say("The tempo changes, so it is left out").into(),
                     };
                     let key = match (on.2, t.key.is_empty()) {
                         _ if !takes(format).contains(&Tag::Key) => {
-                            format!("{} has no place for a key", format.name())
+                            told!("{format} has no place for a key", format = format.name())
                         }
-                        (false, _) => "No key".into(),
-                        (_, false) => format!("Key {}", t.key),
-                        _ => "No single key is set".into(),
+                        (false, _) => say("No key").into(),
+                        (_, false) => told!("Key {key}", key = t.key),
+                        _ => say("No single key is set").into(),
                     };
                     vec![
-                        (format!("{first}{}", t.title), false),
+                        (told!("{first}{title}", first, title = t.title), false),
                         (comment, false),
-                        (format!("{tempo}   •   {key}"), false),
+                        (told!("{tempo}   •   {key}", tempo, key), false),
                     ]
                 }
             }
@@ -589,9 +589,9 @@ fn ready_of(text: &str) -> usize {
 }
 fn refuse_stems(all: &[Planned]) -> Result<()> {
     match all.iter().find(|p| p.clash.is_some()) {
-        Some(p) => anyhow::bail!(
-            "Several stems would be called {}. Put {{number}} or {{track}} into their names",
-            p.file
+        Some(p) => bail!(
+            "Several stems would be called {file}. Put {{number}} or {{track}} into their names",
+            file = p.file
         ),
         None => Ok(()),
     }

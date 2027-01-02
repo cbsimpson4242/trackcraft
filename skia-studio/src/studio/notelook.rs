@@ -171,7 +171,7 @@ impl Places {
     fn name(t: &Track, n: &Note, i: u16) -> String {
         let l = &t.lane;
         let i = usize::from(i);
-        let from_one = |what: &str| format!("{what} {}", i + 1);
+        let from_one = |what: &str| told!("{what} {number}", what = known(what), number = i + 1);
         let Some(s) = &l.sequence else {
             return from_one("Layer");
         };
@@ -272,12 +272,12 @@ impl<'a> Ink<'a> {
     pub fn name(&self, n: &Note) -> String {
         let Some(i) = self.sort(n) else {
             return match self.tint {
-                Tint::Layer => "No layer".into(),
+                Tint::Layer => say("No layer").into(),
                 _ => String::new(),
             };
         };
         match (self.tint, self.track) {
-            (Tint::Channel, _) => format!("Channel {}", i + 1),
+            (Tint::Channel, _) => told!("Channel {number}", number = i + 1),
             (Tint::Layer, Some(t)) => Places::name(t, n, i),
             _ => String::new(),
         }
@@ -292,7 +292,7 @@ impl Studio {
     pub(super) fn note_tint(&mut self, d: i32) -> Result<()> {
         let look = &mut self.midi.roll.tools.look;
         look.tint = look.tint.next(d);
-        self.status = format!("Colors of notes by   •   {}", look.tint.name());
+        self.status = said!("Colors of notes by   •   {tint}", tint = look.tint.name());
         Ok(())
     }
     pub(super) fn note_legend(&mut self) -> Result<()> {

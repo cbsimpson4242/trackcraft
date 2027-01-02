@@ -1,0 +1,136 @@
+area: Getting started
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 0
+
+# guide.window
+title: Das Fenster
+see: guide.sound-path, guide.first-song, page.arranger, page.transport, page.tabs, guide.keyboard, panel.inspector, page.mixer, guide.screens
+Oben liegt eine Reihe offener Projekte und darunter der Transport. Das Arrangement füllt die Mitte: Spuren von oben nach unten, Zeit von links nach rechts. Der untere Bereich zeigt immer eine Seite, etwa Noten, Geräte oder Einstellungen. Die Zeile ganz unten sagt, was unter dem Zeiger liegt und was gerade geschehen ist.
+Drei Layouts teilen den Platz auf. <view.arrange> zeigt das Arrangement über einem Bereich, <view.mix> gibt das ganze Fenster dem Mixer, und <view.edit> macht den Bereich hoch für Noten, Clips und Geräte.
+## So geht es
+- Die Trennlinie über dem unteren Bereich lässt sich ziehen und ändert seine Höhe. Jedes Layout merkt sich seine eigene.
+- Die Reiter auf der Trennlinie und die Tasten <go.session> bis <go.patch> wählen eine Seite. Viele Seiten haben mehrere Blätter, durch die der Regler „Seite“ geht.
+- Der [panel.inspector|Inspektor] links zeigt die Eigenschaften dessen, was gewählt ist.
+- <view.scale-down> zeichnet alles kleiner, <view.scale-up> größer. Sonst richtet sich die Größe nach dem Fenster.
+- Mit einem zweiten Bildschirm können Bereiche in [guide.screens|eigene Fenster] gehen.
+## Layouts und Größen
+! view.arrange view.mix view.edit view.switch
+! view.dock-* view.scale-up view.scale-down view.scale-auto
+
+# guide.sound-path
+title: Der Weg des Klangs
+see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
+Eine Spur spielt Clips, und jeder Clip enthält Audio oder Noten. Noten gehen zuerst durch die [page.notefx|Noteneffekte] der Spur und dann an ihr [page.instruments|Instrument], das sie zu Klang macht. Audio überspringt beides.
+Von dort läuft der Klang durch die Geräte der Spur, in der Reihenfolge, in der sie stehen, von links nach rechts. Nach dem letzten kommen der Fader und das Panorama. Dann geht er an seinen Ausgang: an den Master oder an einen [page.buses|Bus], der mehrere Spuren sammelt. Sends zweigen eine Kopie für einen anderen Bus ab, vor oder nach dem Fader.
+Der Master ist die letzte Station vor dem Audiogerät und vor einem [page.export|Export]. Was du hörst, wird auch exportiert, außer dem Metronom, dem [page.cue|Cue], den Signalen, die du nur mithörst, und Spuren, die an einen [panel.track-ports|eigenen Ausgang] spielen. Die Pegel deiner [page.audio-monitors|Lautsprecher und Kopfhörer] kommen nach all dem.
+- Stummschalten hält eine Spur an ihrem Fader an. Solo macht stattdessen die anderen still.
+- Verzögerungen, die Geräte für ihre Arbeit brauchen, werden ausgeglichen. So bleiben alle Spuren zusammen.
+- [page.modulation|Modulatoren] und [page.automation|Automation] bewegen unterwegs Einstellungen. Sie selbst klingen nicht.
+
+# guide.keyboard
+title: Arbeiten mit der Tastatur
+see: guide.pointer, panel.palette, panel.shortcuts, panel.piano, page.arranger, guide.help
+Alles ist ohne den Zeiger erreichbar. Die meisten Tasten gehören dem Teil des Fensters, der den Fokus hat. Ein Buchstabe kann deshalb im Arrangement etwas anderes bedeuten als in der Pianorolle.
+<view.switch> bringt die Tasten zum Arrangement und zurück zum Bereich darunter. Auf einer Seite mit Reglern gehen <focus.next> und <focus.previous> von einem Regler zum nächsten. <focus.raise> erhöht den Regler mit dem Fokus oder drückt ihn, und <focus.lower> senkt ihn wie ein Rechtsklick.
+Die Ziffern wählen die [page.tools|Werkzeuge] des Editors, der die Tasten hat. Mit Umschalt, Strg und Alt wählen sie aus, rasten ein, zoomen und wählen Layer.
+## Wenn du die Taste nicht kennst
+- <help.palette> öffnet die [panel.palette|Befehlspalette]. Tipp einen Teil des Namens, dann Enter.
+- <help.keys> öffnet die Tastenübersicht. Sie kann sich auf die Tasten beschränken, die gerade gehen.
+- <help.shortcuts> öffnet die Seite, auf der sich jede Taste ändern lässt.
+## Seiten
+! focus.*
+! go.devices go.notes go.help
+
+# guide.pointer
+title: Arbeiten mit dem Zeiger
+see: guide.keyboard, page.tools, guide.fingers, guide.pen, page.settings, panel.inspector, page.automation
+Ein Linksklick erhöht eine Einstellung oder nimmt die nächste Auswahl. Ein Rechtsklick senkt sie, geht eine zurück oder tut, was die Zeile unten im Fenster sagt. Drehregler und Fader bewegst du, indem du sie auf und ab ziehst, das Panorama, indem du es zur Seite ziehst.
+- Halte auf Seiten von Instrumenten und Modulatoren Strg für kleine Schritte.
+- Alt+Klick auf einen Drehregler zeigt seine Automationskurve.
+- Alt mit Rechtsklick gibt den Wert eines Reglers an dasselbe Gerät in [guide.devices-inside|allen anderen Layern] eines Containers.
+- Das Rad scrollt Listen und Bereiche. Über einer Zeitleiste bewegt oder zoomt es die Ansicht.
+- Audio-, MIDI-, Projekt- und Preset-Dateien lassen sich auf das Fenster ziehen. Ein Drum-Pad, ein Sampler und ein Faltungshall nehmen die Dateien, die auf ihnen abgelegt werden.
+Ruht der Zeiger einen Moment auf einem Regler, erscheint ein Hinweis mit Name, Wert und Taste. Die [page.settings|Seite Einstellungen] sagt, wie bald, oder schaltet die Hinweise ab.
+
+# guide.first-song
+title: Ein erster Song
+see: guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
+Das ist ein Weg vom leeren Projekt bis zur Datei. Die Reihenfolge ist dir überlassen, und jeder Schritt lässt sich rückgängig machen.
+- Beginn ein Projekt mit <file.new>. Es öffnet sich in einem eigenen Reiter.
+- Öffne mit <go.midi> die Seite MIDI und wähl „Neue Sequenz“. Das fügt eine Spur mit einer leeren Sequenz und einem Instrument hinzu.
+- <go.notes> öffnet die [page.piano|Pianorolle]. Zieh auf dem Raster, um Noten zu zeichnen. <transport.play> spielt ab und macht Pause.
+- Wähl mit <go.instrument> ein anderes Instrument oder einen anderen Klang.
+- Füg mit <go.sound> und „Hinzufügen oder entfernen“ unter Kette einen Effekt hinzu.
+- Stimm die Spuren mit <view.mix> im Mixer ab, dann geh mit <view.arrange> zurück.
+- Speicher mit <file.save>, und schreib mit <file.export> eine Audiodatei.
+
+# guide.sounds
+title: Klänge finden und behalten
+see: page.browser, page.previews, page.presets, panel.preset-form, page.collections, guide.presets
+Von der Suche zu einem eigenen Klang, den du wiederfindest. Das dauert ein paar Minuten und geht auch in einem leeren Projekt.
+## Suchen
+Öffne mit <file.library> den [page.browser|Browser] und tipp, was du suchst, etwa Bass. Jeder Buchstabe macht die Liste kürzer. Für mehr geh mit <browse.side> zu den [panel.browser-filters|Filtern]: Wähl zum Beispiel unter Art Instrument und komm mit derselben Taste zurück. <browse.wipe> beginnt von vorn.
+## Ein Ergebnis hören
+Geh mit den Pfeilen durch die Liste und drück <browse.hear>, um das gewählte [page.previews|anzuhören]. Willst du im Vorbeigehen alle hören, schalte mit <browse.auto> „Beim Wählen anhören“ ein.
+## Es benutzen
+Drück <browse.use>. Der Klang liegt auf der gewählten Spur, mit <browse.use-new> auf einer neuen. <browse.close> gibt die Tasten zurück an das Projekt. Dann ändere den Klang auf seiner Seite, bis er dir gefällt. Um ihn im Song mit anderen zu vergleichen, drück dort <preset.replace>.
+## Mit Schlagwörtern speichern
+Drück <preset.save>, während die Seite des Geräts offen ist. Tipp einen Namen, geh mit <browse.side> weiter zu Schlagwörter und tipp zwei oder drei Wörter wie warm, langsam. <browse.use> speichert. Im Browser steht er unter Meine Bibliothek in der Spalte Ort.
+## Eine Sammlung anlegen
+Geh zurück zum Browser und finde dein Preset an einem seiner Schlagwörter. <browse.collect> fragt nach einer [page.collections|Sammlung]: Tipp zum Beispiel Abendlied und bestätige. Tu dasselbe mit weiteren Klängen für diesen Song. Die Sammlung steht von nun an in der ersten Spalte der Filter.
+## Einen Standard festlegen
+Änderst du jedes Mal dieselbe Einstellung, wenn du ein bestimmtes Gerät hinzufügst, stell sie einmal ein und wähl „Als Standard speichern“ in der [panel.palette|Palette], während seine Seite offen ist. Neue Geräte dieser Art beginnen dann so. [guide.presets|Was ein Preset enthält] sagt mehr darüber.
+
+# guide.screen-reader
+title: Einen Screenreader benutzen
+see: guide.keyboard, panel.palette, guide.help, page.settings
+Das Programm sagt einem Screenreader, was den Fokus hat: den Namen, was für ein Regler es ist, seinen Wert in Worten wie 1,2 Kilohertz, ob er an ist, und was die Hilfe darüber sagt. Listen sagen, wie viele Zeilen sie haben und auf welcher du bist. Fehlermeldungen unterbrechen. Die Zeile ganz unten, Abspielen, Aufnehmen und Anhalten werden gesagt, wenn sonst nichts gesagt wird.
+Einzurichten ist nichts. „Unterstützung“ unter „Screenreader“ auf der [page.settings|Seite Einstellungen] ist automatisch: Sie wartet auf einen Screenreader, auch auf einen, den du später startest. Stell sie auf An für einen Screenreader oder ein anderes Programm, das nicht sagt, dass es da ist. Aus antwortet niemandem. „Hört zu“ daneben sagt, ob gerade etwas zuhört.
+Alles wird in der Sprache des Programms gesagt, und der Screenreader erfährt, welche es ist.
+## Die wichtigsten Tasten
+- <help.palette> öffnet die [panel.palette|Befehlspalette]. Tipp einen Teil dessen, was du willst, hör, wie viel gefunden wurde, geh mit Auf und Ab hindurch und drück Enter. Alles, was das Programm kann, steht darin, und sie sagt auch die Tasten.
+- <help.focus> öffnet die Hilfe zu dem, was den Fokus hat, mit dem ganzen Text. <panel.close> schließt sie. <help.manual> öffnet das Handbuch.
+- <view.switch> bringt die Tasten zum Arrangement und zurück zum Bereich darunter. <view.inspect> bringt sie zum [panel.inspector|Inspektor], der die Eigenschaften einer Spur, eines Clips oder einer Note als Liste hat. <nest.focus> bringt sie zur [page.devices|Liste der Geräte].
+- <focus.next> und <focus.previous> gehen durch die Regler einer Seite. <focus.raise> erhöht einen oder drückt ihn, und <focus.lower> senkt ihn.
+- <go.devices>, <go.mixer>, <go.notes> und <go.settings> öffnen Seiten, und jede sagt beim Öffnen ihren Namen.
+## Was geht
+- Seiten mit Zeilen von Reglern, der Mixer, der Inspektor, die Kette der Geräte, Menüs und Fragen, Textfelder, die Befehlspalette, die Tastenkürzel, der Browser, das Handbuch und die Tour.
+- Das Arrangement: Spuren, Ordner und Clips mit ihren Namen und Plätzen in Takten. Takes, markierte Zeit und der Punkt, der in einer [page.lanes|Automations-Lane] gewählt ist.
+- Die Events eines Audioclips mit Platz, Gain und ob sie stumm sind, und die Punkte einer [panel.curves|gezeichneten Kurve] in ihrem großen Fenster.
+- Die [page.piano|Pianorolle]: die Note unter dem Cursor mit Tonhöhe, Platz, Länge und Anschlagstärke, oder was dort ist, wenn keine da ist.
+- Die [page.modular|Patch-Fläche]: das Modul, die Buchse oder der Drehregler mit dem Fokus, und alle Module in einer Liste.
+- Über den Screenreader kannst du Regler drücken, erhöhen und senken, einen Wert setzen, Zeilen wählen und den Text eines Felds ändern. Er tut, was die Taste oder ein Klick tut, und ein Schritt Rückgängig nimmt es zurück.
+## Was noch nicht geht
+- Bilder sagen nichts: Wellenformen, Pegelanzeigen, Spektren und die Form einer Automationskurve oder einer gezeichneten Kurve, außer dem gewählten Punkt.
+- Welche Kabel die Module eines Patches verbinden, wird nur für die Buchse mit dem Fokus gesagt.
+- Zonen und Pads, die auf eine Karte gezeichnet sind, die Wellenform des Samplers und die Kurven der Geräte werden nur zum Teil gesagt. Ihre Seiten haben für das meiste Zeilen von Reglern.
+- Fenster von [page.plugins|Plug-ins] gehören den Plug-ins. Ihre Einstellungen stehen in Zeilen auf der Seite, und die werden gesagt.
+- Die Drehregler des einfachen Filters, Drives und Delays auf der [page.devices|Seite Geräte] bekommen den Fokus nicht. Der Inspektor hat den wichtigsten des gewählten Geräts. Mit seiner eigenen Art, das Fenster abzusuchen, findet der Screenreader alle und kann sie einstellen.
+- Worauf nur der Zeiger ruht, wird nicht gesagt. Geh mit den Tasten hin, oder such das Fenster mit dem Screenreader ab.
+## Ohne Screenreader
+<help.speak> sagt den Namen, den Wert und die Hilfe zu dem, was den Fokus hat, wenn der Desktop einen Sprachdienst hat. Es steht auch auf der [guide.help|Seite Hilfe] und hat anfangs keine Taste; gib ihm eine auf der [panel.shortcuts|Seite Tastenkürzel].
+! help.speak
+
+# guide.help
+title: Die Hilfe benutzen
+see: guide.window, guide.keyboard, guide.screen-reader, panel.shortcuts, page.settings
+<help.focus> öffnet die Hilfe zu dem, was den Fokus hat oder unter dem Zeiger liegt: eine Seite, ein Gerät, eine Einstellung, ein Clip oder eine Aktion in der Palette. Dieselbe Taste schließt sie.
+„Dem Fokus folgen“ lässt den Bereich offen, während du arbeitest, und zeigt das Thema zu dem, wohin du als Nächstes gehst. „Zeig es mir“ öffnet die Seite, von der ein Thema handelt, und markiert den Regler. Zieh den inneren Rand des Bereichs, um seine Breite zu ändern.
+<help.manual> öffnet das Handbuch mit allen Themen und einer Suche. <help.keys> öffnet die Tastenübersicht, die immer die Tasten zeigt, wie sie jetzt sind. Die Seite Hilfe, <go.help>, beginnt die Tour von vorn.
+## Hinweise zu Reglern
+Ein kurzer Hinweis erscheint, wenn der Zeiger auf einem Regler ruht oder der Fokus dort bleibt. Er nennt Name, Wert und Taste. <help.explain> schaltet eine größere Karte ein, die auch sagt, was der Regler tut.
+## Andere Sprachen
+„Sprache“ auf der [page.settings|Seite Einstellungen] wählt die Sprache des Programms und seiner Hilfe: die des Systems, Englisch oder eine andere. Alles ändert sich sofort, und in einem Projekt ändert sich nichts. Die Zahl hinter ihrem Namen sagt, wie viele Wörter der Oberfläche eine Sprache hat, und <help.languages> listet alle Sprachen auf, auch mit ihrem Anteil an der Hilfe. Themen, die fehlen, erscheinen auf Englisch.
+Die Befehlspalette, der Browser und die Hilfe finden alles unter seinem Namen in dieser Sprache und unter dem englischen.
+Weitere Sprachen sind Ordner mit Textdateien im Ordner „languages“, der neben der Datei mit den Einstellungen des Programms liegt. Darin hat „interface.lang“ die Wörter der Oberfläche, und Dateien mit der Endung „.txt“ haben die Hilfe. <help.language-gaps> zeigt, was in einer Datei fehlt oder nicht gelesen werden kann.
+! help.language help.languages help.language-gaps
+## Hilfe öffnen
+! help.focus help.manual help.keys help.explain help.hints
+! help.write-manual help.write-keys
+! help.notes help.launcher help.patch help.automation help.audio
+## Die Tour
+! help.tour help.tour-next help.tour-back help.tour-leave
+## Tasten der Hilfe
+! panel.*
+## Tasten des Handbuchs
+! manual.*

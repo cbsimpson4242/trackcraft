@@ -212,7 +212,7 @@ impl Studio {
             Ok(())
         };
         if let Err(e) = done {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     /// A control of a profile has moved.
@@ -251,7 +251,7 @@ impl Studio {
         }
         let done = self.button(u, &c.deed);
         if let Err(e) = done {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     /// What a strip's control sets, with its value and steps.
@@ -343,7 +343,7 @@ impl Studio {
         unit.grips.clear();
         unit.selected = Some(self.now.track);
         let (from, to) = (unit.bank + 1, (unit.bank + WINDOW).min(n));
-        self.status = format!("{}   •   Tracks {from} to {to}", unit.profile.name);
+        self.status = said!("{name}   •   Tracks {from} to {to}", name = unit.profile.name, from, to);
     }
     fn grid_size(&self, u: usize) -> (usize, usize) {
         let g = self.control.units[u].profile.grids.first();
@@ -360,12 +360,12 @@ impl Studio {
         let g = &mut self.control.units[u].grid;
         g.0 = (g.0 as i32 + x).clamp(0, most.0) as usize;
         g.1 = (g.1 as i32 + y).clamp(0, most.1) as usize;
-        self.status = format!(
-            "Pads on tracks {} to {}, scenes {} to {}",
-            g.0 + 1,
-            (g.0 + tracks).min(all),
-            g.1 + 1,
-            (g.1 + scenes).min(count)
+        self.status = said!(
+            "Pads on tracks {number} to {what}, scenes {number2} to {with}",
+            number = g.0 + 1,
+            what = (g.0 + tracks).min(all),
+            number2 = g.1 + 1,
+            with = (g.1 + scenes).min(count)
         );
     }
     /// Move the playhead by so many steps of the grid.
@@ -408,7 +408,7 @@ impl Studio {
     }
     fn surface_error(&mut self, r: Result<()>) {
         if let Err(e) = r {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
 
@@ -711,7 +711,7 @@ impl Studio {
                 self.finish_write();
                 self.envelope.mode = mode as usize;
                 let mode = envelope::MODES[mode as usize];
-                self.status = format!("Automation   •   {mode}");
+                self.status = said!("Automation   •   {mode}", mode);
                 Ok(())
             }
             Button::Save => self.action(Save),
@@ -768,7 +768,7 @@ impl Studio {
             return None;
         }
         let name = self.remote_page().map(|p| p.0.name).unwrap_or_default();
-        let name = format!("{}: {name}", self.level_title(self.remote_level()));
+        let name = told!("{level_title}: {name}", level_title = self.level_title(self.remote_level()), name);
         let page = &mut self.mackie(u).page;
         if page.as_ref().is_none_or(|p| p.0 != name) {
             *page = Some((name, Instant::now()));
@@ -834,13 +834,13 @@ impl Studio {
         }
         face.banner = named;
         face.assignment = match m.mode {
-            Mode::Pan => "PN".into(),
+            Mode::Pan => say("PN").into(),
             // Two characters is all it has.
-            Mode::Send if m.send < 9 => format!("S{}", m.send + 1),
-            Mode::Send => format!("{:>2}", m.send + 1),
+            Mode::Send if m.send < 9 => told!("S{send}", send = m.send + 1),
+            Mode::Send => told!("{send:>2}", send = m.send + 1),
             Mode::Device => {
                 let page = self.remote_page().map_or(0, |p| p.1 + 1);
-                format!("{:>2}", page % 100)
+                told!("{what:>2}", what = page % 100)
             }
         };
         let lit = &mut face.lit;

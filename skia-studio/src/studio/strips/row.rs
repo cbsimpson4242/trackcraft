@@ -213,7 +213,7 @@ impl Studio {
         let info = auto::info(&self.now.session, owner, &param);
         let name = info.context("This control has no lane")?.label();
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         if self.layout.strips.lanes == 0 {
             self.layout.strips.lanes = USUAL;
@@ -230,7 +230,7 @@ impl Studio {
         });
         self.mixer_reveal();
         self.row_cells();
-        self.status = format!("{name}   •   Click a lane or press N to add a point");
+        self.status = said!("{name}   •   Click a lane or press N to add a point", name);
         Ok(())
     }
     /// The lanes come, or go.
@@ -259,7 +259,7 @@ impl Studio {
         ensure!(now > 0, "Show the lanes below the strips first");
         let to = to(now).clamp(LOW, HIGH);
         self.layout.strips.lanes = to;
-        self.status = format!("Lanes below the strips {to} high");
+        self.status = said!("Lanes below the strips {to} high", to);
         Ok(())
     }
     pub fn row_taller(&mut self, d: i32) -> Result<()> {
@@ -317,7 +317,7 @@ impl Studio {
                 None => (l.at, l.focus) = (None, false),
             }
         }
-        self.status = format!("Lanes below the strips: {}", self.row_name());
+        self.status = said!("Lanes below the strips: {row_name}", row_name = self.row_name());
         Ok(())
     }
     fn row_send(&self, d: i32) -> Result<Param> {
@@ -433,13 +433,13 @@ impl Studio {
     pub fn row_name(&self) -> String {
         let param = &self.mixer.own.row.0;
         let plain = match param.base() {
-            Param::Volume => Some("Volume".to_string()),
-            Param::Balance => Some("Pan".into()),
-            Param::Mute => Some("Mute".into()),
+            Param::Volume => Some(say("Volume").to_string()),
+            Param::Balance => Some(say("Pan").into()),
+            Param::Mute => Some(say("Mute").into()),
             Param::Send(id) => {
                 let b = self.now.session.routing.bus(*id);
-                Some(b.map_or("A send that is gone".into(), |b| {
-                    format!("Send to {}", b.name)
+                Some(b.map_or(say("A send that is gone").into(), |b| {
+                    told!("Send to {name}", name = b.name)
                 }))
             }
             _ => None,
@@ -450,10 +450,10 @@ impl Studio {
             let info = at.filter_map(|n| self.strip_owner(n));
             let mut info = info.filter_map(|o| auto::info(&self.now.session, o, param.base()));
             info.next()
-                .map_or("No strip has this".into(), |i| i.label())
+                .map_or(say("No strip has this").into(), |i| i.label())
         });
         match param.layer() {
-            Some(l) => format!("{name} {}", l.sign()),
+            Some(l) => told!("{name} {sign}", name, sign = l.sign()),
             None => name,
         }
     }

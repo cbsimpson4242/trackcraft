@@ -273,8 +273,8 @@ fn mode_of(id: &str) -> Mode {
 fn title(id: &str) -> String {
     let known = BUILT_IN.iter().find(|b| b.0 == id);
     match known {
-        Some(b) => b.1.into(),
-        None if id == "=" => "Own arrangement".into(),
+        Some(b) => say(b.1).into(),
+        None if id == "=" => say("Own arrangement").into(),
         None => id.trim_start_matches('=').into(),
     }
 }
@@ -421,8 +421,8 @@ impl Studio {
         let at = self.windows.name.clone();
         self.prefer(|s| s.windows.at = at);
         self.status = match self.windows.folded {
-            true => format!("{}   •   Folded into fewer windows", self.profile_name()),
-            false => self.profile_name(),
+            true => said!("{profile_name}   •   Folded into fewer windows", profile_name = self.profile_name()),
+            false => self.profile_name().into(),
         };
         Ok(())
     }
@@ -586,7 +586,7 @@ impl Studio {
             });
         }
         self.windows_keep();
-        self.status = format!("Windows are kept as {text}");
+        self.status = said!("Windows are kept as {text}", text = own(text));
         Ok(())
     }
     pub fn profile_delete(&mut self) -> Result<()> {
@@ -595,7 +595,7 @@ impl Studio {
         self.prefer(|s| {
             s.windows.kept.remove(&format!("={name}"));
         });
-        self.status = format!("{name} deleted   •   {}", self.profile_name());
+        self.status = said!("{name} deleted   •   {profile_name}", name, profile_name = self.profile_name());
         Ok(())
     }
     /// Put a built-in profile back to how it came.
@@ -611,7 +611,7 @@ impl Studio {
         });
         self.windows_show(&id);
         self.windows_keep();
-        self.status = format!("{} is as it came", self.profile_name());
+        self.status = said!("{profile_name} is as it came", profile_name = self.profile_name());
         Ok(())
     }
     pub(super) fn profile_reset_refusal(&self) -> Option<&'static str> {
@@ -629,7 +629,7 @@ impl Studio {
                 let c = &commands::registry().list[i];
                 palette::Entry {
                     name: c.name.to_string(),
-                    category: c.category.into(),
+                    category: say(c.category).into(),
                     about: c.about.to_string(),
                     keys: self.key_text(id),
                     why: self.blocked_in(i, &self.layers_below()),
@@ -643,11 +643,11 @@ impl Studio {
             let on = id == self.windows.name;
             palette::Entry {
                 name: title(&id),
-                category: if known.is_some() { "Profile" } else { "Own" }.into(),
+                category: say(if known.is_some() { "Profile" } else { "Own" }).into(),
                 about: match (on, known) {
-                    (true, _) => "On show now".into(),
-                    (_, Some(b)) => b.2.into(),
-                    _ => "Windows that you arranged".into(),
+                    (true, _) => say("On show now").into(),
+                    (_, Some(b)) => say(b.2).into(),
+                    _ => say("Windows that you arranged").into(),
                 },
                 keys: String::new(),
                 why: None,
@@ -680,7 +680,7 @@ impl Studio {
                 self.profile_name().replacen(" display", "", 1),
                 !self.windows.name.is_empty(),
             ),
-            tool("Displays", "Display system", self.display_text(), false),
+            tool("Displays", "Display system", own(self.display_text()), false),
         ]
     }
     pub(super) fn display_fold(&mut self) {

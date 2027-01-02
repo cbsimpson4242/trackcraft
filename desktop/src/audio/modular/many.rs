@@ -3,7 +3,8 @@
 //! the zones of the sampler.
 use super::sample::Sample;
 use crate::audio::instruments::Zone;
-use anyhow::{ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 /// Most zones, and most stored numbers of all recordings together: twenty
@@ -29,8 +30,8 @@ impl Many {
         ensure!(!zones.is_empty(), "This sampler is empty");
         ensure!(
             zones.len() <= MAX_ZONES,
-            "This sampler has more than {MAX_ZONES} zones"
-        );
+            "This sampler has more than {MAX_ZONES} zones",
+            MAX_ZONES);
         let mut out = Self {
             zones: vec![],
             sounds: vec![],

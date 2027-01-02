@@ -236,8 +236,8 @@ pub fn line(media: &Media, (start, end): (u64, u64), sense: u8) -> Result<Vec<(u
     );
     ensure!(
         out.len() <= MAX_MARKS + 1,
-        "This has more than {} notes. Choose a shorter part of it",
-        MAX_MARKS + 1
+        "This has more than {what} notes. Choose a shorter part of it",
+        what = MAX_MARKS + 1
     );
     Ok(out)
 }

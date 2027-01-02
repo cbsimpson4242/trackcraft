@@ -1,0 +1,49 @@
+area: Words of the help
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 0
+
+# words
+= range: {0} a {1}
+= many: {0} opciones, de {1} a {2}
+= choice: Uno de {0}
+= normal: Normalmente {0}
+= fixed: El dispositivo empieza de nuevo cuando esto cambia
+= settings: Ajustes
+= inputs: Entradas
+= outputs: Salidas
+= controls: Controles de esta página
+= see: Ver también
+= everywhere: Funciona en todas partes.
+= only: Funciona solo aquí: {0}.
+= command: Acción
+= no-key: «{0}» en la paleta de comandos
+= manual: Manual
+= reference: Lista de teclas
+= each: Cualquier otro control bajo este título
+= back: Atrás
+= forward: Adelante
+= show: Enséñame
+= follow: Seguir el foco
+= following: Siguiendo
+= side: Otro lado
+= close: Cerrar
+= here: Teclas que funcionan aquí
+= find: Buscar temas, ajustes y acciones
+= find-keys: Buscar acciones y teclas
+= nothing: No se encontró nada. Prueba con menos letras
+= count: {0} entradas
+= panel-keys: <panel.next-link> enlaces, <panel.follow> seguir, <panel.back> atrás, <panel.show> enséñame, <panel.close> cerrar
+= panel-rest: {0} da las teclas a este panel y lo cierra otra vez
+= manual-keys: Arriba y Abajo eligen, <manual.next-link> enlaces, <manual.follow> seguir o abrir, <manual.show> enséñame, <manual.close> cerrar
+= keys-keys: Arriba y Abajo eligen, <manual.follow> lee sobre ello, <manual.here> teclas que funcionan aquí, <manual.close> cerrar
+= value: Ahora {0}
+= key: Tecla {0}
+= more: {0} para más
+= step: Paso {0} de {1}
+= done: Hecho. Ahora viene el siguiente paso.
+= begin: Empezar
+= next: Siguiente
+= finish: Terminar
+= before: Atrás
+= leave: Dejar el recorrido
+= not-now: Ahora no

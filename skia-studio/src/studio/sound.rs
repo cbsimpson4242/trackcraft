@@ -118,10 +118,10 @@ fn step<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
 }
 fn clock_name(c: Clock) -> String {
     match CLOCKS.iter().find(|x| x.0 == c) {
-        Some(x) => x.1.into(),
+        Some(x) => say(x.1).into(),
         None => match c {
-            Clock::Hz(v) => format!("{v:.2} Hz"),
-            Clock::Beats(v) => format!("{v:.2} beats"),
+            Clock::Hz(v) => told!("{v:.2} Hz", v),
+            Clock::Beats(v) => told!("{v:.2} beats", v),
         },
     }
 }
@@ -129,7 +129,7 @@ fn next_clock(c: Clock, d: i32) -> Clock {
     step(&CLOCKS.map(|x| x.0), c, d)
 }
 fn percent(v: f32) -> String {
-    format!("{:.0}%", v * 100.)
+    told!("{number:.0}%", number = v * 100.)
 }
 /// Move in whole hundredths so repeated clicks land back where they began.
 fn nudge(v: f32, d: i32, hundredths: i32, min: f32, max: f32) -> f32 {
@@ -141,7 +141,7 @@ fn scale(v: f32, d: i32, min: f32, max: f32) -> f32 {
 }
 fn title(p: &Patch, i: usize) -> String {
     p.module(i)
-        .map_or("None".into(), |m| format!("{} {}", i + 1, m.title()))
+        .map_or(say("None").into(), |m| told!("{number} {what}", number = i + 1, what = m.title()))
 }
 
 fn library() -> Result<PathBuf> {
@@ -158,8 +158,8 @@ fn store(dir: &Path, slot: usize, p: &Patch) -> Result<()> {
     let path = slot_path(dir, slot);
     ensure!(
         !path.exists(),
-        "Slot {} is in use. Choose another",
-        slot + 1
+        "Slot {slot} is in use. Choose another",
+        slot = slot + 1
     );
     std::fs::create_dir_all(dir)?;
     session::atomic_file(&path, false, |f| {
@@ -170,7 +170,7 @@ fn store(dir: &Path, slot: usize, p: &Patch) -> Result<()> {
 pub(super) fn recall(dir: &Path, slot: usize) -> Result<Patch> {
     use std::io::Read;
     let path = slot_path(dir, slot);
-    ensure!(path.is_file(), "Slot {} is empty", slot + 1);
+    ensure!(path.is_file(), "Slot {slot} is empty", slot = slot + 1);
     let mut data = vec![];
     // Bounded, as the file may have been replaced since it was saved.
     std::fs::File::open(path)?
@@ -322,7 +322,7 @@ impl Studio {
         let f = e.focus(p);
         let module = f.module.and_then(|i| p.module(i));
         let spec = module.and_then(|m| m.kind.specs().get(f.param));
-        let none = || "None".to_string();
+        let none = || say("None").to_string();
         let mut out = vec![
             tool("Sound", "Page", PAGES[page], false),
             tool(
@@ -365,14 +365,14 @@ impl Studio {
                     tool(
                         "Module",
                         "Type",
-                        module.map_or("None".into(), |m| m.title()),
+                        module.map_or(say("None").into(), |m| m.title()),
                         false,
                     ),
                     tool(
                         "Module",
                         "Move",
                         f.module
-                            .map_or_else(none, |i| format!("{} of {}", i + 1, p.len())),
+                            .map_or_else(none, |i| told!("{number} of {what}", number = i + 1, what = p.len())),
                         false,
                     ),
                     tool("Module", "Add or remove", p.len(), false),
@@ -425,7 +425,7 @@ impl Studio {
                         "Route",
                         "Route",
                         f.route
-                            .map_or_else(none, |i| format!("{} of {}", i + 1, p.routes.len())),
+                            .map_or_else(none, |i| told!("{number} of {routes}", number = i + 1, routes = p.routes.len())),
                         false,
                     ),
                     tool(
@@ -454,7 +454,7 @@ impl Studio {
                 for (i, m) in p.macros.iter().enumerate() {
                     v.push(tool(
                         "Macros",
-                        &format!("Macro {}", i + 1),
+                        told!("Macro {number}", number = i + 1),
                         percent(*m),
                         *m > 0.,
                     ));
@@ -478,19 +478,19 @@ impl Studio {
                     tool(
                         "Follower",
                         "Attack",
-                        format!("{:.1} ms", p.follower.attack_ms),
+                        told!("{attack_ms:.1} ms", attack_ms = p.follower.attack_ms),
                         false,
                     ),
                     tool(
                         "Follower",
                         "Release",
-                        format!("{:.0} ms", p.follower.release_ms),
+                        told!("{release_ms:.0} ms", release_ms = p.follower.release_ms),
                         false,
                     ),
                     tool(
                         "Follower",
                         "Gain",
-                        format!("{:.0} dB", p.follower.gain_db),
+                        told!("{gain_db:.0} dB", gain_db = p.follower.gain_db),
                         false,
                     ),
                     tool("Follower", "Reset follower", "", false),
@@ -509,7 +509,7 @@ impl Studio {
                         let on = *p == Patch::preset(i);
                         tool(
                             "Factory sounds",
-                            name,
+                            *name,
                             if on { "Loaded" } else { "Load" },
                             on,
                         )
@@ -632,7 +632,7 @@ impl Studio {
                 2 => sources(e, &mut p, i - 4, d)?,
                 _ => presets(e, &mut p, i - 4, d, &library()?)?,
             },
-            _ => anyhow::bail!("Unknown sound control"),
+            _ => bail!("Unknown sound control"),
         };
         let note = note.to_string();
         if matches!(self.sound.page, 0 | DEVICE) {
@@ -640,7 +640,7 @@ impl Studio {
         }
         self.sound_apply(p)?;
         if !note.is_empty() {
-            self.status = note;
+            self.status = note.into();
         }
         Ok(())
     }
@@ -649,7 +649,7 @@ impl Studio {
         match self.sound_place() {
             Place::Track(i) => match self.way().out() {
                 Some(_) => self.way_name().chars().take(12).collect(),
-                None => format!("Track {}", i + 1),
+                None => told!("Track {number}", number = i + 1),
             },
             Place::Bus(i) => {
                 let name = &self.now.session.routing.buses[i].name;
@@ -667,9 +667,9 @@ impl Studio {
         let next = cycle(now, d, buses.len() + 1);
         self.sound.bus = next.checked_sub(1).map(|i| buses[i].id);
         self.status = if buses.is_empty() {
-            "Ctrl+F6 adds buses. Their sound can be designed here as well".into()
+            say("Ctrl+F6 adds buses. Their sound can be designed here as well").into()
         } else {
-            format!("Showing the sound of {}", self.sound_name())
+            said!("Showing the sound of {sound_name}", sound_name = self.sound_name())
         };
         let e = &mut self.sound;
         (e.module, e.param, e.chain, e.route, e.set) = (0, 0, 0, 0, 0);
@@ -713,7 +713,7 @@ impl Studio {
                 );
             }
             Pull::Save => {
-                let name = format!("{} sound", self.owner_name(self.sound_owner()));
+                let name = told!("{owner_name} sound", owner_name = self.owner_name(self.sound_owner()));
                 return self.slot_save(Shelf::Sound, slot, &name, &slots::of_sound(p, false));
             }
             Pull::Load => {}

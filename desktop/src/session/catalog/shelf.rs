@@ -6,6 +6,7 @@
 //! Every change is made to one of these files and to nothing else. A link is
 //! moved or deleted as a link, and what it leads to stays as it is.
 use super::{usual::Kind, *};
+use crate::lang;
 use std::fs;
 
 pub const TRASH: &str = "Trash";
@@ -131,7 +132,7 @@ pub fn read(dir: &Path, known: &[Arc<Template>]) -> Vec<Arc<Template>> {
             }))
         })
         .collect();
-    out.sort_by_cached_key(|t| (t.name.to_lowercase(), t.path.clone()));
+    out.sort_by_cached_key(|t| (lang::order(&t.name), t.path.clone()));
     out
 }
 
@@ -139,9 +140,9 @@ pub fn read(dir: &Path, known: &[Arc<Template>]) -> Vec<Arc<Template>> {
 /// that name already is ever written over.
 fn moved(from: &Path, to: &Path) -> Result<()> {
     let taken = || {
-        format!(
-            "{} is there already",
-            to.file_name().unwrap_or_default().display()
+        told!(
+            "{to} is there already",
+            to = to.file_name().unwrap_or_default().display()
         )
     };
     match fs::hard_link(from, to) {
@@ -208,7 +209,7 @@ fn inner(dir: &Path, name: &str) -> Result<PathBuf> {
         fs::create_dir(&inner)?;
     }
     let plain = fs::symlink_metadata(&inner)?.is_dir();
-    ensure!(plain, "{} is no folder", inner.display());
+    ensure!(plain, "{inner} is no folder", inner = inner.display());
     Ok(inner)
 }
 fn discard_to(dir: &Path, path: &Path) -> Result<PathBuf> {

@@ -13,7 +13,7 @@ use super::{
     kit::{choice, on},
     *,
 };
-use anyhow::{bail, Context};
+use crate::lang::Context;
 use free::Turns;
 
 /// What is done to all that goes round in an echo, one call long.
@@ -90,7 +90,7 @@ impl Module {
     /// What to call layer `i`: the name it was given, or its number.
     pub fn numbered(&self, i: usize) -> String {
         if self.name.is_empty() {
-            format!("{} {}", self.kind.name(), i + 1)
+            told!("{kind} {number}", kind = self.kind.name(), number = i + 1)
         } else {
             self.name.clone()
         }
@@ -106,14 +106,14 @@ impl Module {
         };
         let known = match (self.kind.parts(), self.kind.slots()) {
             ([], []) => routed,
-            ([], slots) => return slots.iter().map(|s| s.to_string()).collect(),
+            ([], slots) => return slots.iter().map(|s| say(s).to_string()).collect(),
             (parts, _) => parts,
         };
         (0..self.chains.len())
             .map(|i| {
                 known
                     .get(i)
-                    .map_or_else(|| format!("Chain {}", i + 1), |s| s.to_string())
+                    .map_or_else(|| told!("Chain {number}", number = i + 1), |s| say(s).to_string())
             })
             .collect()
     }

@@ -126,7 +126,7 @@ impl Studio {
     /// Take what is selected apart, with the settings of the page.
     pub(super) fn split_go(&mut self) -> Result<()> {
         if let Some(why) = self.stems_held() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         self.finish_write();
@@ -140,7 +140,7 @@ impl Studio {
         self.split_next()?;
         if waits {
             let n = self.splits.queue.len();
-            self.status = format!("{name} is split after {}", arrange::count(n, "other"));
+            self.status = said!("{name} is split after {what}", name, what = arrange::count(n, "other"));
         }
         Ok(())
     }
@@ -159,8 +159,8 @@ impl Studio {
         let handle = std::thread::Builder::new()
             .name("split into stems".into())
             .spawn(move || own.run(hook.as_ref(), &dir, &shared))?;
-        let status = format!("Splitting {}", plan.name());
-        self.status.clone_from(&status);
+        let status = told!("Splitting {plan}", plan = plan.name());
+        self.status = status.clone().into();
         self.splits.running = Some(Running {
             plan,
             handle: Some(handle),
@@ -175,9 +175,9 @@ impl Studio {
         self.splits.queue.clear();
         if let Some(r) = &self.splits.running {
             r.progress.cancel();
-            self.status = "Stopping the split…".into();
+            self.status = say("Stopping the split…").into();
         } else if waited == 0 {
-            self.status = "Nothing is being split".into();
+            self.status = say("Nothing is being split").into();
         }
         Ok(())
     }
@@ -186,14 +186,15 @@ impl Studio {
             if self.status == r.status && !r.progress.cancelled() {
                 let waits = match self.splits.queue.len() {
                     0 => String::new(),
-                    n => format!("   •   {n} more after it"),
+                    n => told!("   •   {n} more after it", n),
                 };
-                r.status = format!(
-                    "Splitting {} • {}%{waits}",
-                    r.plan.name(),
-                    r.progress.percent().min(100)
+                r.status = told!(
+                    "Splitting {plan} • {percent}%{waits}",
+                    plan = r.plan.name(),
+                    percent = r.progress.percent().min(100),
+                    waits
                 );
-                self.status.clone_from(&r.status);
+                self.status = r.status.clone().into();
             }
         }
         // Not in the middle of something else.
@@ -204,11 +205,11 @@ impl Studio {
         let Some(mut r) = self.splits.running.take_if(ready) else {
             return self.split_next();
         };
-        let gone = || Err(anyhow::anyhow!("The split stopped"));
+        let gone = || Err(anyhow!("The split stopped"));
         let done = r.handle.take().and_then(|h| h.join().ok());
         let done = done.unwrap_or_else(gone);
         if r.progress.cancelled() {
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
             return self.split_next();
         }
         let placed = done.and_then(|split| {
@@ -274,8 +275,8 @@ impl Studio {
             }
         };
         self.status = match &program {
-            None => "Stems are split with what is built in".into(),
-            Some(p) => format!("Stems are split by {}", saving::short(p)),
+            None => say("Stems are split with what is built in").into(),
+            Some(p) => said!("Stems are split by {what}", what = saving::short(p)),
         };
         self.splitter_set(|s| s.program = program);
         Ok(())
@@ -286,7 +287,7 @@ impl Studio {
         let running = self.splits.running.as_ref();
         let program = match &set.program {
             Some(p) => saving::short(p),
-            None => "Built in".into(),
+            None => say("Built in").into(),
         };
         vec![
             tool(g, "Split into stems", self.key_text("stems.split"), false),
@@ -301,8 +302,8 @@ impl Studio {
             tool(
                 g,
                 "Cancel split",
-                running.map_or("Idle".into(), |r| {
-                    format!("{}%", r.progress.percent().min(100))
+                running.map_or(say("Idle").into(), |r| {
+                    told!("{percent}%", percent = r.progress.percent().min(100))
                 }),
                 self.splitting(),
             ),

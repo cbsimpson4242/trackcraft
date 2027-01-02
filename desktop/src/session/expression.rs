@@ -15,8 +15,9 @@
 //! A point can have a random range: every play of the note lands somewhere
 //! inside of it. Whoever plans the notes of a pass throws the dice, and what
 //! sounds has plain points.
+use crate::lang::say;
 use crate::audio::exact::Exact;
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -92,11 +93,11 @@ impl Lane {
     }
     pub fn show(self, value: i16) -> String {
         match self {
-            Self::Pitch => format!("{:+.2} st", value as f32 / 100.),
-            Self::Pressure => format!("{:.0}%", value as f32 / 10.),
-            Self::Timbre => format!("{:+.0}%", value as f32 / 10.),
-            Self::Gain if value == 0 => "-inf dB".into(),
-            Self::Gain => format!("{:+.1} dB", 20. * (value as f32 / 1000.).xlog10()),
+            Self::Pitch => told!("{what:+.2} st", what = value as f32 / 100.),
+            Self::Pressure => told!("{what:.0}%", what = value as f32 / 10.),
+            Self::Timbre => told!("{what:+.0}%", what = value as f32 / 10.),
+            Self::Gain if value == 0 => say("-inf dB").into(),
+            Self::Gain => told!("{level:+.1} dB", level = 20. * (value as f32 / 1000.).xlog10()),
             Self::Pan => match value / 10 {
                 0 => "C".into(),
                 n if n < 0 => format!("{} L", -n),

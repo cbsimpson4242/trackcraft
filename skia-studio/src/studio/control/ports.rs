@@ -75,7 +75,7 @@ impl Alsa {
         let known = has("Input") || has("Output");
         Some(Port {
             name: if name.is_empty() { &id } else { name }.into(),
-            id: format!("{id}:{device}"),
+            id: told!("{id}:{device}", id, device),
             input: !known || has("Input"),
             output: !known || has("Output"),
             path,
@@ -86,15 +86,15 @@ impl Alsa {
         let there = port.path.metadata();
         ensure!(
             there.is_ok_and(|m| m.file_type().is_char_device()),
-            "{} is not connected",
-            port.name
+            "{name} is not connected",
+            name = port.name
         );
         std::fs::OpenOptions::new()
             .read(!write)
             .write(write)
             .custom_flags(O_NONBLOCK)
             .open(&port.path)
-            .with_context(|| format!("{} is busy or needs audio group access", port.name))
+            .with_context(|| told!("{name} is busy or needs audio group access", name = port.name))
     }
 }
 impl Backend for Alsa {
@@ -489,7 +489,7 @@ impl Ports {
                     notes: roles.notes,
                 });
                 // The list may still have it for a moment.
-                o.trouble = Some(("Disconnected".into(), Instant::now()));
+                o.trouble = Some((say("Disconnected").into(), Instant::now()));
                 (o.input, o.out) = (None, None);
             }
             let own = self.scripted.get(&o.id).copied().unwrap_or_default();
@@ -546,7 +546,7 @@ impl Ports {
             if o.trouble.as_ref().is_some_and(recent) {
                 continue;
             }
-            let fresh = o.trouble.take().is_none_or(|t| t.0 == "Disconnected");
+            let fresh = o.trouble.take().is_none_or(|t| t.0 == say("Disconnected"));
             let opened = (|| -> Result<()> {
                 if !have.0 {
                     let port = self.backend.input(&p)?;
@@ -567,9 +567,9 @@ impl Ports {
                     });
                 }
                 Err(e) => {
-                    o.trouble = Some((format!("{e:#}"), Instant::now()));
+                    o.trouble = Some((told!("{e:#}", e), Instant::now()));
                     if fresh {
-                        changes.push(Change::Refused(format!("{e:#}")));
+                        changes.push(Change::Refused(told!("{e:#}", e)));
                     }
                 }
             }

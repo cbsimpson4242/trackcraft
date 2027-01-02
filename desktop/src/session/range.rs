@@ -1123,7 +1123,7 @@ impl Session {
         match self.cues.binary_search_by_key(&frame, |f| f.frame) {
             Ok(i) => Ok(i),
             Err(i) => {
-                ensure!(self.cues.len() < MAX_FLAGS, "Up to {MAX_FLAGS} markers");
+                ensure!(self.cues.len() < MAX_FLAGS, "Up to {MAX_FLAGS} markers", MAX_FLAGS);
                 let name = name.trim().chars().take(80).collect();
                 let comment = String::new();
                 self.cues.insert(

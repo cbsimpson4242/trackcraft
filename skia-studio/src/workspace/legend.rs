@@ -68,7 +68,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, a: Area, c: u32) {
             let name = fit(d, name, 9., 90.);
             let w = 22. + d.measure(&name, 9.);
             let left = all.len() - i;
-            let more = format!("{left} more");
+            let more = told!("{left} more", left);
             let need = if left > 1 {
                 d.measure(&more, 9.) + 10.
             } else {

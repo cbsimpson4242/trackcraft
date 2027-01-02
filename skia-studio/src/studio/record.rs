@@ -345,22 +345,22 @@ impl Studio {
         }
         ensure!(
             !any || !targets.is_empty(),
-            "Choose an input for {} first",
-            left.join(", ")
+            "Choose an input for {left} first",
+            left = left.join(", ")
         );
         if targets.is_empty() {
             // Nobody is armed: new tracks, as many as the page says.
             match self.panel.io.channels {
-                0 => targets.push(target(None, "Recorded take".into(), Some(Input::default()))),
+                0 => targets.push(target(None, say("Recorded take").into(), Some(Input::default()))),
                 n => targets.extend(
                     (0..n as u8)
-                        .map(|k| target(None, format!("Input {}", k + 1), Some(Input::Mono(k)))),
+                        .map(|k| target(None, told!("Input {number}", number = k + 1), Some(Input::Mono(k)))),
                 ),
             }
         }
         self.tape_begin(targets)?;
         if !left.is_empty() {
-            self.status += &format!("   •   Without an input: {}", left.join(", "));
+            self.status += &told!("   •   Without an input: {left}", left = left.join(", "));
         }
         Ok(())
     }
@@ -603,13 +603,13 @@ impl Studio {
             rounds: 0,
             lost: 0,
         });
-        self.status = match (intro > 0, punch) {
+        self.status = say(match (intro > 0, punch) {
             (true, _) => "Counting in   •   R or Space to finish",
             (_, Some(_)) => "Recording between the punch points   •   R or Space to finish",
             _ => "Recording • R or Space to finish",
-        }
-        .to_string()
-            + without;
+        })
+        .into();
+        self.status += say(without);
         Ok(())
     }
     fn tape_output(&mut self, s: &Session, at: u64, cycle: bool, roll: Roll) -> Result<Playback> {
@@ -736,9 +736,10 @@ impl Studio {
         if lost > pass.lost {
             pass.lost = lost;
             let times: u64 = pass.reels.iter().map(|r| r.lost().1).sum();
-            self.status = format!(
-                "{} in the recording, {lost} frames in all   •   Silence stands in their place",
-                arrange::count(times as usize, "gap")
+            self.status = said!(
+                "{what} in the recording, {lost} frames in all   •   Silence stands in their place",
+                what = arrange::count(times as usize, "gap"),
+                lost
             );
         }
         if !pass.noted {
@@ -764,7 +765,7 @@ impl Studio {
             let done = self.tape_end();
             if broken {
                 // So the output may be gone as well, which is no other trouble.
-                self.status = "The input was lost. What came until then is kept".into();
+                self.status = say("The input was lost. What came until then is kept").into();
                 return Ok(());
             }
             return done;
@@ -853,7 +854,7 @@ impl Studio {
         if !(joined && live) {
             self.pause()?;
         }
-        self.status = "Finishing the take".into();
+        self.status = say("Finishing the take").into();
         if self.tape_whole(end) {
             return self.tape_keep(end);
         }
@@ -932,9 +933,9 @@ impl Studio {
     fn tape_full(&mut self) {
         let pass = self.tape.pass.as_mut();
         if pass.is_some_and(|p| !std::mem::replace(&mut p.full, true)) {
-            self.status = format!(
-                "This recording has {KEPT} notes or moves of controls and keeps no more • R or Space to finish"
-            );
+            self.status = said!(
+                "This recording has {KEPT} notes or moves of controls and keeps no more • R or Space to finish",
+                KEPT);
         }
     }
     /// The tempo that notes of a track are kept at, also if it has none yet, and
@@ -1117,8 +1118,8 @@ impl Studio {
         let path = pass.reels.first().and_then(|r| r.files.first());
         let path = path.map(|f| f.original.display().to_string());
         kept.and(trouble).with_context(|| match path {
-            Some(p) => format!("Check the take at {p}"),
-            None => "The notes were not kept".into(),
+            Some(p) => told!("Check the take at {p}", p),
+            None => say("The notes were not kept").into(),
         })
     }
     fn tape_place_all(
@@ -1211,7 +1212,7 @@ impl Studio {
             names.push(target.name.clone());
         }
         if takes == 0 {
-            self.status = "Nothing was recorded in this time".into();
+            self.status = say("Nothing was recorded in this time").into();
             return Ok(());
         }
         if self.names_clips() {
@@ -1224,8 +1225,8 @@ impl Studio {
         }
         let base = std::mem::replace(&mut self.now, next);
         self.saying = Some(match takes {
-            1 => "Record a take".into(),
-            n => format!("Record {n} takes"),
+            1 => say("Record a take").into(),
+            n => told!("Record {n} takes", n),
         });
         self.commit(base);
         self.saying = None;
@@ -1250,9 +1251,9 @@ impl Studio {
         let takes = arrange::count(takes, "take");
         let lost = match pass.lost {
             0 => String::new(),
-            n => format!("   •   {n} frames were lost"),
+            n => told!("   •   {n} frames were lost", n),
         };
-        self.status = format!("{takes} kept on {on}{lost}   •   Ctrl+Z to undo");
+        self.status = said!("{takes} kept on {on}{lost}   •   Ctrl+Z to undo", takes, on, lost);
         Ok(())
     }
     /// Move what was just played to the grid that the settings ask for, as a
@@ -1268,7 +1269,7 @@ impl Studio {
                 .quantize_take(i, session::takes::Place::Clip(j), grid)?;
         }
         let base = std::mem::replace(&mut self.now, next);
-        self.saying = Some(format!("Quantize the take to {name}"));
+        self.saying = Some(told!("Quantize the take to {name}", name));
         self.commit_step(base);
         self.saying = None;
         Ok(())
@@ -1377,10 +1378,10 @@ impl Studio {
                         Some(like) => {
                             let i = Self::usual_into(s, Kind::Instrument, like)?;
                             s.tracks[i] = s.tracks[i].playing(seq)?;
-                            s.tracks[i].lane.name = "MIDI take".into();
+                            s.tracks[i].lane.name = say("MIDI take").into();
                         }
                         None => s.tracks.push(session::sequence_track(
-                            "MIDI take".into(),
+                            say("MIDI take").into(),
                             seq,
                             Voice::Saw,
                             0,
@@ -1403,9 +1404,9 @@ impl Studio {
         self.tape.played.clear();
         self.quantize_new(&[hit.0], &[hit])?;
         self.rebuild()?;
-        self.status = format!(
-            "{} captured   •   Ctrl+Z to undo",
-            arrange::count(count, "note")
+        self.status = said!(
+            "{what} captured   •   Ctrl+Z to undo",
+            what = arrange::count(count, "note")
         );
         Ok(())
     }
@@ -1433,9 +1434,9 @@ impl Studio {
         self.tape.left = journal::left(&dir);
         let count: usize = self.tape.left.iter().map(|l| l.1.lanes.len()).sum();
         if count > 0 {
-            self.status = format!(
-                "{} left by a program that ended early   •   Recover on the Takes page",
-                arrange::count(count, "take")
+            self.status = said!(
+                "{what} left by a program that ended early   •   Recover on the Takes page",
+                what = arrange::count(count, "take")
             );
         }
     }
@@ -1468,7 +1469,7 @@ impl Studio {
                     let t = match audio::takes::journal::read(e) {
                         Ok(t) => t,
                         Err(why) => {
-                            lost.push(format!("{why:#}"));
+                            lost.push(told!("{why:#}", why));
                             continue;
                         }
                     };
@@ -1496,7 +1497,7 @@ impl Studio {
                     let i = s.tracks.len() - 1;
                     if s.lay_passes(i, &shots)?.is_empty() {
                         s.tracks.pop();
-                        lost.push(format!("Nothing usable in {}", e.file.display()));
+                        lost.push(told!("Nothing usable in {file}", file = e.file.display()));
                         continue;
                     }
                     found += 1;
@@ -1504,8 +1505,8 @@ impl Studio {
             }
             ensure!(
                 found + known > 0,
-                "No take could be read: {}",
-                lost.join(", ")
+                "No take could be read: {lost}",
+                lost = lost.join(", ")
             );
             Ok(())
         });
@@ -1520,18 +1521,14 @@ impl Studio {
                 .push((self.key, journal::Open::adopt(path, j)?));
         }
         if found == 0 {
-            self.status = "The project has these takes already".into();
+            self.status = say("The project has these takes already").into();
             return Ok(());
         }
-        self.status = format!(
-            "{} recovered onto {}   •   Ctrl+Z to undo",
-            arrange::count(found, "take"),
-            if found == 1 {
-                "a new track"
-            } else {
-                "new tracks"
-            }
-        );
+        self.status = counted!(
+            found,
+            "{n} take recovered onto a new track   •   Ctrl+Z to undo",
+            "{n} takes recovered onto new tracks   •   Ctrl+Z to undo"
+        ).into();
         Ok(())
     }
 }

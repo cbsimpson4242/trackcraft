@@ -144,7 +144,7 @@ impl Book {
             ensure!(path.metadata()?.len() < MAX_BOOK, "File too large");
             Ok(serde_json::from_slice(&fs::read(path)?)?)
         };
-        read().with_context(|| format!("Library notes unreadable: {}", path.display()))
+        read().with_context(|| told!("Library notes unreadable: {path}", path = path.display()))
     }
     pub fn save(&self, path: &Path) -> Result<()> {
         fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
@@ -189,7 +189,7 @@ impl Book {
             other: Map::new(),
         });
         self.collections
-            .sort_by_cached_key(|c| (c.name.to_lowercase(), c.name.clone()));
+            .sort_by_cached_key(|c| (lang::order(&c.name), c.name.clone()));
         Ok(())
     }
     /// A file has another name now.

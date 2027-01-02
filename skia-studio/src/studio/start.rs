@@ -146,10 +146,10 @@ impl Start {
     pub fn trouble(&self) -> Option<String> {
         let list = self.index.as_ref()?.list();
         if list.full {
-            return Some("There are more projects than the list holds".into());
+            return Some(say("There are more projects than the list holds").into());
         }
         let (path, why) = list.trouble.first()?;
-        Some(format!("{} was not read: {why}", path.display()))
+        Some(told!("{path} was not read: {why}", path = path.display(), why))
     }
 }
 
@@ -157,8 +157,8 @@ impl Start {
 pub fn length(frames: u64) -> String {
     let s = frames.div_ceil(RATE as u64);
     match s / 3600 {
-        0 => format!("{}:{:02}", s / 60, s % 60),
-        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
+        0 => told!("{number}:{what:02}", number = s / 60, what = s % 60),
+        h => told!("{h}:{what:02}:{with:02}", h, what = s / 60 % 60, with = s % 60),
     }
 }
 
@@ -200,7 +200,7 @@ impl Studio {
     fn start_leave(&mut self) -> Result<()> {
         let back = self.front.back.take().unwrap_or(Tab::Devices);
         self.action(Action::Tab(back))?;
-        self.status = format!("{}   •   Space to play", self.title);
+        self.status = said!("{title}   •   Space to play", title = self.title);
         Ok(())
     }
     /// The page is drawn, and not the list of files that it may ask for.
@@ -440,13 +440,13 @@ impl Studio {
         let s = &self.front;
         self.status = match s.at {
             Some(At::Row(n)) => match s.rows.get(n) {
-                Some(f) if f.gone => format!("{} is not there", f.path.display()),
-                Some(f) if f.seen.is_none() => format!("{}: {}", f.name(), f.trouble),
-                Some(f) => format!("{}   •   {}", f.path.display(), bytes(f.stamp.1)),
+                Some(f) if f.gone => said!("{path} is not there", path = f.path.display()),
+                Some(f) if f.seen.is_none() => said!("{what}: {trouble}", what = f.name(), trouble = f.trouble),
+                Some(f) => said!("{path}   •   {bytes}", path = f.path.display(), bytes = bytes(f.stamp.1)),
                 None => return,
             },
             Some(At::Copy(n)) => match s.copies.get(n) {
-                Some(c) => format!("{}   •   {}", c.path.display(), bytes(c.bytes)),
+                Some(c) => said!("{path}   •   {bytes}", path = c.path.display(), bytes = bytes(c.bytes)),
                 None => return,
             },
             _ => INTRO.into(),
@@ -550,7 +550,7 @@ impl Studio {
                 ensure!(n > 0, "Nothing was removed from the list");
                 self.keep_settings();
                 self.start_fill();
-                self.status = format!("{} in the list again", arrange::count(n, "project"));
+                self.status = said!("{what} in the list again", what = arrange::count(n, "project"));
             }
             Key::Find => return self.start_find(),
             Key::Folder => return self.start_folder(),
@@ -576,7 +576,7 @@ impl Studio {
             }
             Key::Again => {
                 self.start_look();
-                self.status = "Looking for projects".into();
+                self.status = say("Looking for projects").into();
             }
             Key::AddFolder => return self.start_ask_folder(),
             Key::Templates => return self.open_stock(),
@@ -636,8 +636,8 @@ impl Studio {
         let on = !s.pinned.contains(&path);
         ensure!(
             !on || s.pinned.len() < PINNED,
-            "Up to {PINNED} projects can be pinned"
-        );
+            "Up to {PINNED} projects can be pinned",
+            PINNED);
         match on {
             true => s.pinned.push(path.clone()),
             false => s.pinned.retain(|p| *p != path),
@@ -645,8 +645,8 @@ impl Studio {
         self.keep_settings();
         self.start_fill();
         self.status = match on {
-            true => format!("{} stays at the top of the list", stem(&path)),
-            false => format!("{} is no longer pinned", stem(&path)),
+            true => said!("{stem} stays at the top of the list", stem = stem(&path)),
+            false => said!("{stem} is no longer pinned", stem = stem(&path)),
         };
         Ok(())
     }
@@ -663,7 +663,7 @@ impl Studio {
         }
         self.keep_settings();
         self.start_fill();
-        self.status = format!("{} is off the list. The file stays", stem(&path));
+        self.status = said!("{stem} is off the list. The file stays", stem = stem(&path));
         Ok(())
     }
     fn start_folder(&mut self) -> Result<()> {
@@ -676,7 +676,7 @@ impl Studio {
             return self.browse(dir);
         };
         // A folder and nothing else is given to another program.
-        ensure!(dir.is_dir(), "{} is not there", dir.display());
+        ensure!(dir.is_dir(), "{dir} is not there", dir = dir.display());
         let started = std::process::Command::new(&opener)
             .arg(&dir)
             .stdin(std::process::Stdio::null())
@@ -686,7 +686,7 @@ impl Studio {
         match started {
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
-                self.status = format!("Opened {}", dir.display());
+                self.status = said!("Opened {dir}", dir = dir.display());
                 Ok(())
             }
             Err(_) => self.browse(dir),
@@ -699,7 +699,7 @@ impl Studio {
     /// folders is offered first, then the user points at it.
     fn start_find(&mut self) -> Result<()> {
         let f = self.start_row().context("Choose a project first")?.clone();
-        ensure!(!f.path.is_file(), "{} is where it was", f.name());
+        ensure!(!f.path.is_file(), "{what} is where it was", what = f.name());
         let name = f.path.file_name();
         let index = self.front.index.as_ref();
         let all = index.map(|i| i.list()).unwrap_or_default();
@@ -712,10 +712,10 @@ impl Studio {
         match all.all.iter().find(same) {
             Some(o) => {
                 self.ask(Ask {
-                    title: format!("Is this {}?", f.name()),
+                    title: told!("Is this {what}?", what = f.name()),
                     lines: vec![
-                        format!("It is not in {} any more.", f.folder().display()),
-                        format!("One of the same name is in {}.", o.folder().display()),
+                        told!("It is not in {folder} any more.", folder = f.folder().display()),
+                        told!("One of the same name is in {folder}.", folder = o.folder().display()),
                     ],
                     matter: Matter::Moved(f.path.clone(), o.path.clone()),
                     choices: vec!["Yes, use it", "Choose another file", "Cancel"],
@@ -730,7 +730,7 @@ impl Studio {
     fn start_point(&mut self, was: PathBuf) -> Result<()> {
         self.files_find(nearest(&was), Some(was.clone()))?;
         self.panel.focus = Some(4);
-        self.status = format!("Where is {} now? Choose its file", stem(&was));
+        self.status = said!("Where is {stem} now? Choose its file", stem = stem(&was));
         Ok(())
     }
     pub(super) fn moved_answer(&mut self, was: PathBuf, to: PathBuf, n: usize) -> Result<()> {
@@ -738,7 +738,7 @@ impl Studio {
             0 => self.start_moved(&was, &to),
             1 => self.start_point(was),
             _ => {
-                self.status = "Cancelled".into();
+                self.status = say("Cancelled").into();
                 Ok(())
             }
         }
@@ -751,7 +751,7 @@ impl Studio {
             "Choose a project file. Its name ends with .tcs"
         );
         let to = fs::canonicalize(to)?;
-        session::catalog::glance(&to).with_context(|| format!("{} is no project", stem(&to)))?;
+        session::catalog::glance(&to).with_context(|| told!("{stem} is no project", stem = stem(&to)))?;
         let s = &mut self.shelf.settings;
         for list in [&mut s.recent, &mut s.pinned] {
             let there = list.contains(&to);
@@ -770,7 +770,7 @@ impl Studio {
         self.front.open = true;
         self.front.seek = Some(to.clone());
         self.start_changed();
-        self.status = format!("{} is in {} now", stem(&to), nearest(&to).display());
+        self.status = said!("{stem} is in {nearest} now", stem = stem(&to), nearest = nearest(&to).display());
         Ok(())
     }
 
@@ -779,8 +779,8 @@ impl Studio {
     pub(super) fn start_ask_folder(&mut self) -> Result<()> {
         ensure!(
             self.start_folders().len() < MAX_FOLDERS,
-            "Up to {MAX_FOLDERS} folders can be looked through"
-        );
+            "Up to {MAX_FOLDERS} folders can be looked through",
+            MAX_FOLDERS);
         let note = "A whole path. Projects in it and in its folders are listed";
         self.enter(
             What::ProjectFolder,
@@ -792,7 +792,7 @@ impl Studio {
     }
     pub(super) fn start_add_folder(&mut self, text: &str) -> Result<()> {
         let path = Self::folder_of(text)?;
-        ensure!(path.is_dir(), "There is no folder {}", path.display());
+        ensure!(path.is_dir(), "There is no folder {path}", path = path.display());
         let path = fs::canonicalize(path)?;
         let mut all = self.start_folders();
         ensure!(
@@ -803,7 +803,7 @@ impl Studio {
         self.shelf.settings.folders = Some(all);
         self.keep_settings();
         self.start_changed();
-        self.status = format!("Projects in {} are listed", path.display());
+        self.status = said!("Projects in {path} are listed", path = path.display());
         Ok(())
     }
     /// Stop looking through the folder that was added last.
@@ -813,9 +813,9 @@ impl Studio {
         self.shelf.settings.folders = Some(all);
         self.keep_settings();
         self.start_changed();
-        self.status = format!(
-            "{} is no longer looked through. Its files stay",
-            last.display()
+        self.status = said!(
+            "{last} is no longer looked through. Its files stay",
+            last = last.display()
         );
         Ok(())
     }

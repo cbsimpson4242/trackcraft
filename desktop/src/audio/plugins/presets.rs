@@ -252,7 +252,7 @@ pub(super) fn clap_load(load: *const Load, plugin: *const c_void, p: &Preset) ->
     };
     let (place, key) = (&place, &key);
     let done = unsafe { ((*load).from_location)(plugin, kind, pointer(place), pointer(key)) };
-    ensure!(done != 0, "The plugin could not load {}", p.name);
+    ensure!(done != 0, "The plugin could not load {name}", name = p.name);
     Ok(())
 }
 
@@ -359,7 +359,7 @@ unsafe extern "C" fn begin(r: *const Receiver, name: Text, key: Text) -> u8 {
     let mut name = helper::text(name);
     if name.is_empty() {
         let stem = found.file.as_ref().and_then(|p| p.file_stem());
-        name = stem.map_or("Preset".into(), |s| s.to_string_lossy().into());
+        name = stem.map_or(crate::lang::say("Preset").into(), |s| s.to_string_lossy().into());
     }
     found.list.push((Preset { name, from }, vec![]));
     (found.list.len() < MOST).into()

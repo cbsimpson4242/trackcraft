@@ -40,8 +40,8 @@ impl Studio {
         let usual = style.accents.usual(meter);
         let accent = style.accents.get(meter, beat);
         let level = match style.level {
-            0 => "0 dB".to_string(),
-            n => format!("{n:+} dB"),
+            0 => say("0 dB").to_string(),
+            n => told!("{n:+} dB", n),
         };
         let range = (LEVELS.1 - LEVELS.0) as f32;
         vec![
@@ -61,13 +61,13 @@ impl Studio {
                 ACCENTS,
                 "Beats in a bar",
                 match self.phones.bar.meter {
-                    None => format!("{meter}, as here"),
+                    None => told!("{meter}, as here", meter),
                     Some(_) => meter.to_string(),
                 },
                 false,
             ),
             tool(ACCENTS, "Whole bar", style.accents.text(meter), !usual),
-            tool(ACCENTS, "Beat", format!("{} of {meter}", beat + 1), false),
+            tool(ACCENTS, "Beat", told!("{beat} of {meter}", beat = beat + 1, meter), false),
             tool(
                 ACCENTS,
                 "Its accent",
@@ -88,9 +88,9 @@ impl Studio {
                     meter: Some(next as usize + 1),
                     beat: 0,
                 };
-                self.status = format!(
-                    "Accents of bars with {} beats   •   They count wherever a song has that meter",
-                    next + 1
+                self.status = said!(
+                    "Accents of bars with {next} beats   •   They count wherever a song has that meter",
+                    next = next + 1
                 );
                 Ok(())
             }
@@ -106,11 +106,12 @@ impl Studio {
                 let now = self.phones.style.accents.get(meter, beat);
                 let next = settings::turn(&Accent::ALL, now, d);
                 self.click_change(|s| s.accents.set(meter, beat, next))?;
-                self.status = format!(
-                    "Beat {} of {meter}: {}   •   {}",
-                    beat + 1,
-                    next.name(),
-                    self.phones.style.accents.text(meter)
+                self.status = said!(
+                    "Beat {beat} of {meter}: {next}   •   {text}",
+                    beat = beat + 1,
+                    meter,
+                    next = next.name(),
+                    text = self.phones.style.accents.text(meter)
                 );
                 Ok(())
             }
@@ -128,7 +129,7 @@ impl Studio {
     pub(super) fn click_sound(&mut self, d: i32) -> Result<()> {
         let next = settings::turn(&Sound::ALL, self.phones.style.sound, d);
         self.click_change(|s| s.sound = next)?;
-        self.status = format!("Metronome: {}", next.name());
+        self.status = said!("Metronome: {next}", next = next.name());
         Ok(())
     }
     pub(super) fn click_first(&mut self, d: i32) -> Result<()> {
@@ -137,21 +138,21 @@ impl Studio {
         let next = settings::turn(&all, self.phones.style.first, d);
         self.click_change(|s| s.first = next)?;
         self.status = match next {
-            None => "The first beat has the sound of the others, but higher".into(),
-            Some(sound) => format!("First beat: {}", sound.name()),
+            None => say("The first beat has the sound of the others, but higher").into(),
+            Some(sound) => said!("First beat: {sound}", sound = sound.name()),
         };
         Ok(())
     }
     pub(super) fn click_louder(&mut self, d: i32) -> Result<()> {
         self.click_change(|s| s.level += d)?;
-        self.status = format!("Metronome at {:+} dB", self.phones.style.level);
+        self.status = said!("Metronome at {level:+} dB", level = self.phones.style.level);
         Ok(())
     }
     /// The accents of the bar on the page as they are for everybody at first.
     pub(super) fn click_usual(&mut self) -> Result<()> {
         let meter = self.click_meter();
         self.click_change(|s| s.accents.reset(meter))?;
-        self.status = format!("Bars of {meter}: the first beat stands out, as usual");
+        self.status = said!("Bars of {meter}: the first beat stands out, as usual", meter);
         Ok(())
     }
     /// Type a whole bar.
@@ -159,7 +160,7 @@ impl Studio {
         let meter = self.click_meter();
         self.enter(
             entry::What::Accents(meter),
-            &format!("Accents of a bar with {meter} beats"),
+            &told!("Accents of a bar with {meter} beats", meter),
             self.phones.style.accents.text(meter),
             "1 first sound, + strong, . plain, - silent. Leave it empty for the usual ones",
         );
@@ -173,7 +174,7 @@ impl Studio {
         let mut accents = self.phones.style.accents;
         accents.read(meter, text)?;
         self.click_change(|s| s.accents = accents)?;
-        self.status = format!("Bars of {meter}: {}", accents.text(meter));
+        self.status = said!("Bars of {meter}: {text}", meter, text = accents.text(meter));
         Ok(())
     }
     pub(super) fn click_export_refusal(&self) -> Option<&'static str> {

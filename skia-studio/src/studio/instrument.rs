@@ -294,8 +294,8 @@ fn used(dir: &Path, slot: usize) -> bool {
 fn store(dir: &Path, slot: usize, patch: &Patch, bank: &Bank) -> Result<()> {
     ensure!(
         !used(dir, slot),
-        "Slot {} is in use. Choose another",
-        slot + 1
+        "Slot {slot} is in use. Choose another",
+        slot = slot + 1
     );
     std::fs::create_dir_all(dir)?;
     let [plain, project] = slot_paths(dir, slot);
@@ -310,7 +310,7 @@ fn store(dir: &Path, slot: usize, patch: &Patch, bank: &Bank) -> Result<()> {
     let mut seq = Sequence::new(300, 1);
     seq.play_with(patch.clone());
     let mut s = Session::default();
-    let t = session::sequence::instrument_track("Sound".into(), seq, 0, bank.clone())?;
+    let t = session::sequence::instrument_track(say("Sound").into(), seq, 0, bank.clone())?;
     s.tracks.push(t);
     s.save(&project, false)
 }
@@ -328,7 +328,7 @@ pub(in crate::studio) fn recall(dir: &Path, slot: usize) -> Result<(Patch, Bank)
 pub(in crate::studio) fn recall_plain(dir: &Path, slot: usize) -> Result<Patch> {
     use std::io::Read;
     let [plain, _] = slot_paths(dir, slot);
-    ensure!(plain.is_file(), "Slot {} is empty", slot + 1);
+    ensure!(plain.is_file(), "Slot {slot} is empty", slot = slot + 1);
     let mut data = vec![];
     // Bounded, as the file may have been replaced since it was saved.
     std::fs::File::open(plain)?
@@ -343,11 +343,9 @@ fn audio_file(p: &Path) -> bool {
     let ext = ext.to_ascii_lowercase();
     ["wav", "flac", "mp3", "ogg", "opus", "aif", "aiff", "m4a"].contains(&ext.as_str())
 }
-fn plural(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
-}
+use lang::count as plural;
 fn seconds(frames: u64) -> String {
-    format!("{:.3} s", frames as f64 / RATE as f64)
+    told!("{what:.3} s", what = frames as f64 / RATE as f64)
 }
 /// Put loaded sounds in place of an empty zone list, or next to the others.
 fn add_zones(
@@ -358,8 +356,8 @@ fn add_zones(
 ) -> Result<()> {
     ensure!(
         patch.zones.len() + loaded.len() <= MAX_ZONES,
-        "A sampler holds up to {MAX_ZONES} zones"
-    );
+        "A sampler holds up to {MAX_ZONES} zones",
+        MAX_ZONES);
     let mut fresh = sampler::lay_out(&loaded);
     if all {
         patch.zones.clear();
@@ -430,7 +428,7 @@ impl Studio {
         self.midi.expression = false;
         (self.midi.inst.open, self.midi.inst.rack) = (true, false);
         self.status =
-            "Instrument   •   Page changes section   •   Ctrl makes small steps   •   F4 closes"
+            say("Instrument   •   Page changes section   •   Ctrl makes small steps   •   F4 closes")
                 .into();
         Ok(())
     }
@@ -515,10 +513,9 @@ impl Studio {
                     }
                     if id == "stack.voices" {
                         let (notes, each) = room(p);
-                        let plural = if notes == 1 { "note" } else { "notes" };
                         let text = match self.played_outside() {
-                            true => "Hardware".into(),
-                            false => format!("{notes} {plural} x {each}"),
+                            true => say("Hardware").into(),
+                            false => counted!(notes, "{n} note x {each}", "{n} notes x {each}", each),
                         };
                         out.push(tool("Voice stack", "Most voices", text, each > 1));
                     }
@@ -548,13 +545,13 @@ impl Studio {
                 out.push(tool(
                     "Pad",
                     "Bank",
-                    format!("{} of {}", s.pad / BANK + 1, PADS / BANK),
+                    told!("{what} of {with}", what = s.pad / BANK + 1, with = PADS / BANK),
                     false,
                 ));
                 out.push(tool(
                     "Pad",
                     "Pad",
-                    format!("{} {}", s.pad + 1, show_key(key.min(127) as u8)),
+                    told!("{pad} {show_key}", pad = s.pad + 1, show_key = show_key(key.min(127) as u8)),
                     false,
                 ));
                 let name = sampler::pad_sound_name(sound);
@@ -565,7 +562,7 @@ impl Studio {
                     if p.at(at(9)) > 0. {
                         show(9)
                     } else {
-                        "None".into()
+                        say("None").into()
                     },
                     changed(9),
                 ));
@@ -586,7 +583,7 @@ impl Studio {
                     let value = if live { show(place) } else { String::new() };
                     // Where the knobs of a drum voice usually stand differs.
                     let turned = live && !model && changed(place);
-                    out.push(tool(card, name, value, turned));
+                    out.push(tool(card, *name, value, turned));
                 }
                 for (i, name) in [
                     (7, "Gain"),
@@ -616,7 +613,7 @@ impl Studio {
                 out.push(tool(
                     "Keys",
                     "Zone",
-                    of(&|_| format!("{} of {count}", s.zone + 1)),
+                    of(&|_| told!("{zone} of {count}", zone = s.zone + 1, count)),
                     false,
                 ));
                 out.push(tool("Keys", "Lowest key", of(&|z| show_key(z.low)), false));
@@ -631,8 +628,8 @@ impl Studio {
                     "Keys",
                     "Fine tune",
                     of(&|z| match z.cents {
-                        0 => "0 ct".into(),
-                        n => format!("{n:+} ct"),
+                        0 => say("0 ct").into(),
+                        n => told!("{n:+} ct", n),
                     }),
                     z.is_some_and(|z| z.cents != 0),
                 ));
@@ -641,9 +638,9 @@ impl Studio {
                     "Takes turns",
                     of(&|z| {
                         if z.turn == 0 {
-                            "Always".into()
+                            say("Always").into()
                         } else {
-                            format!("Turn {}", z.turn)
+                            told!("Turn {turn}", turn = z.turn)
                         }
                     }),
                     z.is_some_and(|z| z.turn > 0),
@@ -663,7 +660,7 @@ impl Studio {
                 out.push(tool(
                     "Range",
                     "Gain",
-                    of(&|z| format!("{:.1} dB", z.gain)),
+                    of(&|z| told!("{gain:.1} dB", gain = z.gain)),
                     z.is_some_and(|z| z.gain != 0.),
                 ));
                 out.push(tool(
@@ -671,9 +668,9 @@ impl Studio {
                     "Pan",
                     of(&|z| {
                         if z.pan == 0. {
-                            "Centre".into()
+                            say("Centre").into()
                         } else {
-                            format!("{:+.0}%", z.pan * 100.)
+                            told!("{pan:+.0}%", pan = z.pan * 100.)
                         }
                     }),
                     z.is_some_and(|z| z.pan != 0.),
@@ -699,7 +696,7 @@ impl Studio {
                     "Loop",
                     "Crossfade",
                     if turn.is_some() {
-                        of(&|z| format!("{} ms", z.fade / 48))
+                        of(&|z| told!("{fade} ms", fade = z.fade / 48))
                     } else {
                         "-".into()
                     },
@@ -722,7 +719,7 @@ impl Studio {
                 let from = self.first_sound(all.len());
                 let count = all.len().saturating_sub(from).min(SOUNDS);
                 if all.len() > SOUNDS {
-                    let shown = format!("{} to {}", from + 1, from + count);
+                    let shown = told!("{from} to {from2}", from = from + 1, from2 = from + count);
                     out.push(tool("Instrument", "Sounds", shown, from > 0));
                 }
                 for (i, f) in all[from..][..count].iter().enumerate() {
@@ -732,7 +729,7 @@ impl Studio {
                         4..=9 => "More sounds",
                         _ => "Even more sounds",
                     };
-                    out.push(tool(card, &f.name, if on { "Loaded" } else { "Load" }, on));
+                    out.push(tool(card, f.name.clone(), if on { "Loaded" } else { "Load" }, on));
                 }
                 let slot = self.midi.inst.slot % SLOTS;
                 let taken = match self.slots_on() {
@@ -816,7 +813,7 @@ impl Studio {
         let (mut seq, mut bank) = (before.clone(), own.clone());
         change(&mut seq, &mut bank)?;
         if seq == before && bank.len() == own.len() {
-            self.status = "Nothing to change".into();
+            self.status = say("Nothing to change").into();
             return Ok(());
         }
         self.midi_apply(status, |s, i| {
@@ -910,7 +907,7 @@ impl Studio {
         let mine = kind
             .filter(|_| old.is_none())
             .and_then(|k| self.fresh_voice(k));
-        let name = kind.map_or(format!("{instrument:?}"), |k| k.name().into());
+        let name = kind.map_or(lang::choice(&instrument), |k| say(k.name()).into());
         self.inst_edit(&name, |seq, bank| {
             seq.instrument = instrument;
             seq.patch = None;
@@ -923,7 +920,7 @@ impl Studio {
             }
             let mut patch = factory(kind).swap_remove(0);
             if let Some((media, s)) = old {
-                let mut zone = Zone::new("Sample".into(), 0, media.frames, s.root);
+                let mut zone = Zone::new(say("Sample").into(), 0, media.frames, s.root);
                 zone.once = false;
                 patch.zones.push(zone);
                 bank.push(media);
@@ -932,11 +929,11 @@ impl Studio {
             Ok(())
         })?;
         self.status = match kind {
-            None => format!("{name}   •   Notes stay as they are"),
+            None => said!("{name}   •   Notes stay as they are", name),
             Some(Kind::Sampler) if self.sampler_empty() => {
-                "Multi sampler   •   Shift+F4, then drop samples or a folder".into()
+                say("Multi sampler   •   Shift+F4, then drop samples or a folder").into()
             }
-            Some(_) => format!("{name}   •   Shift+F4 edits its sound"),
+            Some(_) => said!("{name}   •   Shift+F4 edits its sound", name),
         };
         Ok(())
     }
@@ -961,7 +958,7 @@ impl Studio {
     }
     fn inst_load(&mut self, mut f: Patch) -> Result<()> {
         self.midi.inst.last = None;
-        let status = format!("{} loaded", f.name);
+        let status = told!("{name} loaded", name = f.name);
         self.patch_edit(&status, |p, _| {
             f.zones = std::mem::take(&mut p.zones);
             *p = f;
@@ -1031,9 +1028,11 @@ impl Studio {
                         return Ok(());
                     }
                     let (notes, each) = room(s.patch);
-                    self.status = format!(
-                        "{notes} at once with {each} voices each   •   There are {MAX_VOICES} voices, and a stack counts in full"
-                    );
+                    self.status = said!(
+                        "{notes} at once with {each} voices each   •   There are {MAX_VOICES} voices, and a stack counts in full",
+                        notes,
+                        each,
+                        MAX_VOICES);
                     return Ok(());
                 };
                 self.inst_param(i, k, d, fine)
@@ -1076,7 +1075,7 @@ impl Studio {
             "Stop recording first"
         );
         if let Some(why) = self.unfold_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.finish_write();
         let base = self.now.clone();
@@ -1091,18 +1090,18 @@ impl Studio {
         self.commit(base);
         self.rebuild()?;
         self.action(Action::Tab(Tab::Tools(11)))?;
-        let mut said = String::from("The instrument is a patch now • Ctrl+Z to undo");
+        let mut said = String::from(say("The instrument is a patch now • Ctrl+Z to undo"));
         if told.fewer {
-            said.push_str(" • It has 32 voices at most");
+            said.push_str(say(" • It has 32 voices at most"));
         }
         if told.together > 0 {
-            said.push_str(" • What moved single notes moves all of them alike now");
+            said.push_str(say(" • What moved single notes moves all of them alike now"));
         }
         if told.left > 0 {
             let what = plural(told.left, "movement");
-            said.push_str(&format!(" • {what} found no setting in the patch"));
+            said.push_str(&told!(" • {what} found no setting in the patch", what));
         }
-        self.status = said;
+        self.status = said.into();
         Ok(())
     }
     /// The parameter behind a control of these pages.
@@ -1176,14 +1175,14 @@ impl Studio {
             if p.kind == Kind::Drum && ["hit.model", "hit.later", "hit.latest"].contains(&&*id) {
                 // Another drum comes with its knobs where they usually stand.
                 p.dress_alone(cycle(p.alone() - 1, NAMES.len() - 1, d) + 1);
-                said = format!("Sound   •   {}", NAMES[p.alone()]);
+                said = told!("Sound   •   {what}", what = NAMES[p.alone()]);
                 return Ok(());
             }
             p.put(k, next);
-            said = format!("{}   •   {}", param.name, param.show(p.at(k)));
+            said = told!("{name}   •   {show}", name = param.name, show = param.show(p.at(k)));
             Ok(())
         })?;
-        self.status = said;
+        self.status = said.into();
         Ok(())
     }
     fn inst_pads(&mut self, i: usize, d: i32, fine: bool, pad: usize) -> Result<()> {
@@ -1208,7 +1207,7 @@ impl Studio {
                 })?;
                 let s = self.inst().context("Control changed")?;
                 let name = sampler::pad_sound_name(sampler::pad_sound(s.patch, pad));
-                self.status = format!("Sound   •   {name}");
+                self.status = said!("Sound   •   {name}", name);
                 self.inst_listen();
                 Ok(())
             }
@@ -1265,12 +1264,12 @@ impl Studio {
             self.status = match s.page {
                 Page::Pads | Page::Mixer => {
                     let key = show_key((s.patch.base() as usize + s.pad).min(127) as u8);
-                    let name = s.patch.pad_name(s.pad).unwrap_or("Empty".into());
-                    format!("Pad {}   •   {key}   •   {name}", s.pad + 1)
+                    let name = s.patch.pad_name(s.pad).unwrap_or(say("Empty").into());
+                    said!("Pad {pad}   •   {key}   •   {name}", pad = s.pad + 1, key, name)
                 }
                 _ => match s.patch.zones.get(s.zone) {
-                    Some(z) => format!("Zone {}   •   {}", s.zone + 1, z.name),
-                    None => String::new(),
+                    Some(z) => said!("Zone {zone}   •   {name}", zone = s.zone + 1, name = z.name),
+                    None => Said::default(),
                 },
             };
         }
@@ -1379,7 +1378,7 @@ impl Studio {
         let slot = self.midi.inst.slot % SLOTS;
         if i == 2 {
             let mut plain = Patch::new(patch.kind);
-            plain.name = "Defaults".into();
+            plain.name = say("Defaults").into();
             return self.inst_load(plain);
         }
         // With more sounds than the page has room for, one control turns it.
@@ -1388,7 +1387,7 @@ impl Studio {
             let first = self.first_sound(all.len()) / SOUNDS;
             let next = cycle(first, all.len().div_ceil(SOUNDS), d);
             self.midi.inst.sounds = next;
-            self.status = format!("Sounds from {}", next * SOUNDS + 1);
+            self.status = said!("Sounds from {what}", what = next * SOUNDS + 1);
             return Ok(());
         }
         let i = i - 4 - turns;
@@ -1403,7 +1402,7 @@ impl Studio {
             5 if patch.kind == Kind::Sampler => return self.sampler_program(d),
             1 if self.slots_on() => {
                 let name = match patch.name.as_str() {
-                    "" => patch.kind.name().to_string(),
+                    "" => say(patch.kind.name()).to_string(),
                     name => name.into(),
                 };
                 let content = slots::of_voice(patch, self.own_sequence()?.1);
@@ -1413,19 +1412,19 @@ impl Studio {
                 let (seq, bank) = self.own_sequence()?;
                 let own = seq.patch.context("Choose an instrument")?;
                 store(dir, slot, &own, &bank)?;
-                self.status = "Saved in ~/Music/TrackCraft/Skia/Instruments".into();
+                self.status = say("Saved in ~/Music/TrackCraft/Skia/Instruments").into();
             }
             2 => {
                 let (mut patch, own) = match self.slots_on() {
                     true => match self.slot_load(Shelf::Instrument, slot)?.voice {
                         Some(Voice::Collected(p, bank)) => (*p, bank),
-                        _ => anyhow::bail!("Slot {} holds no instrument", slot + 1),
+                        _ => bail!("Slot {slot} holds no instrument", slot = slot + 1),
                     },
                     false => recall(dir, slot)?,
                 };
                 self.midi.inst.last = None;
                 if patch.name.is_empty() {
-                    patch.name = format!("Slot {}", slot + 1);
+                    patch.name = told!("Slot {slot}", slot = slot + 1);
                 }
                 self.inst_edit("Sound loaded", |seq, bank| {
                     seq.play_with(patch);
@@ -1458,11 +1457,11 @@ impl Studio {
         self.browse(start)?;
         (self.midi.inst.wants, self.midi.inst.page) = (Some(target), page);
         self.status = match target {
-            Target::Pad(i) => format!("Choose a sample for pad {}", i + 1),
-            Target::Zones => "Choose a sample to add".into(),
-            Target::Folder => "Choose any sample. Its whole folder is loaded".into(),
-            Target::Join(_) => "Choose a sample to play in turn with what is there".into(),
-            Target::Sound | Target::Track => "Choose a file with several samples".into(),
+            Target::Pad(i) => said!("Choose a sample for pad {number}", number = i + 1),
+            Target::Zones => say("Choose a sample to add").into(),
+            Target::Folder => say("Choose any sample. Its whole folder is loaded").into(),
+            Target::Join(_) => say("Choose a sample to play in turn with what is there").into(),
+            Target::Sound | Target::Track => say("Choose a file with several samples").into(),
         };
         Ok(())
     }
@@ -1526,7 +1525,7 @@ impl Studio {
             self.tab = Tab::Tools(3);
         }
         self.midi.inst.open |= target != Target::Track;
-        self.status = "Loading samples…".into();
+        self.status = say("Loading samples…").into();
         Ok(true)
     }
     pub(in crate::studio) fn inst_kind(&self) -> Option<Kind> {
@@ -1570,12 +1569,12 @@ impl Studio {
             return Ok(());
         };
         let done = job.worker.join();
-        let done = done.map_err(|_| anyhow::anyhow!("Sample loader stopped"));
+        let done = done.map_err(|_| anyhow!("Sample loader stopped"));
         let (loaded, failed) = match done.and_then(|d| d) {
             Ok(sampler::Done::Samples(loaded, failed)) => (loaded, failed),
             Ok(sampler::Done::Saved(path)) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                self.status = format!("Saved   •   ~/Music/TrackCraft/Skia/Instruments/{name}");
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.status = said!("Saved   •   ~/Music/TrackCraft/Skia/Instruments/{name}", name);
                 return Ok(());
             }
             Ok(sampler::Done::Pitches(offer)) => return self.pitches_heard(offer),
@@ -1628,7 +1627,7 @@ impl Studio {
                     Ok(())
                 })?;
                 self.midi.inst.pad = pad;
-                self.status = format!("Sample on pad {}", pad + 1);
+                self.status = said!("Sample on pad {pad}", pad = pad + 1);
             }
             Target::Join(to) => self.variants_take(to, loaded)?,
             target => {
@@ -1638,19 +1637,19 @@ impl Studio {
                     ([p], 1) => {
                         let (root, _) = p.root();
                         let sure = p.certainty * 100.;
-                        format!("   •   Pitch {}, {sure:.0}% sure", key_name(root))
+                        told!("   •   Pitch {key_name}, {sure:.0}% sure", key_name = key_name(root), sure)
                     }
                     ([], _) => String::new(),
-                    (all, _) => format!("   •   Pitch found in {}", all.len()),
+                    (all, _) => told!("   •   Pitch found in {all}", all = all.len()),
                 };
                 self.patch_edit("", |p, bank| add_zones(p, bank, loaded, all))?;
                 let zones = self.inst().map_or(0, |s| s.patch.zones.len());
                 self.midi.inst.zone = zones.saturating_sub(count);
-                self.status = format!("{} added{heard}", plural(count, "sample"));
+                self.status = said!("{plural} added{heard}", plural = plural(count, "sample"), heard);
             }
         }
         if failed > 0 {
-            self.status += &format!("   •   {} could not be read", plural(failed, "file"));
+            self.status += &told!("   •   {plural} could not be read", plural = plural(failed, "file"));
         }
         Ok(())
     }
@@ -1667,17 +1666,17 @@ impl Studio {
         let mut patch = factory(Kind::Sampler).swap_remove(0);
         patch.zones = vec![Zone::new(short(&name), 0, media.frames, 60)];
         seq.play_with(patch);
-        let name = short_name(&format!("Sampler {name}"));
+        let name = short_name(&told!("Sampler {name}", name));
         let t = session::sequence::instrument_track(name, seq, 0, vec![media])?;
         self.add_track(t)?;
         self.midi.last = None;
-        self.status = "Sampler added. C4 plays the clip at its original pitch".into();
+        self.status = say("Sampler added. C4 plays the clip at its original pitch").into();
         Ok(())
     }
 }
 fn short(name: &str) -> String {
     if name.is_empty() {
-        return "Own".into();
+        return say("Own").into();
     }
     name.chars().take(15).collect()
 }

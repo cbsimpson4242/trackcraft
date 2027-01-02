@@ -14,7 +14,7 @@ pub(super) const SCALE: &[Spec] = &[
     choice("Root", &KEYS),
     choice("Scale", &SCALE_NAMES),
     choice("Other notes", &["Nearest", "Up", "Down", "Remove"]),
-    choice("Key from", FROM),
+    choice(crate::lang::twice::TONALITY_FROM, FROM),
     pitch("Key notes", 28, 0),
     choice("Keep", &["Notes in key", "Other notes"]),
 ];
@@ -26,7 +26,7 @@ pub(super) const RANDOM: &[Spec] = &[
     choice("Scale", &SCALE_NAMES),
     percent("Chance", (0, 100), 100),
     spec("Seed", (0, 999), 0, 1, Show::Number),
-    choice("Key from", FROM),
+    choice(crate::lang::twice::TONALITY_FROM, FROM),
     spec("Velocity", (0, 126), 0, 2, Show::Number),
     choice("Velocity way", WAYS),
     percent("Velocity chance", (0, 100), 100),

@@ -219,10 +219,10 @@ impl Library {
                 continue;
             }
             let text = match meta.len() as usize > lang::MAX_FILE || !meta.is_file() {
-                _ if over => Err(format!("Up to {FILES} scripts are read, in order of name")),
-                true => Err("The file is too large for a script".into()),
+                _ if over => Err(told!("Up to {FILES} scripts are read, in order of name", FILES)),
+                true => Err(say("The file is too large for a script").into()),
                 false => std::fs::read_to_string(&path)
-                    .map_err(|e| format!("The file could not be read: {e}")),
+                    .map_err(|e| told!("The file could not be read: {e}", e)),
             };
             // Touched, and still the same.
             let same = |e: &Entry| text.as_ref().is_ok_and(|t| **t == *e.text);
@@ -535,26 +535,26 @@ pub fn words(bytes: &[u8]) -> String {
         let _ = write!(out, "{}{b:02x}", if i > 0 { " " } else { "" });
     }
     if bytes.len() > SHOWN {
-        let _ = write!(out, " and {} more", bytes.len() - SHOWN);
+        out += &told!(" and {n} more", n = bytes.len() - SHOWN);
     }
     let [first, a, b] = [0, 1, 2].map(|i| bytes.get(i).copied().unwrap_or(0));
     let channel = (first & 15) + 1;
     let meaning = match first >> 4 {
-        0x8 => format!("Note {a} up"),
-        0x9 if b == 0 => format!("Note {a} up"),
-        0x9 => format!("Note {a} down, {b}"),
-        0xa => format!("Pressure of note {a}, {b}"),
-        0xb => format!("CC {a}, {b}"),
-        0xc => format!("Program {}", a + 1),
-        0xd => format!("Pressure, {a}"),
-        0xe => format!("Pitch bend, {}", (b as u16) << 7 | a as u16),
+        0x8 => told!("Note {a} up", a),
+        0x9 if b == 0 => told!("Note {a} up", a),
+        0x9 => told!("Note {a} down, {b}", a, b),
+        0xa => told!("Pressure of note {a}, {b}", a, b),
+        0xb => told!("CC {a}, {b}", a, b),
+        0xc => told!("Program {number}", number = a + 1),
+        0xd => told!("Pressure, {a}", a),
+        0xe => told!("Pitch bend, {what}", what = (b as u16) << 7 | a as u16),
         _ => return out,
     };
     // Several in a row are told by the first.
     if bytes.len() > 3 {
         return out;
     }
-    format!("{out}  •  {meaning}, channel {channel}")
+    told!("{out}  •  {meaning}, channel {channel}", out, meaning, channel)
 }
 
 impl Studio {
@@ -580,7 +580,7 @@ impl Studio {
             Err(e) => {
                 // Kept as it is until something new is stored.
                 let _ = std::fs::copy(&path, path.with_extension("json.old"));
-                self.status = format!("Controller settings could not be read   •   {e:#}");
+                self.status = said!("Controller settings could not be read   •   {e:#}", e);
             }
         }
         self.control.stations.saved = Some(self.stations_kept());
@@ -620,7 +620,7 @@ impl Studio {
             session::swap_file(&path, |f| Ok(serde_json::to_writer_pretty(f, &now)?))
         };
         if let Err(e) = write() {
-            self.status = format!("Controller settings could not be saved   •   {e:#}");
+            self.status = said!("Controller settings could not be saved   •   {e:#}", e);
         }
         self.control.stations.saved = Some(now);
     }
@@ -665,9 +665,9 @@ impl Studio {
         self.status = match broken {
             Some(e) => {
                 let why = e.program.as_ref().err().map(Fault::to_string);
-                format!("{}   •   {}", e.key, why.unwrap_or_default())
+                said!("{key}   •   {why}", key = e.key, why = why.unwrap_or_default())
             }
-            None => format!("{} controller scripts", s.library.all.len()),
+            None => said!("{all} controller scripts", all = s.library.all.len()),
         };
         self.control_connect()
     }
@@ -757,7 +757,7 @@ impl Studio {
     /// A new station. Its serial number tells it apart.
     pub fn station_add(&mut self, key: &str, port: Option<String>, both: bool) -> Result<u64> {
         let s = &mut self.control.stations;
-        ensure!(s.list.len() < MOST, "There are {MOST} controllers already");
+        ensure!(s.list.len() < MOST, "There are {MOST} controllers already", MOST);
         s.serial += 1;
         let setup = Setup {
             script: key.into(),
@@ -783,7 +783,7 @@ impl Studio {
     /// Change what a station is made of. Whatever has to start again does.
     pub fn station_change(&mut self, i: usize, edit: impl FnOnce(&mut Setup)) -> Result<()> {
         let Some(x) = self.control.stations.list.get_mut(i) else {
-            anyhow::bail!("Add a controller first");
+            bail!("Add a controller first");
         };
         let old = x.setup.clone();
         let mut new = old.clone();
@@ -846,7 +846,7 @@ impl Studio {
     pub fn station_state(&self, x: &Station) -> State {
         let ports = &self.control.ports;
         let away = |id: &String| ports.slot_of(id).is_none();
-        let busy = |id: &String| ports.trouble(id).is_some_and(|t| t != "Disconnected");
+        let busy = |id: &String| ports.trouble(id).is_some_and(|t| t != say("Disconnected"));
         let all = [&x.setup.input, &x.setup.output];
         match &x.live {
             _ if !x.setup.on => State::Off,
@@ -924,7 +924,7 @@ impl Studio {
                     let serial = x.serial;
                     let now = Instant::now();
                     if let (Some(name), Some(id)) = (found, port) {
-                        self.status = format!("{}   •   {name}", self.port_name(&id));
+                        self.status = said!("{port_name}   •   {name}", port_name = self.port_name(&id), name);
                     }
                     self.station_event(serial, now, |s, w| s.start(w, now));
                 }
@@ -985,7 +985,7 @@ impl Studio {
             match e {
                 Effect::Bytes(b) | Effect::Later(b) if live.out.is_none() => {
                     x.feed
-                        .add(now, Way::Out, format!("No port   {}", words(&b)));
+                        .add(now, Way::Out, told!("No port   {words}", words = words(&b)));
                 }
                 Effect::Bytes(b) => {
                     x.feed.add(now, Way::Out, words(&b));
@@ -1015,7 +1015,7 @@ impl Studio {
             }
         }
         if let Some(t) = told {
-            self.status = t;
+            self.status = t.into();
         }
         Some(done)
     }
@@ -1136,7 +1136,7 @@ impl Studio {
             self.station_change(i, |s| s.script = name)?;
             return Ok(path);
         }
-        anyhow::bail!("There are too many copies already")
+        bail!("There are too many copies already")
     }
 }
 #[cfg(test)]

@@ -9,6 +9,7 @@
 //! listens to samples for their tempo and pitch.
 //!
 //! The cache can be deleted at any time.
+use crate::lang::say;
 use super::*;
 #[cfg(test)]
 use std::sync::atomic::Ordering::{Acquire, Release};
@@ -88,6 +89,8 @@ enum Order {
     Again,
     /// These files were written by the program itself.
     Look(Vec<PathBuf>),
+    /// Another language was chosen: say again what is wrong with something.
+    Words,
 }
 #[derive(Default)]
 struct Shared {
@@ -152,6 +155,10 @@ impl Library {
     }
     pub fn look(&self, files: Vec<PathBuf>) {
         self.order(Order::Look(files));
+    }
+    /// The program speaks another language now.
+    pub fn words(&self) {
+        self.order(Order::Words);
     }
     pub fn quiet(&self, on: bool) {
         self.shared.quiet.store(on, Relaxed);
@@ -248,7 +255,8 @@ fn read(path: &Path, what: What, stamp: Stamp) -> Read {
     out.about.date = day(stamp.0 / 1_000_000_000);
     match what {
         What::Preset(_) if path.extension().is_some_and(|e| e == preset::SUFFIX) => {
-            match preset::peek(path) {
+            // The index is kept for later, whatever the language is then.
+            match crate::lang::plainly(|| preset::peek(path)) {
                 Ok(head) => {
                     let date = std::mem::take(&mut out.about.date);
                     out.kind = Some(head.kind);
@@ -275,7 +283,7 @@ fn read(path: &Path, what: What, stamp: Stamp) -> Read {
                 // Another program has to read it, which waits for later.
                 Ok(None) => {}
                 Err(e) => {
-                    (out.trouble, out.heard) = (Some(format!("Cannot be read: {e:#}")), true);
+                    (out.trouble, out.heard) = (Some(told!("Cannot be read: {e:#}", e)), true);
                 }
             }
         }
@@ -411,6 +419,12 @@ impl Keeper {
                     self.locate();
                     self.walk();
                 }
+                Order::Words => {
+                    self.give();
+                    let all: Vec<PathBuf> = self.files.keys().cloned().collect();
+                    all.iter().for_each(|p| self.make(p));
+                    self.publish();
+                }
                 Order::Look(files) => {
                     for f in files {
                         self.look(&f);
@@ -472,7 +486,7 @@ impl Keeper {
                 .unwrap_or_default();
             i.about.category = kind.to_uppercase();
             if !self.installed.0.contains(path) {
-                i.trouble = Some("Not approved on this computer yet".into());
+                i.trouble = Some(say("Not approved on this computer yet").into());
             }
             all.push(i);
         }
@@ -485,9 +499,9 @@ impl Keeper {
                 let mut i = Item::new(id, origin, what, About::named(&p.name));
                 i.devices = vec![o.name.clone()];
                 i.trouble = match () {
-                    _ if !there => Some(format!("{} is not installed on this computer", o.name)),
+                    _ if !there => Some(told!("{name} is not installed on this computer", name = o.name)),
                     _ if !self.installed.0.contains(&o.file) => {
-                        Some(format!("{} is not approved on this computer", o.name))
+                        Some(told!("{name} is not approved on this computer", name = o.name))
                     }
                     _ => None,
                 };
@@ -708,7 +722,7 @@ impl Keeper {
                 i.trouble = preset::missing(&i.needs, &self.installed.0, &self.installed.1);
             }
             None if class.is_some() => {
-                i.trouble = Some("Its plug-in has not run on this computer yet".into());
+                i.trouble = Some(say("Its plug-in has not run on this computer yet").into());
             }
             None => {}
         }

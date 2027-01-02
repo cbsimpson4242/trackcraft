@@ -82,7 +82,7 @@ impl Studio {
         }
         let spot = self.user_spots(n).into_iter().next();
         let mapped = spot.and_then(|s| self.mapping(&s).cloned());
-        mapped.map_or_else(|| format!("Knob {}", n + 1), |m| self.goal_name(&m))
+        mapped.map_or_else(|| told!("Knob {number}", number = n + 1), |m| self.goal_name(&m))
     }
     pub(super) fn user_text(&self, n: usize) -> String {
         if let Some((_, Aim::Param(owner, param), now, _)) = self.user_goal(n) {
@@ -92,7 +92,7 @@ impl Studio {
         }
         let k = &self.control.user.0[n];
         match k.text.is_empty() {
-            true => format!("{:.0}%", self.user_value(n) * 100.),
+            true => told!("{what:.0}%", what = self.user_value(n) * 100.),
             false => k.text.clone(),
         }
     }
@@ -162,10 +162,10 @@ impl Studio {
             (m.low, m.high) = pace::LEARNED.map(auto::song::norm).into();
         }
         m.label = learn.label.chars().take(200).collect();
-        let said = format!("User knob {} now moves {}", n + 1, m.label);
+        let said = told!("User knob {number} now moves {label}", number = n + 1, label = m.label);
         self.status = match self.mapping_add(m) {
-            Ok(_) => said,
-            Err(e) => format!("{e:#}"),
+            Ok(_) => said.into(),
+            Err(e) => said!("{e:#}", e),
         };
     }
 }

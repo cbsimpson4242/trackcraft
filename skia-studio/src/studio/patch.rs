@@ -605,22 +605,28 @@ impl Popup {
             if words.is_empty() || matches!(self.ask, Ask::Rename(_)) {
                 return Some(1);
             }
-            let hit = |w: &&str| {
-                let word = label.split_whitespace().position(|x| x.starts_with(*w));
+            let hit = |label: &str, side: &str, w: &str| {
+                let word = label.split_whitespace().position(|x| x.starts_with(w));
                 match word {
                     Some(0) => Some(1),
                     Some(_) => Some(2),
-                    None if label.contains(*w) => Some(3),
-                    None if side.contains(*w) => Some(4),
+                    None if label.contains(w) => Some(3),
+                    None if side.contains(w) => Some(4),
                     None => match r.pick {
-                        Pick::Kind(k) if k.info().about.to_lowercase().contains(*w) => Some(5),
+                        Pick::Kind(k) if [say(k.info().about), k.info().about].iter().any(|t| t.to_lowercase().contains(w)) => Some(5),
                         // Names may be typed without their spaces.
-                        _ if label.replace(' ', "").contains(*w) => Some(6),
+                        _ if label.replace(' ', "").contains(w) => Some(6),
                         _ => None,
                     },
                 }
             };
-            words.iter().map(hit).try_fold(0, |a, r| Some(a.max(r?)))
+            // By the name in the language in use and by the English one.
+            let english = lang::english(&r.label).map(|t| t.to_lowercase());
+            let either = |w: &&str| match (hit(&label, &side, w), &english) {
+                (here, None) => here,
+                (here, Some(e)) => here.into_iter().chain(hit(e, "", w)).min(),
+            };
+            words.iter().map(either).try_fold(0, |a, r| Some(a.max(r?)))
         };
         let mut found: Vec<(usize, usize)> = (self.all.iter().enumerate())
             .filter_map(|(i, r)| Some((rank(r)?, i)))
@@ -680,18 +686,18 @@ pub const SETTINGS: [&str; 9] = [
 pub fn setting(p: &Patch, i: usize) -> String {
     match i {
         0 => match (p.enabled, p.active()) {
-            (false, _) => "Off".into(),
-            (true, true) => "On".into(),
-            (true, false) if p.speaks() => "Notes".into(),
-            (true, false) if p.reaches() => "To gear".into(),
-            (true, false) => "No output".into(),
+            (false, _) => say("Off").into(),
+            (true, true) => say("On").into(),
+            (true, false) if p.speaks() => say("Notes").into(),
+            (true, false) if p.reaches() => say("To gear").into(),
+            (true, false) => say("No output").into(),
         },
         1 => p.voices.to_string(),
         2 => p.stack.to_string(),
-        3 => format!("{:.0} ct", p.detune),
-        4 => format!("{:.0}%", p.spread * 100.),
-        5 => format!("{:.0} ms", p.glide_ms),
-        6 => if p.legato { "On" } else { "Off" }.into(),
+        3 => told!("{detune:.0} ct", detune = p.detune),
+        4 => told!("{spread:.0}%", spread = p.spread * 100.),
+        5 => told!("{glide_ms:.0} ms", glide_ms = p.glide_ms),
+        6 => lang::say(if p.legato { "On" } else { "Off" }).into(),
         7 => match p.closer().and_then(|id| p.node(id)) {
             Some(n) => n
                 .title()
@@ -700,9 +706,9 @@ pub fn setting(p: &Patch, i: usize) -> String {
                 .collect::<String>()
                 .trim_end()
                 .into(),
-            None => "Last envelope".into(),
+            None => say("Last envelope").into(),
         },
-        _ => format!("{} kHz", p.oversample as u32 * 48),
+        _ => told!("{what} kHz", what = p.oversample as u32 * 48),
     }
 }
 /// Turn a setting by one click, or say why it cannot go further.
@@ -963,7 +969,7 @@ fn suited(p: &Patch, id: u16, wire: Loose) -> Option<End> {
 fn join(p: &mut Patch, wire: Loose, to: End) -> Result<Cable> {
     let (from, to) = match (wire.end, to) {
         (End::Out(a, i), End::In(b, j)) | (End::In(b, j), End::Out(a, i)) => ((a, i), (b, j)),
-        _ => anyhow::bail!("Connect an output on the right of a node to an input on the left"),
+        _ => bail!("Connect an output on the right of a node to an input on the left"),
     };
     let c = Cable {
         from: from.0,
@@ -1394,7 +1400,7 @@ impl Canvas {
                     return self.add_point(p, id, x, y);
                 }
                 return Outcome::Say(
-                    "Drag a point, double-click to add one, right-click to remove one".into(),
+                    say("Drag a point, double-click to add one, right-click to remove one").into(),
                 );
             }
             Spot::Point(id, k) => {
@@ -1928,7 +1934,7 @@ impl Canvas {
                 } else {
                     self.focus_on(p, id, At::Body);
                 }
-                return Ok(Outcome::Say(format!("{} chosen", self.chosen.len())));
+                return Ok(Outcome::Say(told!("{chosen} chosen", chosen = self.chosen.len())));
             }
             Key::Tab(d) => return Ok(self.tab(p, d)),
             Key::Settings => {
@@ -1946,11 +1952,11 @@ impl Canvas {
                 } else {
                     self.chosen.push(id);
                 }
-                return Ok(Outcome::Say(format!("{} chosen", self.chosen.len())));
+                return Ok(Outcome::Say(told!("{chosen} chosen", chosen = self.chosen.len())));
             }
             Key::All => {
                 self.chosen = p.nodes.iter().map(|n| n.id).collect();
-                return Ok(Outcome::Say(format!("{} chosen", self.chosen.len())));
+                return Ok(Outcome::Say(told!("{chosen} chosen", chosen = self.chosen.len())));
             }
             Key::Nudge(dx, dy) => {
                 let ids = self.picked();
@@ -2028,9 +2034,9 @@ impl Canvas {
                     (self.focus, self.at) = (None, At::Body);
                     return Ok(edit("Nodes cut", next));
                 }
-                return Ok(Outcome::Say(format!(
-                    "{} nodes copied. Paste them here or in another track's patch",
-                    ids.len()
+                return Ok(Outcome::Say(told!(
+                    "{ids} nodes copied. Paste them here or in another track's patch",
+                    ids = ids.len()
                 )));
             }
             Key::Paste => {
@@ -2134,8 +2140,8 @@ impl Canvas {
             Key::Rename => {
                 let id = self.focus.context("Move the focus to a node first")?;
                 let row = Row {
-                    label: "Use this name".into(),
-                    side: "Empty for its own".into(),
+                    label: say("Use this name").into(),
+                    side: say("Empty for its own").into(),
                     pick: Pick::Rename,
                 };
                 self.ask(Ask::Rename(id), "Name of the node", vec![row]);
@@ -2254,7 +2260,7 @@ impl Canvas {
             return self.tell(p);
         }
         let Some(id) = self.focus.or(self.anchor(p)) else {
-            return Outcome::Say("Add a module first".into());
+            return Outcome::Say(say("Add a module first").into());
         };
         if self.focus.is_none() {
             self.focus_on(p, id, At::Body);
@@ -2300,7 +2306,7 @@ impl Canvas {
                 .context("Nothing can be connected here")?;
             if to == wire.end {
                 self.wire = None;
-                return Ok(Outcome::Say("Cable dropped".into()));
+                return Ok(Outcome::Say(say("Cable dropped").into()));
             }
             let mut next = p.clone();
             let c = join(&mut next, wire, to)?;
@@ -2311,7 +2317,7 @@ impl Canvas {
             (Some(end), _) => {
                 self.wire = Some(Loose { end, amount: 1. });
                 Ok(Outcome::Say(
-                    "Cable started. Arrows choose a node, Tab a port, Enter connects, Esc drops it"
+                    say("Cable started. Arrows choose a node, Tab a port, Enter connects, Esc drops it")
                         .into(),
                 ))
             }
@@ -2507,20 +2513,20 @@ impl Canvas {
             .into_iter()
             .map(|path| Row {
                 label: name_of(&path),
-                side: "Your patches".into(),
+                side: say("Your patches").into(),
                 pick: Pick::Open(path),
             })
             .collect();
         rows.extend(PRESETS.iter().enumerate().map(|(i, name)| {
             Row {
                 label: (*name).into(),
-                side: if preset_is_notes(i) {
+                side: lang::say(if preset_is_notes(i) {
                     "Factory note patch"
                 } else if preset_is_effect(i) {
                     "Factory effect"
                 } else {
                     "Factory instrument"
-                }
+                })
                 .into(),
                 pick: Pick::Factory(i),
             }
@@ -2536,13 +2542,13 @@ impl Canvas {
     }
     fn ask_save(&mut self) {
         let mut rows = vec![Row {
-            label: "Save under this name".into(),
+            label: say("Save under this name").into(),
             side: String::new(),
             pick: Pick::Save,
         }];
         rows.extend(files(self.library.as_deref()).into_iter().map(|path| Row {
             label: name_of(&path),
-            side: "Replace".into(),
+            side: say("Replace").into(),
             pick: Pick::Replace(path),
         }));
         self.ask(Ask::Save, "Save the patch", rows);
@@ -2749,8 +2755,8 @@ impl Canvas {
 
     pub fn cable_text(&self, p: &Patch, c: &Cable) -> String {
         let name = |id, port: Option<&'static str>| {
-            let title = p.node(id).map_or("?", |n| n.title());
-            format!("{title} {}", port.unwrap_or("?"))
+            let title = p.node(id).map_or(lang::Name::Own("?"), |n| n.title());
+            told!("{title} {name}", title, name = port.unwrap_or("?"))
         };
         let out = p
             .node(c.from)
@@ -2758,24 +2764,24 @@ impl Canvas {
         let into = p
             .node(c.to)
             .and_then(|n| n.kind.info().ins.get(c.input as usize));
-        format!(
-            "{} to {}, amount {:+.2}",
-            name(c.from, out.map(|x| x.name)),
-            name(c.to, into.map(|x| x.name)),
-            c.amount
+        told!(
+            "{what} to {with}, amount {amount:+.2}",
+            what = name(c.from, out.map(|x| x.name)),
+            with = name(c.to, into.map(|x| x.name)),
+            amount = c.amount
         )
     }
     /// What the focus is on, for the status line.
     fn tell(&self, p: &Patch) -> Outcome {
         if let Some(k) = self.panel {
             let text = match k.checked_sub(SETTINGS.len()) {
-                None => format!("{}: {}", SETTINGS[k], setting(p, k)),
+                None => told!("{what}: {setting}", what = SETTINGS[k], setting = setting(p, k)),
                 Some(k) => match macros(p).nth(k) {
-                    Some(n) => format!("{}: {}", n.title(), knob_text(n, 0)),
+                    Some(n) => told!("{n}: {knob_text}", n = n.title(), knob_text = knob_text(n, 0)),
                     None => String::new(),
                 },
             };
-            return Outcome::Say(format!("{text} • Alt+arrows turn it"));
+            return Outcome::Say(told!("{text} • Alt+arrows turn it", text));
         }
         if let Some(m) = self.mark {
             return Outcome::Say(mark_text(p, m));
@@ -2806,7 +2812,7 @@ pub fn given(n: &Node, i: usize) -> bool {
 pub fn knob_text(n: &Node, i: usize) -> String {
     let s = &n.kind.info().params[i];
     if given(n, i) {
-        return "Project".into();
+        return say("Project").into();
     }
     if let Some(own) = n.waves.as_ref().filter(|_| n.kind.tabled() == Some(i)) {
         return own.name.chars().take(15).collect();
@@ -2819,15 +2825,15 @@ pub fn knob_text(n: &Node, i: usize) -> String {
     }
     if n.kind.gear() && i == 0 && n.params[0] != 0. {
         let way = if n.kind.hears_gear() { "In" } else { "Out" };
-        return format!("{way} {}", s.show(n.params[0]));
+        return told!("{way} {show}", way, show = s.show(n.params[0]));
     }
     if n.kind == Kind::Sidechain && i == 0 {
         use audio::routing::Key as From;
         return match n.ear().map(|t| t.key) {
-            Some(From::Track(id)) => format!("Track, {id}"),
-            Some(From::Bus(id)) => format!("Bus, {id}"),
-            Some(From::Input(jack)) => format!("In {}", jack.label()),
-            _ => "None".into(),
+            Some(From::Track(id)) => told!("Track, {id}", id),
+            Some(From::Bus(id)) => told!("Bus, {id}", id),
+            Some(From::Input(jack)) => told!("In {jack}", jack = jack.label()),
+            _ => say("None").into(),
         };
     }
     s.show(n.params[i])
@@ -2835,36 +2841,40 @@ pub fn knob_text(n: &Node, i: usize) -> String {
 pub fn describe(p: &Patch, n: &Node, at: At) -> String {
     let info = n.kind.info();
     let joined = |f: &dyn Fn(&&Cable) -> bool| match p.cables.iter().filter(f).count() {
-        0 => "free".to_string(),
-        1 => "1 cable".into(),
-        k => format!("{k} cables"),
+        0 => say("free").to_string(),
+        1 => say("1 cable").into(),
+        k => told!("{k} cables", k),
     };
     let title = n.title();
     match at {
-        At::Body => format!("{title} • {}", info.about),
-        At::In(i) => format!(
-            "{title}, input {} • {}",
-            info.ins[i as usize].name,
-            joined(&|c| (c.to, c.input) == (n.id, i))
+        At::Body => format!("{} • {}", title.text(), say(info.about)),
+        At::In(i) => told!(
+            "{title}, input {name} • {joined}",
+            title,
+            name = info.ins[i as usize].name,
+            joined = joined(&|c| (c.to, c.input) == (n.id, i))
         ),
-        At::Out(i) => format!(
-            "{title}, output {} • {}",
-            info.outs[i as usize].name,
-            joined(&|c| (c.from, c.output) == (n.id, i))
+        At::Out(i) => told!(
+            "{title}, output {name} • {joined}",
+            title,
+            name = info.outs[i as usize].name,
+            joined = joined(&|c| (c.from, c.output) == (n.id, i))
         ),
-        At::Knob(i) => format!(
-            "{title}, {}: {}",
-            info.params[i as usize].name,
-            knob_text(n, i as usize)
+        At::Knob(i) => told!(
+            "{title}, {name}: {knob_text}",
+            title,
+            name = info.params[i as usize].name,
+            knob_text = knob_text(n, i as usize)
         ),
         At::Step(i) => {
             let k = STEP_HEAD + i as usize;
-            format!("{title}, {}: {}", info.params[k].name, knob_text(n, k))
+            told!("{title}, {name}: {knob_text}", title, name = info.params[k].name, knob_text = knob_text(n, k))
         }
-        At::Param(i) => format!(
-            "{title}, {}: {}",
-            info.params[i as usize].name,
-            knob_text(n, i as usize)
+        At::Param(i) => told!(
+            "{title}, {name}: {knob_text}",
+            title,
+            name = info.params[i as usize].name,
+            knob_text = knob_text(n, i as usize)
         ),
     }
 }
@@ -3203,7 +3213,7 @@ impl Studio {
     fn patch_do(&mut self, out: Outcome) -> Result<()> {
         match out {
             Outcome::Nothing => {}
-            Outcome::Say(text) => self.status = text,
+            Outcome::Say(text) => self.status = text.into(),
             Outcome::Turn(node, param, value) => {
                 let to = self.patch_address(node, param).filter(|_| self.armed());
                 let to = to.filter(|(o, p)| auto::fixed(&self.now.session, *o, p).is_none());
@@ -3232,7 +3242,7 @@ impl Studio {
                 self.finish_write();
                 if let Home::Notes(k) = self.patch_home() {
                     self.patch_notes(k, label, *next)?;
-                    self.status = format!("{label} • Ctrl+Z to undo");
+                    self.status = said!("{label} • Ctrl+Z to undo", label);
                     return Ok(());
                 }
                 let (track, way) = (self.now.track, self.way());
@@ -3241,19 +3251,19 @@ impl Studio {
                 lane.context("This layer is gone")?.modular = *next;
                 self.commit(base);
                 self.rebuild()?;
-                self.status = format!("{label} • Ctrl+Z to undo");
+                self.status = said!("{label} • Ctrl+Z to undo", label);
             }
             Outcome::Load(path, beside) => {
                 let new =
-                    recall(&path).with_context(|| format!("Could not load {}", name_of(&path)))?;
+                    recall(&path).with_context(|| told!("Could not load {name_of}", name_of = name_of(&path)))?;
                 let now = self.patch_now()?.clone();
                 let out = self.patch.take(&now, new, beside)?;
                 self.patch_do(out)?;
-                self.status = format!("{} loaded • Ctrl+Z to undo", name_of(&path));
+                self.status = said!("{name_of} loaded • Ctrl+Z to undo", name_of = name_of(&path));
             }
             Outcome::Store(path, replace) => {
                 store(&path, self.patch_now()?, replace)?;
-                self.status = format!("Saved as {} • P lists your patches", name_of(&path));
+                self.status = said!("Saved as {name_of} • P lists your patches", name_of = name_of(&path));
                 self.library_look(vec![path]);
             }
             Outcome::Listen(node) => {
@@ -3295,7 +3305,7 @@ impl Studio {
                 let mut next = self.patch_now()?.clone();
                 next.node_mut(node).context("Missing node")?.sample = Some(sample);
                 self.patch_do(edit("Sampler taken", next))?;
-                self.status = format!("{count} zones taken into the patch • Ctrl+Z to undo");
+                self.status = said!("{count} zones taken into the patch • Ctrl+Z to undo", count);
             }
             Outcome::Record(node, track, clip) => {
                 let t = self
@@ -3316,7 +3326,7 @@ impl Studio {
                 let mut next = self.patch_now()?.clone();
                 next.node_mut(node).context("Missing node")?.sample = Some(sample);
                 self.patch_do(edit("Recording taken", next))?;
-                self.status = format!("{seconds:.2} s taken into the patch • Ctrl+Z to undo");
+                self.status = said!("{seconds:.2} s taken into the patch • Ctrl+Z to undo", seconds);
             }
         }
         Ok(())
@@ -3421,16 +3431,16 @@ impl Studio {
             let mut rows = vec![none("Built-in tables")];
             let row = |label: String, side: String, pick| Row { label, side, pick };
             rows.push(row(
-                "Load a file".into(),
-                "Cycles in a row".into(),
+                say("Load a file").into(),
+                say("Cycles in a row").into(),
                 Pick::File,
             ));
             for (i, w) in self.now.session.waves().into_iter().enumerate() {
-                let side = format!("{} cycles", w.cycles());
+                let side = told!("{cycles} cycles", cycles = w.cycles());
                 rows.push(row(w.name.clone(), side, Pick::Table(i)));
             }
             for (track, clip, name) in self.waves_clips() {
-                rows.push(row(name, "Cut from audio".into(), Pick::Clip(track, clip)));
+                rows.push(row(name, say("Cut from audio").into(), Pick::Clip(track, clip)));
             }
             rows
         } else if let Ask::Connect(id) = ask {
@@ -3447,8 +3457,8 @@ impl Studio {
                 let count = zones_of(t).len();
                 if count > 0 {
                     rows.push(Row {
-                        label: format!("{}, whole sampler", t.lane.name),
-                        side: format!("{count} zones"),
+                        label: told!("{name}, whole sampler", name = t.lane.name),
+                        side: told!("{count} zones", count),
                         pick: Pick::Zones(i),
                     });
                 }
@@ -3456,8 +3466,8 @@ impl Studio {
             for (i, t) in tracks {
                 for (k, c) in t.lane.clips.iter().enumerate().take(64) {
                     let row = Row {
-                        label: format!("{}, clip {}", t.lane.name, k + 1),
-                        side: format!("{:.1} s", c.len as f64 / RATE as f64),
+                        label: told!("{name}, clip {number}", name = t.lane.name, number = k + 1),
+                        side: told!("{what:.1} s", what = c.len as f64 / RATE as f64),
                         pick: Pick::Clip(i, k),
                     };
                     // Clips of the selected track come last, as they often

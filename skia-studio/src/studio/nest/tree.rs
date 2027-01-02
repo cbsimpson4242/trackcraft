@@ -128,9 +128,9 @@ impl Walk<'_> {
         let own = l.rigged().is_none();
         if l.sequence.is_none() && !l.notes.is_empty() && way == Way::default() {
             // The oldest projects have a synthesizer without settings of its own.
-            let r = self.row(way, Item::Instrument, depth, "Synth".into(), true);
+            let r = self.row(way, Item::Instrument, depth, say("Synth").into(), true);
             r.power = false;
-            r.note = "Instrument".into();
+            r.note = say("Instrument").into();
         }
         match (&l.sequence, &l.plugin) {
             (Some(_), Some(p)) if own && p.instrument() => {
@@ -138,14 +138,14 @@ impl Walk<'_> {
             }
             (Some(q), _) if own => {
                 let name = match &q.patch {
-                    _ if l.mute_keys() => "No instrument".into(),
-                    Some(p) => p.kind.name().into(),
-                    None if q.sample.is_some() => "Sampler".into(),
-                    None => format!("{:?}", q.instrument),
+                    _ if l.mute_keys() => say("No instrument").into(),
+                    Some(p) => say(p.kind.name()).into(),
+                    None if q.sample.is_some() => say("Sampler").into(),
+                    None => lang::choice(&q.instrument),
                 };
                 let r = self.row(way, Item::Instrument, depth, name, true);
                 (r.power, r.off) = (false, l.rest.instrument && !l.mute_keys());
-                r.note = "Instrument".into();
+                r.note = say("Instrument").into();
             }
             _ => {}
         }
@@ -153,7 +153,7 @@ impl Walk<'_> {
             let r = self.row(way, Item::Rig, depth, rig.title().into(), rig.on);
             r.off = rig.off;
             if !rig.name.is_empty() {
-                r.note = rig.kind.name().into();
+                r.note = say(rig.kind.name()).into();
             }
             if self.opens(true) {
                 for (i, c) in rig.cells.iter().enumerate() {
@@ -170,7 +170,7 @@ impl Walk<'_> {
             }
         }
         if !l.modular.nodes.is_empty() {
-            self.row(way, Item::Patch, depth, "Patch".into(), l.modular.enabled)
+            self.row(way, Item::Patch, depth, say("Patch").into(), l.modular.enabled)
                 .off = l.rest.patch;
         }
         self.modules(&l.sound.modules, way, depth, l.sound.enabled, false);
@@ -179,7 +179,7 @@ impl Walk<'_> {
                 way,
                 Item::Insert(i),
                 depth,
-                format!("{:?}", d.fx),
+                lang::choice(&d.fx),
                 d.enabled,
             )
             .off = d.off;
@@ -208,7 +208,7 @@ impl Walk<'_> {
                 let r = self.row(way, Item::Notes(id), depth, name, d.on);
                 r.off = d.off;
                 if !d.name.is_empty() && d.kind != notefx::Kind::Layer {
-                    r.note = d.kind.name().into();
+                    r.note = say(d.kind.name()).into();
                 }
                 open = d.kind.holds() && self.opens(true);
             }
@@ -225,7 +225,7 @@ impl Walk<'_> {
             let r = self.row(way, Item::Module(m.id), depth, name, m.on && on);
             r.off = m.off;
             if !m.name.is_empty() && !layers {
-                r.note = catalog::title(m.kind).into();
+                r.note = say(catalog::title(m.kind)).into();
             }
             if !m.contains() {
                 continue;
@@ -247,7 +247,7 @@ impl Walk<'_> {
             for (n, name) in names.into_iter().enumerate() {
                 let r = self.row(way, Item::Chain(m.id, n), depth + 1, name, m.on && on);
                 r.power = false;
-                r.note = "Chain".into();
+                r.note = say("Chain").into();
                 let inside = m.chains.get(n).map_or(&[][..], |c| c);
                 if self.opens(true) {
                     self.modules(inside, way, depth + 2, on, false);
@@ -260,7 +260,7 @@ impl Walk<'_> {
 pub fn module_name(m: &Module) -> String {
     match (&m.hosted, m.name.as_str()) {
         (Some(p), "") => p.name(),
-        (_, "") => catalog::title(m.kind).into(),
+        (_, "") => say(catalog::title(m.kind)).into(),
         (_, name) => name.into(),
     }
 }
@@ -273,7 +273,7 @@ pub fn plays(l: &Lane) -> String {
         return p.name();
     }
     let patch = l.sequence.as_ref().and_then(|q| q.patch.as_ref());
-    patch.map_or_else(|| "Synth".into(), |p| p.kind.name().into())
+    patch.map_or_else(|| say("Synth").into(), |p| say(p.kind.name()).into())
 }
 /// What to call a chain of a container.
 pub fn cell_name(l: &Lane, rig: &crate::session::rig::Rig, i: usize) -> String {
@@ -289,15 +289,15 @@ pub fn cell_name(l: &Lane, rig: &crate::session::rig::Rig, i: usize) -> String {
             let patch = l.sequence.as_ref().and_then(|q| q.patch.as_ref());
             let pad = patch.and_then(|x| x.pads.get(p as usize));
             pad.map_or_else(
-                || format!("Pad {}", p + 1),
-                |x| format!("Pad {} {}", p + 1, x.name),
+                || told!("Pad {number}", number = p + 1),
+                |x| told!("Pad {number} {name}", number = p + 1, name = x.name),
             )
         }
         (Kind::Corners, _) => {
             let all = sound::Kind::Corners.parts();
-            all.get(i).map_or(String::new(), |s| s.to_string())
+            all.get(i).map_or(String::new(), |s| say(s).to_string())
         }
-        _ => format!("Layer {}", i + 1),
+        _ => told!("Layer {number}", number = i + 1),
     }
 }
 /// What is in something deactivated rests with it.
@@ -492,7 +492,7 @@ impl Studio {
     }
     /// The end of the way is no mistake, but worth a word.
     fn stay(&mut self, why: &str) -> Result<()> {
-        self.status = why.into();
+        self.status = known(why).show().into_owned().into();
         Ok(())
     }
     /// To the container around, or fold what is inside.
@@ -504,7 +504,7 @@ impl Studio {
         };
         if row.folded == Some(false) {
             self.tree_fold(row, true);
-            self.status = format!("{} folded", row.name);
+            self.status = said!("{name} folded", name = row.name);
             return Ok(());
         }
         self.tree_up()
@@ -536,7 +536,7 @@ impl Studio {
         };
         if folded {
             self.tree_fold(row, false);
-            self.status = format!("{} unfolded", row.name);
+            self.status = said!("{name} unfolded", name = row.name);
             return Ok(());
         }
         let next = rows.get(at + 1).filter(|r| r.depth > row.depth);
@@ -608,7 +608,7 @@ impl Studio {
         let at = self.tree_at(&rows);
         let Some(r) = rows.get(at) else { return };
         if picked.len() > 1 {
-            self.status = format!("{} devices chosen", picked.len());
+            self.status = said!("{picked} devices chosen", picked = picked.len());
             return;
         }
         let mut path: Vec<&str> = vec![];
@@ -627,7 +627,7 @@ impl Studio {
             r if r.on => "",
             _ => "   •   off",
         };
-        self.status = path.join(" \u{203a} ") + state;
+        self.status = (path.join(" \u{203a} ") + say(state)).into();
     }
 }
 /// Positions of the note effects of a chain by their identities.

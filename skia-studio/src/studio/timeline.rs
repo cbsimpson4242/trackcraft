@@ -75,25 +75,25 @@ impl Studio {
         self.snap = data.snap;
         self.looping = data.looping;
         self.midi.map = data.map;
-        self.status = "Workspace loaded • monitoring off".into();
+        self.status = say("Workspace loaded • monitoring off").into();
         Ok(())
     }
     pub(super) fn timeline_tools(&self) -> Vec<Tool> {
         let s = &self.now.session;
         let a = s.section(self.cursor);
         let key = self.key_here();
-        let none = || "None".to_string();
+        let none = || say("None").to_string();
         vec![
             tool(
                 "Section",
                 "At cursor",
-                format!("Bar {}", a.bar),
+                told!("Bar {bar}", bar = a.bar),
                 self.cursor == a.frame,
             ),
             tool(
                 "Section",
                 "Tempo",
-                format!("{} BPM", s.points()[s.point_at(self.cursor)].bpm),
+                told!("{bpm} BPM", bpm = s.points()[s.point_at(self.cursor)].bpm),
                 false,
             ),
             tool("Section", "Meter", a.signature(), false),
@@ -103,7 +103,7 @@ impl Studio {
             tool(
                 "Navigate",
                 "Go to start",
-                format!("{:.2} s", a.frame as f64 / RATE as f64),
+                told!("{what:.2} s", what = a.frame as f64 / RATE as f64),
                 false,
             ),
             tool("Navigate", "Snap", "1/16", self.snap),
@@ -116,19 +116,19 @@ impl Studio {
             tool("Library", "Recovery", "Browse", false),
             tool("Library", "Latest copy", "Recover", false),
             tool(
-                "Key",
+                crate::lang::twice::arm::TONALITY,
                 "Root",
                 key.map_or_else(none, |k| k.letter(k.root.into()).into()),
                 key.is_some(),
             ),
             tool(
-                "Key",
+                crate::lang::twice::arm::TONALITY,
                 "Scale",
                 key.map_or_else(none, |k| k.scale().short.into()),
                 key.is_some(),
             ),
-            tool("Key", "From list", "Choose", false),
-            tool("Key", "Remove key", "At cursor", false),
+            tool(crate::lang::twice::arm::TONALITY, "From list", "Choose", false),
+            tool(crate::lang::twice::arm::TONALITY, "Remove key", "At cursor", false),
             tool("Tempo", "Type tempo", "Enter", false),
             tool("Tempo", "Beat unit", format!("1/{}", a.under), false),
             tool(
@@ -165,9 +165,9 @@ impl Studio {
             8 => self.timeline.slot = (self.timeline.slot as i32 + d).rem_euclid(STORED as i32) as usize,
             9 => {
                 self.save_profile(&self.profile()?)?;
-                self.status = format!(
-                    "Workspace {} saved • devices, dock, snap, loop and CC map",
-                    self.timeline.slot + 1
+                self.status = said!(
+                    "Workspace {slot} saved • devices, dock, snap, loop and CC map",
+                    slot = self.timeline.slot + 1
                 );
             }
             10 => self.restore_profile(&self.profile()?)?,

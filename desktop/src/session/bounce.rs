@@ -243,8 +243,8 @@ impl Session {
     fn bounceable(&self, spot: Spot) -> Result<()> {
         ensure!(
             !self.rests(spot),
-            "{} is deactivated. Reactivate it before bouncing it",
-            name(self, spot)
+            "{what} is deactivated. Reactivate it before bouncing it",
+            what = name(self, spot)
         );
         if let Spot::Track(i) = spot {
             let t = self.tracks.get(i).context("Choose a track")?;
@@ -266,8 +266,8 @@ impl Session {
     fn playable(&self, i: usize, notes: bool) -> Result<()> {
         ensure!(
             !self.rests(Spot::Track(i)),
-            "{} is deactivated. Reactivate it before bouncing it",
-            self.tracks[i].lane.name
+            "{name} is deactivated. Reactivate it before bouncing it",
+            name = self.tracks[i].lane.name
         );
         let t = &self.tracks[i];
         if !notes || t.sequence().is_err() {
@@ -276,18 +276,18 @@ impl Session {
         let lane = &t.awake().lane;
         ensure!(
             !t.lane.mute_keys() || lane.modular.active(),
-            "Nothing plays the notes of {} yet. Choose an instrument first",
-            t.lane.name
+            "Nothing plays the notes of {name} yet. Choose an instrument first",
+            name = t.lane.name
         );
         ensure!(
             !lane.hollow() || lane.modular.active(),
-            "The instrument of {} is deactivated. Reactivate it before bouncing it",
-            t.lane.name
+            "The instrument of {name} is deactivated. Reactivate it before bouncing it",
+            name = t.lane.name
         );
         ensure!(
             t.lane.midi.output.is_none(),
-            "An instrument outside of the computer plays {}. Record its sound instead",
-            t.lane.name
+            "An instrument outside of the computer plays {name}. Record its sound instead",
+            name = t.lane.name
         );
         Ok(())
     }
@@ -602,8 +602,8 @@ impl Session {
             || !bounce::needed(&l.modulation, room).list.is_empty();
         ensure!(
             point != Point::Devices || l.routing.dynamics.key == Key::None || !room,
-            "The room of {} comes ahead of its sidechain. Bounce it after the fader instead",
-            l.name
+            "The room of {name} comes ahead of its sidechain. Bounce it after the fader instead",
+            name = l.name
         );
         let patch = l.modular.active() && (notes || point != Point::Raw);
         let stays = |p: &Param| match point {
@@ -620,11 +620,11 @@ impl Session {
         };
         let info = |p: &Param| automation::info(self, automation::Owner::Track(track), p);
         if let Some(info) = l.carried().into_iter().filter(|p| moves(p)).find_map(info) {
-            anyhow::bail!(
-                "Event curves of {} move {}. {}",
-                l.name,
-                info.label(),
-                match point {
+            bail!(
+                "Event curves of {name} move {info}. {what}",
+                name = l.name,
+                info = info.label(),
+                what = match point {
                     Point::Raw => "Bounce it before the fader instead",
                     Point::Devices => "Bounce it after the fader instead",
                     Point::Strip => "That comes after this point, so it cannot be bounced alone",
@@ -637,9 +637,9 @@ impl Session {
         });
         ensure!(
             !lost,
-            "Modulators of {} need its notes or its patch. {}",
-            l.name,
-            match point {
+            "Modulators of {name} need its notes or its patch. {what}",
+            name = l.name,
+            what = match point {
                 Point::Raw => "Bounce it before the fader instead",
                 Point::Devices => "Bounce it after the fader instead",
                 Point::Strip => "They move its sends, so it cannot be bounced alone",
@@ -654,8 +654,8 @@ impl Session {
         let sends = l.layers().iter().any(|l| !l.routing.sends.is_empty());
         ensure!(
             !sends,
-            "Layers of {} have sends of their own, so it cannot be bounced alone",
-            l.name
+            "Layers of {name} have sends of their own, so it cannot be bounced alone",
+            name = l.name
         );
         Ok(())
     }
@@ -689,8 +689,8 @@ impl Session {
             || !bounce::needed(modulation, fader).list.is_empty();
         ensure!(
             point != Point::Strip || !sends.iter().any(|s| s.pre) || neutral && !moves,
-            "A send of {} leaves ahead of its fader. Bounce it before the fader instead",
-            name(self, spot)
+            "A send of {what} leaves ahead of its fader. Bounce it before the fader instead",
+            what = name(self, spot)
         );
         Ok(())
     }
@@ -708,8 +708,8 @@ impl Session {
         }
         ensure!(
             all.iter().all(|o| *o == all[0]),
-            "The tracks of {} play on several outputs. Bounce them one by one",
-            name(self, spot)
+            "The tracks of {what} play on several outputs. Bounce them one by one",
+            what = name(self, spot)
         );
         Ok(all.first().copied())
     }
@@ -753,18 +753,18 @@ impl Session {
         let l = &t.lane;
         ensure!(
             l.feed.is_none(),
-            "{} carries another track's output. Bounce it to a new track",
-            l.name
+            "{name} carries another track's output. Bounce it to a new track",
+            name = l.name
         );
         ensure!(
             self.outs_of(track) == 0,
-            "The instrument of {} plays on other tracks too. Bounce it to a new track",
-            l.name
+            "The instrument of {name} plays on other tracks too. Bounce it to a new track",
+            name = l.name
         );
         ensure!(
             point != Point::Raw || t.sequence().is_err() || !l.sound.follows(),
-            "Devices of {} follow its notes. Bounce it before the fader instead",
-            l.name
+            "Devices of {name} follow its notes. Bounce it before the fader instead",
+            name = l.name
         );
         self.layers_on(track)?;
         self.sends_on(Spot::Track(track), point)?;
@@ -772,24 +772,24 @@ impl Session {
         let others = self.followed(track);
         ensure!(
             t.sequence().is_err() || !others,
-            "Other tracks follow the notes of {}. Bounce it to a new track",
-            l.name
+            "Other tracks follow the notes of {name}. Bounce it to a new track",
+            name = l.name
         );
         let (pre, first) = self.tapped(track);
         ensure!(
             point == Point::Raw || !first,
-            "Other tracks listen to {} ahead of its devices. Bounce it to a new track",
-            l.name
+            "Other tracks listen to {name} ahead of its devices. Bounce it to a new track",
+            name = l.name
         );
         ensure!(
             point != Point::Strip || !pre,
-            "Other tracks listen to {} ahead of its fader. Bounce it before the fader instead",
-            l.name
+            "Other tracks listen to {name} ahead of its fader. Bounce it before the fader instead",
+            name = l.name
         );
         ensure!(
             point != Point::Strip || !l.bus && !l.duck,
-            "{} belongs to a ducking group. Bounce it before the fader instead",
-            l.name
+            "{name} belongs to a ducking group. Bounce it before the fader instead",
+            name = l.name
         );
         Ok(())
     }
@@ -1085,7 +1085,7 @@ impl Session {
     fn printed_track(&self, spot: Spot, own: &[&Take], source: Source) -> Result<Track> {
         let first = own.first().context("Nothing was bounced")?;
         let mut t = import_rest()?;
-        t.lane.name = format!("{} (audio)", name(self, spot));
+        t.lane.name = told!("{what} (audio)", what = name(self, spot));
         let mut build = Build::new(&t.media, 0);
         let mut clips = vec![];
         let mut slots = vec![];
@@ -1379,8 +1379,8 @@ impl Session {
         if let Some(name) = (self.end() > end).then(|| modulation::spans(self)).flatten() {
             bail!(
                 "A modulator of {name} follows the whole song, which the tail makes longer. \
-                 Bounce it without a tail, or to a file"
-            );
+                 Bounce it without a tail, or to a file",
+                name);
         }
         Ok(made)
     }

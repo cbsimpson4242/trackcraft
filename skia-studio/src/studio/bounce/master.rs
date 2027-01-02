@@ -108,7 +108,7 @@ impl Studio {
     fn master_name(&self) -> Name {
         match self.export_name_at(self.cursor) {
             Ok(Some((scheme, facts))) => Name::Export(scheme, Box::new(facts)),
-            _ => Name::Title(format!("{} master", self.title)),
+            _ => Name::Title(told!("{title} master", title = self.title)),
         }
     }
     /// Get ready to record a run of the transport, if the switch is on.
@@ -117,7 +117,7 @@ impl Studio {
             return Ok(None);
         }
         let folder = self.bounce_folder()?;
-        let title = format!("{} master", self.title);
+        let title = told!("{title} master", title = self.title);
         let takes = self.place("Takes")?;
         let mut wait = 0;
         if let Some(last) = self.printer.master.parts.last() {
@@ -287,10 +287,10 @@ impl Studio {
             let (lost, times) = r.mix.lost();
             if lost > r.lost {
                 r.lost = lost;
-                self.status = format!(
-                    "Slow disk: {} in the recording of the master, {:.2} s in all   •   Playback goes on",
-                    arrange::count(times as usize, "gap"),
-                    lost as f64 / RATE as f64
+                self.status = said!(
+                    "Slow disk: {what} in the recording of the master, {with:.2} s in all   •   Playback goes on",
+                    what = arrange::count(times as usize, "gap"),
+                    with = lost as f64 / RATE as f64
                 );
             }
             if r.mix.failed() || r.mix.full() {
@@ -314,29 +314,31 @@ impl Studio {
             return Ok(());
         };
         let e = ending.remove(k);
-        let gone = |_| Err(anyhow::anyhow!("The writer of the recording stopped"));
+        let gone = |_| Err(anyhow!("The writer of the recording stopped"));
         // After an error the note stays, for the next start of the program.
         let done = e.handle.join().unwrap_or_else(gone)?;
         e.notes.into_iter().for_each(journal::Open::close);
         let Some(done) = done else {
             if e.from_sound {
-                self.status = "The master was silent, so there is no recording".into();
+                self.status = say("The master was silent, so there is no recording").into();
             }
             return Ok(());
         };
         let gaps = match done.holes.len() {
             0 => String::new(),
-            n => format!(" with {}", arrange::count(n, "gap")),
+            n => told!(" with {what}", what = arrange::count(n, "gap")),
         };
         let runs = match done.runs {
             0 | 1 => String::new(),
-            n => format!(" in {n} runs"),
+            n => told!(" in {n} runs", n),
         };
-        self.status = format!(
-            "Recorded {}{runs}{gaps} to {}   •   {} adds it to the project",
-            time(done.frames - done.skipped),
-            saving::short(&done.path),
-            self.key_text("master.add")
+        self.status = said!(
+            "Recorded {time}{runs}{gaps} to {what}   •   {key_text} adds it to the project",
+            time = time(done.frames - done.skipped),
+            runs,
+            gaps,
+            what = saving::short(&done.path),
+            key_text = self.key_text("master.add")
         );
         self.out_made([done.path.clone()]);
         self.printer.master.last = Some(Recording {
@@ -361,7 +363,7 @@ impl Studio {
     /// The last recording as a track of this project.
     pub(in crate::studio) fn master_add(&mut self) -> Result<()> {
         if let Some(why) = self.master_add_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let last = self.printer.master.last.take();
         let mut r = last.context("Record the master first")?;
@@ -378,25 +380,25 @@ impl Studio {
         self.pick_none();
         self.reveal_row(session::folders::Row::Track(self.now.track));
         self.status =
-            "Recording added, muted so that the song is not doubled   •   Ctrl+Z to undo".into();
+            say("Recording added, muted so that the song is not doubled   •   Ctrl+Z to undo").into();
         Ok(())
     }
     pub(in crate::studio) fn master_row(&self) -> Tool {
         let m = &self.printer.master;
         let state = match &m.now {
             Some(_) => time(m.frames()),
-            None if !m.parts.is_empty() => format!("{}, waits", time(m.frames())),
-            None if m.on => "Waits for Play".into(),
-            None => "Off".into(),
+            None if !m.parts.is_empty() => told!("{time}, waits", time = time(m.frames())),
+            None if m.on => say("Waits for Play").into(),
+            None => say("Off").into(),
         };
         tool("Master", "Record master", state, m.on)
     }
     pub(super) fn master_rows(&self) -> [Tool; 4] {
         let m = &self.printer.master;
         let last = match &m.last {
-            Some(r) if r.added == Some(self.key) => "Added".into(),
+            Some(r) if r.added == Some(self.key) => say("Added").into(),
             Some(r) => time(r.done.frames - r.done.skipped),
-            None => "None yet".into(),
+            None => say("None yet").into(),
         };
         [
             self.master_row(),

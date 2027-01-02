@@ -191,7 +191,7 @@ fn sets_are_saved_chosen_copied_renamed_and_deleted() -> Result<()> {
     assert!(!dir.path().join("key-sets.json").exists());
     assert!(m.rename_set("x").is_err() && m.delete_set().is_err());
     assert_eq!(m.use_set(None)?.as_deref(), Some("Own keys"));
-    assert_eq!((m.changes(), m.set(), m.set_name()), (0, None, PROGRAM));
+    assert_eq!((m.changes(), m.set(), &*m.set_name()), (0, None, PROGRAM));
     assert_eq!(m.use_set(None)?, None);
     m.use_set(Some("Own keys"))?;
     assert_eq!(m.label("transport.play"), "F13");
@@ -347,7 +347,7 @@ fn sets_are_worked_from_the_keyboard_and_with_the_pointer() -> Result<()> {
     a.perform(index("keyset.read"))?;
     a.desk.entry.as_mut().unwrap().text.clear();
     a.type_text(&file.display().to_string())?;
-    let told = key(&mut a, "Enter").map_or_else(|e| format!("{e:#}"), |()| a.status.clone());
+    let told = key(&mut a, "Enter").map_or_else(|e| format!("{e:#}"), |()| a.status.to_string());
     assert!(told.contains("not a file with shortcuts"), "{told}");
     assert_eq!(a.desk.map.sets().len(), 2);
     Ok(())

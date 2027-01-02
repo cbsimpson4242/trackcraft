@@ -708,7 +708,7 @@ fn envelope(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: &Clip, map: &Warp, hue
         if on {
             d.circle(x, y, 2., INK);
             let label = match lane {
-                Lane::Pitch => format!("{:+.2} st", p.1 / 100.),
+                Lane::Pitch => told!("{number:+.2} st", number = p.1 / 100.),
                 _ => decibels(p.1),
             };
             let w = d.measure(&label, 10.) + 10.;
@@ -761,9 +761,9 @@ fn cursors(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, ruler: Area, c: &Clip) {
 fn progress(d: &Draw<'_>, v: &View<'_>) -> Option<(String, u64, f32)> {
     let (doing, percent) = v.wave.progress()?;
     let label = if v.wave.working() {
-        format!("{doing}  {percent}%   Esc cancels")
+        told!("{doing}  {percent}%   Esc cancels", doing, percent)
     } else {
-        format!("{doing}  {percent}%")
+        told!("{doing}  {percent}%", doing, percent)
     };
     let w = d.measure(&label, 10.) + 16.;
     Some((label, percent, w))
@@ -795,18 +795,18 @@ pub fn rows(v: &View<'_>, c: &Clip, map: &Warp) -> [(Part, &'static str, String,
     let pitch = if raw {
         // What the speed makes of it.
         let speed = map.source_len() as f64 / map.len().max(1) as f64;
-        format!("{:+.2} st", 12. * speed.log2())
+        told!("{pitch:+.2} st", pitch = 12. * speed.log2())
     } else {
-        format!("{:+.2} st", map.cents() as f64 / 100.)
+        told!("{map:+.2} st", map = map.cents() as f64 / 100.)
     };
     let onsets = if v.wave.listened() {
-        format!("{}%  {}", style.sense, v.wave.onsets(map).len())
+        told!("{sense}%  {onsets}", sense = style.sense, onsets = v.wave.onsets(map).len())
     } else {
-        format!("{}%", style.sense)
+        told!("{sense}%", sense = style.sense)
     };
     let tempo = match v.wave.tempo() {
-        Some(t) => format!("{:.1}", t.bpm),
-        None if v.wave.listened() => "None".into(),
+        Some(t) => told!("{bpm:.1}", bpm = t.bpm),
+        None if v.wave.listened() => say("None").into(),
         None => "…".into(),
     };
     let (option, filled, lit) = stretch::option(Some(map));
@@ -821,10 +821,10 @@ pub fn rows(v: &View<'_>, c: &Clip, map: &Warp) -> [(Part, &'static str, String,
         (
             go(Key::Lane(1)),
             "Edit",
-            lane.into(),
+            say(lane).into(),
             v.wave.lane != Lane::Warp,
         ),
-        (go(Key::Mode(1)), "Mode", style.mode.name().into(), false),
+        (go(Key::Mode(1)), "Mode", say(style.mode.name()).into(), false),
         (
             Part::Knob(Knob::Gain),
             "Gain",
@@ -849,7 +849,7 @@ pub fn rows(v: &View<'_>, c: &Clip, map: &Warp) -> [(Part, &'static str, String,
         (
             Part::Knob(Knob::Strength),
             "Strength",
-            format!("{}%", v.wave.strength),
+            told!("{strength}%", strength = v.wave.strength),
             false,
         ),
         (go(Key::Quantize), "Quantize", at(Key::Quantize), false),
@@ -913,7 +913,9 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
             key(d, cx, cy, cw, ch, on, LIT, heat(v, a));
         }
         let mid = cy + ch / 2.;
-        let value = fit(d, &value, 11., cw * 0.56);
+        let part = share(d, label, &value, (11., 11.), cw - 16., 6.);
+        let most = if crate::lang::now().is_some() { cw - 22. - part } else { cw * 0.56 };
+        let value = fit(d, &value, 11., most);
         let room = cw - 22. - d.measure(&value, 11.);
         let label = fit(d, label, 11., room);
         d.text(cx + 8., mid, 11., &label, TEXT);
@@ -935,29 +937,29 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let at = v
         .wave
         .hover
-        .map_or(String::new(), |t| format!("{:.3} s: ", t / RATE as f64));
+        .map_or(String::new(), |t| told!("{number:.3} s: ", number = t / RATE as f64));
     match part {
-        Part::Ruler => "Click or drag to move the playhead".into(),
+        Part::Ruler => say("Click or drag to move the playhead").into(),
         Part::Markers => at
-            + "double-click adds a marker, drag a marker or onset to move it, right-click removes",
+            + lang::say("double-click adds a marker, drag a marker or onset to move it, right-click removes"),
         Part::Brace => {
-            "Drag to mark a region, its ends or middle to change it, right-click clears".into()
+            say("Drag to mark a region, its ends or middle to change it, right-click clears").into()
         }
         Part::Wave => match v.wave.lane {
             Lane::Warp => {
-                at + "drag marks a region, double-click adds a marker, drag an edge to trim"
+                at + lang::say("drag marks a region, double-click adds a marker, drag an edge to trim")
             }
-            _ => at + "click adds a point, drag moves it, right-click removes it",
+            _ => at + lang::say("click adds a point, drag moves it, right-click removes it"),
         },
-        Part::Bar => "Drag to scroll".into(),
+        Part::Bar => say("Drag to scroll").into(),
         Part::Keyboard => String::new(),
-        Part::Knob(k) => match k {
+        Part::Knob(k) => lang::say(match k {
             Knob::Gain => "Clip gain: drag up or down",
             Knob::Pan => "Clip pan: drag up or down",
             Knob::Pitch => "Pitch: drag up or down",
             Knob::Sense => "Onset sensitivity: drag up or down",
             Knob::Strength => "How far quantizing moves onsets: drag up or down",
-        }
+        })
         .into(),
         // The registry says what they do.
         Part::Do(_) => String::new(),

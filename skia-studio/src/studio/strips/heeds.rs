@@ -81,7 +81,7 @@ impl Studio {
                     // A plug-in can have several.
                     match own.count() {
                         0 => {}
-                        n => k.key += &format!(" and {n} more"),
+                        n => k.key += &told!(" and {n} more", n),
                     }
                 }
             }

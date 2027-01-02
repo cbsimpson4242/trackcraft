@@ -13,7 +13,6 @@ use crate::{
     bridge::Spot as Over,
     session::folders,
 };
-use anyhow::bail;
 use commands::Step;
 
 const GONE: &str = "This is no longer there";
@@ -47,10 +46,10 @@ impl Studio {
         ensure!(clear(&tree, i, &beside), BELOW);
         ensure!(
             n.state.has(State::ENABLED),
-            "{}",
-            match n.name.rsplit_once(", ") {
-                Some((_, why)) if n.role == Role::ListItem => why,
-                _ => "This cannot be used now",
+            "{what}",
+            what = match n.name.rsplit_once(", ") {
+                Some((_, why)) if n.role == Role::ListItem => why.to_string(),
+                _ => told!("This cannot be used now"),
             }
         );
         let text = n.text.as_ref().map(|t| t.text.clone());
@@ -513,7 +512,7 @@ impl Studio {
         );
         let info = auto::info(&self.now.session, owner, &p).context(GONE)?;
         if let Some(why) = auto::fixed(&self.now.session, owner, &p) {
-            bail!("{why}");
+            bail!("{why}", why);
         }
         let v = info.scale.norm(v);
         self.midi.moved = None;

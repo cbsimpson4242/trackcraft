@@ -10,11 +10,11 @@ const ALONE: &str = "The container has no other layer";
 
 /// Some names with a word between the last two.
 fn listed(names: &[String]) -> String {
-    let quoted: Vec<_> = names.iter().map(|n| format!("“{n}”")).collect();
+    let quoted: Vec<_> = names.iter().map(|n| told!("“{n}”", n)).collect();
     match &quoted[..] {
-        [a, b] => format!("{a} and {b}"),
+        [a, b] => told!("{a} and {b}", a, b),
         [a, b, rest @ ..] if !rest.is_empty() => {
-            format!("{a}, {b} and {} more", rest.len())
+            told!("{a}, {b} and {rest} more", a, b, rest = rest.len())
         }
         all => all.concat(),
     }
@@ -48,12 +48,14 @@ impl Studio {
         let lack: Vec<String> = none.into_iter().map(|t| t.layer).collect();
         let lack = match lack.len() {
             0 => String::new(),
-            n => {
-                let have = if n == 1 { "has" } else { "have" };
-                format!("{} {have} no such device at this place", listed(&lack))
-            }
+            n => counted!(
+                n,
+                "{layers} has no such device at this place",
+                "{layers} have no such device at this place",
+                layers = listed(&lack)
+            ),
         };
-        ensure!(!some.is_empty(), "{lack}");
+        ensure!(!some.is_empty(), "{lack}", lack);
         let to: Vec<Param> = some.into_iter().filter_map(|t| t.param).collect();
         let shown = auto::read(s, owner, &p).map_or(String::new(), |v| info.scale.show(v));
         let mut next = s.clone();
@@ -66,10 +68,10 @@ impl Studio {
             lack => format!("   •   {lack}"),
         };
         if !moved {
-            self.status = format!("{} is {shown} in every layer already{lack}", info.name);
+            self.status = said!("{name} is {shown} in every layer already{lack}", name = info.name, shown, lack);
             return Ok(());
         }
-        let label = format!("{} to all layers", info.name);
+        let label = told!("{name} to all layers", name = info.name);
         self.arrange_change(&label, |s| {
             let around = s.clone();
             for q in &to {
@@ -83,12 +85,14 @@ impl Studio {
         for q in &to {
             self.hosted_stand(owner, q);
         }
-        let more = if to.len() == 1 { "layer" } else { "layers" };
-        self.status = format!(
-            "{} is {shown} in {} more {more}{lack}   •   Ctrl+Z to undo",
-            info.name,
-            to.len()
-        );
+        self.status = counted!(
+            to.len(),
+            "{name} is {shown} in {n} more layer{lack}   •   Ctrl+Z to undo",
+            "{name} is {shown} in {n} more layers{lack}   •   Ctrl+Z to undo",
+            name = info.name,
+            shown,
+            lack
+        ).into();
         Ok(())
     }
 }

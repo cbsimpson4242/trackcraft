@@ -61,7 +61,7 @@ fn the_ring_of_actions_is_a_dialog_with_a_list() {
     s.press("Right");
     let t = s.focused();
     let on = s.a.ring().and_then(|r| r.pick).unwrap();
-    assert!(t.name.starts_with(all[on].name), "{t:?}");
+    assert!(t.name.starts_with(&*all[on].name), "{t:?}");
     s.press("Esc");
     assert!(s.a.ring().is_none());
 }

@@ -220,7 +220,7 @@ pub fn addresses(s: &Session, owner: Owner) -> Vec<(String, Param)> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out = vec![];
     for p in auto::list(s, owner) {
-        let Some(info) = auto::info(s, owner, &p) else {
+        let Some(info) = crate::lang::plainly(|| auto::info(s, owner, &p)) else {
             continue;
         };
         let mut at = format!("{}/{}", slug(&info.group), slug(&info.name));
@@ -337,7 +337,7 @@ fn number(v: &Value) -> Told<f64> {
     match v {
         Value::Num(n) => Ok(*n),
         Value::Bool(b) => Ok(f64::from(*b)),
-        v => Err(format!("A number belongs here, not a {}", v.kind())),
+        v => Err(told!("A number belongs here, not a {kind}", kind = v.kind())),
     }
 }
 /// A side of the crossfader as a number: 0 for neither, 1 for A and 2 for B.
@@ -389,23 +389,23 @@ impl<'a> Reach<'a> {
     }
     fn say(&mut self, done: Result<()>) {
         if let Err(e) = done {
-            self.a.status = format!("{e:#}");
+            self.a.status = said!("{e:#}", e);
         }
     }
     /// The numbers of a path from zero.
     fn nth(at: &[Index], i: usize) -> Told<usize> {
         match at.get(i) {
             Some(Index::Num(n)) if *n >= 1 => Ok(*n as usize - 1),
-            Some(Index::Num(n)) => Err(format!("Places count from 1, so {n} is none")),
-            Some(Index::Text(t)) => Err(format!("\"{t}\" is no number of a place")),
-            None => Err("A number is missing".into()),
+            Some(Index::Num(n)) => Err(told!("Places count from 1, so {n} is none", n)),
+            Some(Index::Text(t)) => Err(told!("\"{t}\" is no number of a place", t)),
+            None => Err(say("A number is missing").into()),
         }
     }
     fn words(at: &[Index], i: usize) -> Told<Rc<str>> {
         match at.get(i) {
             Some(Index::Text(t)) => Ok(t.clone()),
-            Some(Index::Num(n)) => Err(format!("{n} is a number where a text belongs")),
-            None => Err("A text is missing".into()),
+            Some(Index::Num(n)) => Err(told!("{n} is a number where a text belongs", n)),
+            None => Err(say("A text is missing").into()),
         }
     }
     /// The track of a path, and how many numbers were used for it.
@@ -527,8 +527,8 @@ impl<'a> Reach<'a> {
             return match aspect {
                 Aspect::Value => (m / 1.5).into(),
                 Aspect::Text if m < 0.001 => "-inf dB".into(),
-                Aspect::Text => format!("{:.1} dB", 20. * m.log10() + 0.).into(),
-                Aspect::Name => "Master volume".into(),
+                Aspect::Text => told!("{what:.1} dB", what = 20. * m.log10() + 0.).into(),
+                Aspect::Name => say("Master volume").into(),
                 Aspect::Steps => 0usize.into(),
                 Aspect::Touch => false.into(),
             };
@@ -641,7 +641,7 @@ impl<'a> Reach<'a> {
     pub fn texts(&mut self, p: &Place, at: &[Index]) -> Vec<String> {
         let names = |a: &mut Studio, owner, whose: &str| -> Vec<String> {
             let all = a.addresses(owner);
-            all.iter().map(|x| format!("{whose}{}", x.0)).collect()
+            all.iter().map(|x| format!("{whose}{what}", what = x.0)).collect()
         };
         match p.spot {
             Spot::Param => {
@@ -850,7 +850,7 @@ impl<'a> Reach<'a> {
             }
             Field::Color => {
                 let Some(c) = rgb(&v.show()) else {
-                    return Err("A color is written \"#ff8000\"".into());
+                    return Err(crate::lang::say("A color is written \"#ff8000\"").into());
                 };
                 let color = interchange::nearest_hue(c);
                 if color != l.look.color {
@@ -938,7 +938,7 @@ impl<'a> Reach<'a> {
             Cell::Record => {
                 let taking = a.live.take.as_ref().is_some_and(|t| t.is(i, j));
                 if filled {
-                    a.status = "This slot has a clip already".into();
+                    a.status = say("This slot has a clip already").into();
                     Ok(())
                 } else {
                     let armed = taking || a.live.armed(i);
@@ -999,8 +999,8 @@ impl<'a> Reach<'a> {
     }
 }
 
-impl World for Reach<'_> {
-    fn read(&mut self, p: &'static Place, at: &[Index], aspect: Aspect) -> Told<Value> {
+impl Reach<'_> {
+    fn read_place(&mut self, p: &'static Place, at: &[Index], aspect: Aspect) -> Told<Value> {
         if p.kind == Kind::Setting {
             let knob = self.knob(p.spot, at)?;
             let named = p.spot == Spot::Knob && aspect == Aspect::Name;
@@ -1192,7 +1192,7 @@ impl World for Reach<'_> {
                     return Ok(Value::None);
                 }
                 match s.scene(j).name {
-                    n if n.is_empty() => format!("Scene {}", j + 1).into(),
+                    n if n.is_empty() => told!("Scene {number}", number = j + 1).into(),
                     n => n.into(),
                 }
             }
@@ -1226,10 +1226,10 @@ impl World for Reach<'_> {
             Spot::CommandName | Spot::CommandReady => {
                 let id = Self::words(at, 0)?;
                 let Some(i) = commands::registry().find(&id) else {
-                    return Err(format!("There is no command called {id}"));
+                    return Err(told!("There is no command called {id}", id));
                 };
                 match p.spot {
-                    Spot::CommandName => commands::registry().list[i].name.as_ref().into(),
+                    Spot::CommandName => commands::registry().list[i].name.english().into(),
                     _ => a.blocked_in(i, &a.layers()).is_none().into(),
                 }
             }
@@ -1242,12 +1242,19 @@ impl World for Reach<'_> {
             _ => Value::None,
         })
     }
+}
+impl World for Reach<'_> {
+    /// Scripts and the network compare words with others, so they get them as
+    /// they are in every language.
+    fn read(&mut self, p: &'static Place, at: &[Index], aspect: Aspect) -> Told<Value> {
+        crate::lang::plainly(|| self.read_place(p, at, aspect))
+    }
     fn write(&mut self, p: &'static Place, at: &[Index], aspect: Aspect, v: &Value) -> Told<()> {
         if p.kind == Kind::Setting {
             let knob = self.knob(p.spot, at)?;
             let Some(knob) = knob else { return Ok(()) };
             if self.far && matches!(&knob, Knob::Param(_, p) if net::connector(p)) {
-                return Err("Connectors are chosen at the program itself".into());
+                return Err(say("Connectors are chosen at the program itself").into());
             }
             match aspect {
                 Aspect::Touch => self.touch(knob, v.yes()),
@@ -1259,7 +1266,7 @@ impl World for Reach<'_> {
             return Ok(());
         }
         if !p.write {
-            return Err(format!("{} can only be read", p.script()));
+            return Err(told!("{script} can only be read", script = p.script()));
         }
         // Numbers stay between their ends.
         let n = match p.kind {
@@ -1313,7 +1320,7 @@ impl World for Reach<'_> {
                     (false, _) => (None, None),
                     (true, Some((a, b))) => (Some(a), Some(b)),
                     (true, None) => {
-                        self.a.status = "Mark a stretch of the song or a loop first".into();
+                        self.a.status = say("Mark a stretch of the song or a loop first").into();
                         return Ok(());
                     }
                 };
@@ -1335,7 +1342,7 @@ impl World for Reach<'_> {
                 if mode != self.a.envelope.mode && mode < envelope::MODES.len() {
                     self.a.finish_write();
                     self.a.envelope.mode = mode;
-                    self.a.status = format!("Automation   •   {}", envelope::MODES[mode]);
+                    self.a.status = said!("Automation   •   {what}", what = envelope::MODES[mode]);
                 }
             }
             Spot::Clip(Part::Devices) => {
@@ -1352,7 +1359,7 @@ impl World for Reach<'_> {
             }
             // It opens a port of this computer.
             Spot::SyncOn if self.far => {
-                return Err("The shared session is turned on and off at the computer".into())
+                return Err(say("The shared session is turned on and off at the computer").into())
             }
             Spot::SyncOn => {
                 let now = self.a.sync.meet.on();
@@ -1499,7 +1506,7 @@ impl World for Reach<'_> {
                     None => {}
                 }
             }
-            Spot::Status => self.a.status = v.show().chars().take(200).collect(),
+            Spot::Status => self.a.status = v.show().chars().take(200).collect::<String>().into(),
             _ => {}
         }
         Ok(())
@@ -1509,7 +1516,7 @@ impl World for Reach<'_> {
         let key = |v: f64| {
             let k = Some(v).filter(|k| k.fract() == 0. && (0. ..128.).contains(k));
             k.map(|k| k as u8)
-                .ok_or_else(|| format!("Keys go from 0 to 127, not {v}"))
+                .ok_or_else(|| told!("Keys go from 0 to 127, not {v}", v))
         };
         let word = *p.parts.last().expect("a path has parts");
         // Two of a kind differ by their last word.
@@ -1641,7 +1648,7 @@ impl World for Reach<'_> {
             Spot::Window(_) => {
                 let n = arg(0)?;
                 if n.fract() != 0. || !(1. ..=windows::MOST as f64).contains(&n) {
-                    return Err(format!("Windows go from 1 to {}, not {n}", windows::MOST));
+                    return Err(told!("Windows go from 1 to {what}, not {n}", what = windows::MOST, n));
                 }
                 let done = self.a.window_send(Some(n as usize - 1));
                 self.say(done);
@@ -1709,7 +1716,7 @@ impl World for Reach<'_> {
             Spot::NotesControl => {
                 let n = arg(0)?;
                 if n.fract() != 0. || !(0. ..120.).contains(&n) {
-                    return Err(format!("Controllers go from 0 to 119, not {n}"));
+                    return Err(told!("Controllers go from 0 to 119, not {n}", n));
                 }
                 self.note(LiveMidi::Control {
                     channel: 0,
@@ -1725,16 +1732,16 @@ impl World for Reach<'_> {
             Spot::Command => {
                 let id = Self::words(at, 0)?;
                 if commands::registry().find(&id).is_none() {
-                    return Err(format!("There is no command called {id}"));
+                    return Err(told!("There is no command called {id}", id));
                 }
                 // Pages for a kind of device are a file of this computer.
                 let kept = self.a.view_level() == remote::Level::Kind;
                 if self.far && kept && &*id == "remote.take" {
-                    return Err("Pages for a kind of device are made at the computer".into());
+                    return Err(say("Pages for a kind of device are made at the computer").into());
                 }
                 if self.c.window > 0 && id.starts_with("go.") {
                     if let Err(e) = self.a.window_to(self.c.window - 1, true) {
-                        self.a.status = format!("{e:#}");
+                        self.a.status = said!("{e:#}", e);
                         return Ok(());
                     }
                 }

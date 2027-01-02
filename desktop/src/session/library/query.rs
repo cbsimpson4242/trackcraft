@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Searching the library: words, filters, collections and order.
+use crate::lang::say;
 use super::*;
 use serde_json::{Map, Value};
 use std::{
@@ -92,7 +93,7 @@ impl Facet {
             Self::Tag => "Tag",
             Self::Creator => "Creator",
             Self::Device => "Device",
-            Self::Key => "Key",
+            Self::Key => crate::lang::twice::arm::TONALITY,
             Self::Tempo => "Tempo",
             Self::Rating => "Rating",
             Self::Source => "Place",
@@ -113,9 +114,9 @@ pub const TEMPOS: [(&str, f32, f32); 7] = [
 ];
 fn stars(n: u8) -> String {
     match n {
-        5 => "5 stars".into(),
-        1 => "1 star or more".into(),
-        n => format!("{n} stars or more"),
+        5 => say("5 stars").into(),
+        1 => say("1 star or more").into(),
+        n => told!("{n} stars or more", n),
     }
 }
 impl Filter {
@@ -161,7 +162,7 @@ impl Filter {
             Facet::Tempo => {
                 let name = |t: &(f32, f32)| {
                     let known = TEMPOS.iter().find(|x| (x.1, x.2) == *t);
-                    known.map_or_else(|| format!("{:.0} to {:.0}", t.0, t.1), |x| x.0.into())
+                    known.map_or_else(|| told!("{what:.0} to {with:.0}", what = t.0, with = t.1), |x| x.0.into())
                 };
                 self.tempo.iter().map(name).collect()
             }
@@ -336,7 +337,16 @@ impl<'a> Sieve<'a> {
     fn says(&self, i: &Item) -> bool {
         let fits = &self.of.fits;
         let fit = fits.is_empty() || i.sort().is_some_and(|k| fits.contains(&k));
-        fit && self.words.iter().all(|w| i.text.contains(w.as_str()))
+        if !fit || self.words.iter().all(|w| i.text.contains(w.as_str())) {
+            return fit;
+        }
+        // Or by the name in the language in use, word by word.
+        if lang::now().is_none() || !i.speaks() {
+            return false;
+        }
+        let local = i.local_text();
+        let has = |w: &String| i.text.contains(w.as_str()) || local.contains(w.as_str());
+        self.words.iter().all(has)
     }
     fn passes(&self, of: Facet, i: &Item) -> bool {
         let any = |all: &[String], x: &str| {
@@ -374,18 +384,29 @@ impl<'a> Sieve<'a> {
     /// How well the words fit, more for the better.
     fn score(&self, i: &Item) -> i32 {
         let name = i.small_name();
-        let word = |w: &String| match name.find(w.as_str()) {
-            Some(0) if name.len() == w.len() => 100,
-            Some(0) => 60,
-            Some(at) if !name[..at].ends_with(char::is_alphanumeric) => 40,
-            Some(_) => 20,
-            None => 0,
+        let local = match lang::now() {
+            Some(_) if i.speaks() => i.called().to_lowercase(),
+            _ => String::new(),
         };
+        let word = |w: &String| rate(name, w).max(rate(&local, w));
         let sum: i32 = self.words.iter().map(word).sum();
         sum + i32::from(i.favourite) * 3 + (i.uses.min(8)) as i32
     }
 }
+fn rate(name: &str, w: &str) -> i32 {
+    match name.find(w) {
+        Some(0) if name.len() == w.len() => 100,
+        Some(0) => 60,
+        Some(at) if !name[..at].ends_with(char::is_alphanumeric) => 40,
+        Some(_) => 20,
+        None => 0,
+    }
+}
 impl Item {
+    /// It has words of the program, which are others in another language.
+    fn speaks(&self) -> bool {
+        !matches!(self.origin, Origin::File(_)) || !self.about.category.is_empty()
+    }
     /// The sort of preset that it would be.
     pub fn sort(&self) -> Option<preset::Kind> {
         match (&self.what, &self.origin) {
@@ -396,7 +417,7 @@ impl Item {
         }
     }
     /// Which part of the library it is in, for the column of places.
-    pub fn place(&self) -> &str {
+    pub fn place(&self) -> &'static str {
         match &self.origin {
             Origin::Factory(_) => "Factory",
             Origin::Offered(..) => "Plug-ins",
@@ -493,7 +514,7 @@ pub fn run(from: &Arc<Catalogue>, filter: &Filter, order: Order, book: &[Collect
                 .collect(),
             _ => {
                 let mut all: Vec<_> = names.into_iter().collect();
-                all.sort_by_cached_key(|x| (x.0.to_lowercase(), x.0));
+                all.sort_by_cached_key(|x| (lang::order(&lang::known(x.0).words()), x.0));
                 all.truncate(MOST);
                 all.into_iter().map(|(x, n)| (x.into(), n)).collect()
             }
@@ -524,6 +545,9 @@ fn bump_name<'a>(map: &mut HashMap<&'a str, u32>, name: &'a str) {
 fn sort(rows: &mut [u32], from: &Catalogue, sieve: &Sieve<'_>, order: Order) {
     let item = |r: &u32| &from.items[*r as usize];
     let down = std::cmp::Reverse::<u64>;
+    if lang::now().is_some() {
+        rows.sort_by_cached_key(|r| lang::order(&item(r).called()));
+    }
     match order {
         Order::Name => {}
         Order::Match if sieve.words.is_empty() => {}
@@ -548,6 +572,8 @@ pub struct Ask {
 struct Desk {
     /// Only the latest question matters.
     ask: Option<Ask>,
+    /// The language of whoever asks.
+    tongue: Option<&'static lang::Tongue>,
     found: Option<Found>,
     closed: bool,
 }
@@ -562,7 +588,7 @@ impl Default for Finder {
         std::thread::spawn(move || {
             let (lock, bell) = &*own;
             loop {
-                let ask = {
+                let (ask, tongue) = {
                     let Ok(mut d) = lock.lock() else { return };
                     while d.ask.is_none() && !d.closed {
                         let Ok(next) = bell.wait(d) else { return };
@@ -571,10 +597,11 @@ impl Default for Finder {
                     if d.closed {
                         return;
                     }
-                    d.ask.take()
+                    (d.ask.take(), d.tongue)
                 };
                 let Some(ask) = ask else { continue };
-                let mut found = run(&ask.from, &ask.filter, ask.order, &ask.book);
+                let find = || run(&ask.from, &ask.filter, ask.order, &ask.book);
+                let mut found = lang::speaking(tongue, find);
                 found.number = ask.number;
                 let Ok(mut d) = lock.lock() else { return };
                 d.found = Some(found);
@@ -586,7 +613,7 @@ impl Default for Finder {
 impl Finder {
     pub fn ask(&self, ask: Ask) {
         if let Ok(mut d) = self.desk.0.lock() {
-            d.ask = Some(ask);
+            (d.ask, d.tongue) = (Some(ask), lang::now());
         }
         self.desk.1.notify_one();
     }

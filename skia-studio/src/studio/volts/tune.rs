@@ -43,7 +43,7 @@ impl Studio {
     /// Begin, or end what has begun.
     pub(in crate::studio) fn tuner_press(&mut self) -> Result<()> {
         if self.wires.tuner.job.take().is_some() {
-            self.status = "Calibration stopped. Nothing was changed".into();
+            self.status = say("Calibration stopped. Nothing was changed").into();
             return Ok(());
         }
         let (seat, m) = self.tuner_seat()?;
@@ -63,7 +63,7 @@ impl Studio {
                 if (owner, way, module) == seat);
             if let Some(other) = claims::clash(&claimed, i).filter(|_| own) {
                 let (channel, name) = (c.jack.label(), &other.name);
-                anyhow::bail!("Output {channel} is not free: {name}");
+                bail!("Output {channel} is not free: {name}", channel, name);
             }
         }
         let task = Task {
@@ -81,7 +81,7 @@ impl Studio {
         let job = Calibration::start(&self.rig(), task)?;
         self.wires.tuner.job = Some((job, seat));
         self.status =
-            "Calibrating   •   The gear plays a row of tones, twice. Press again to stop".into();
+            say("Calibrating   •   The gear plays a row of tones, twice. Press again to stop").into();
         Ok(())
     }
     pub(in crate::studio) fn tuner_tick(&mut self) {
@@ -91,14 +91,14 @@ impl Studio {
         let seat = *seat;
         if self.play.is_some() {
             self.tuner_stop();
-            self.status = "Calibration stopped, as the song plays. Nothing was changed".into();
+            self.status = say("Calibration stopped, as the song plays. Nothing was changed").into();
             return;
         }
         let Some(found) = job.poll() else { return };
         self.tuner_stop();
         let done = found.and_then(|f| self.tuner_done(seat, f));
         if let Err(e) = done {
-            self.status = format!("Not calibrated: {e:#}");
+            self.status = said!("Not calibrated: {e:#}", e);
         }
     }
     fn tuner_done(&mut self, (owner, way, id): Seat, found: Found) -> Result<()> {
@@ -125,9 +125,11 @@ impl Studio {
             Ok(())
         })?;
         self.rebuild()?;
-        self.status = format!(
-            "{name}: in tune within {:.1} cents, {:.0} without   •   Ctrl+Z to undo",
-            found.after, found.before
+        self.status = said!(
+            "{name}: in tune within {after:.1} cents, {before:.0} without   •   Ctrl+Z to undo",
+            name,
+            after = found.after,
+            before = found.before
         );
         Ok(())
     }
@@ -141,7 +143,7 @@ impl Studio {
         let short: String = place.chars().take(Tuning::LONGEST - 4).collect();
         let names = (1..).map(|n| match n {
             1 => short.clone(),
-            n => format!("{short} {n}"),
+            n => told!("{short} {n}", short, n),
         });
         let mut free = names.filter(|n| !n.is_empty() && all.iter().all(|t| t.name != *n));
         free.next().unwrap_or_default()
@@ -201,7 +203,7 @@ impl Studio {
             self.tuning_keep(&t);
         }
         self.rebuild()?;
-        self.status = format!("This calibration is {name}");
+        self.status = said!("This calibration is {name}", name);
         Ok(())
     }
 }

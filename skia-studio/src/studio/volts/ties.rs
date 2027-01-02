@@ -4,7 +4,6 @@
 //! the program is sent to or comes from. None of it is a connector of the audio
 //! device, so nothing here can clash.
 use super::*;
-use anyhow::bail;
 use crate::session::hosted::Seat;
 
 pub(super) const PLUGINS: &str = "Plug-ins";
@@ -31,7 +30,7 @@ impl Studio {
         let s = &self.now.session;
         let called = |owner, p: &audio::plugins::Plugin| {
             let own = bay::name(s, owner).unwrap_or_default();
-            format!("{own}, {}", p.name())
+            told!("{own}, {what}", own, what = p.name())
         };
         let mut all = vec![];
         for (seat, on, p) in s.seats() {
@@ -43,12 +42,12 @@ impl Studio {
                     _ => " after its fader",
                 };
                 let input = match p.sides().len() {
-                    0 | 1 => "side input".to_string(),
+                    0 | 1 => say("side input").to_string(),
                     _ => p.side_name(at),
                 };
                 all.push(Tie {
-                    name: format!("{}: {input}", called(seat.owner, p)),
-                    value: format!("Hears {}{when}", self.key_name(tap.key)),
+                    name: told!("{called}: {input}", called = called(seat.owner, p), input),
+                    value: told!("Hears {key_name}{when}", key_name = self.key_name(tap.key), when),
                     to: To::Side(seat, at),
                 });
             }
@@ -62,11 +61,11 @@ impl Studio {
             };
             let name = match p.has().outs.get(out as usize).map(|o| o.name.trim()) {
                 Some(name) if !name.is_empty() => name.to_string(),
-                _ => format!("output {}", out + 2),
+                _ => told!("output {out}", out = out + 2),
             };
             all.push(Tie {
-                name: format!("{}: {name}", called(auto::Owner::Track(from), p)),
-                value: format!("Heard on {}", t.lane.name),
+                name: told!("{called}: {name}", called = called(auto::Owner::Track(from), p), name),
+                value: told!("Heard on {name}", name = t.lane.name),
                 to: To::Track(i),
             });
         }
@@ -95,12 +94,12 @@ impl Studio {
                 ];
                 let words: Vec<_> = words.iter().filter(|w| w.0).map(|w| w.1).collect();
                 let words = match words.is_empty() {
-                    true => "nothing chosen".into(),
+                    true => say("nothing chosen").into(),
                     false => words.join(", "),
                 };
                 all.push(Tie {
                     name: name.clone(),
-                    value: format!("{does}: {words}"),
+                    value: told!("{does}: {words}", does, words),
                     to: To::Port(id.clone()),
                 });
             }
@@ -110,7 +109,7 @@ impl Studio {
     /// Go to what a row is about, or take the side input away.
     pub(super) fn tie_tool(&mut self, tie: Option<Tie>, d: i32) -> Result<()> {
         let Some(tie) = tie else {
-            self.status = "Nothing in the project uses one".into();
+            self.status = say("Nothing in the project uses one").into();
             return Ok(());
         };
         match (&tie.to, d < 0) {
@@ -122,7 +121,7 @@ impl Studio {
                     Ok(())
                 })?;
                 self.rebuild()?;
-                self.status = format!("{} hears nothing now", tie.name);
+                self.status = said!("{name} hears nothing now", name = tie.name);
                 return Ok(());
             }
             (To::Track(_), true) => {
@@ -135,7 +134,7 @@ impl Studio {
             (To::Track(i), _) => self.show_track(*i)?,
             (To::Port(id), _) => self.sync_show_port(id)?,
         }
-        self.status = format!("{}   •   {}", tie.name, tie.value);
+        self.status = said!("{name}   •   {value}", name = tie.name, value = tie.value);
         Ok(())
     }
 }

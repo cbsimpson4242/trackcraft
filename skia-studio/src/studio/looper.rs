@@ -205,7 +205,7 @@ impl Studio {
         let mut out = vec![];
         for kind in kinds {
             let slot = if over && out.is_empty() { Some(j) } else { free.next() };
-            let full = || format!("{} has no free slot after scene {j}", lane.name);
+            let full = || told!("{name} has no free slot after scene {j}", name = lane.name, j);
             out.push((i, slot.with_context(full)?, kind));
         }
         Ok(out)
@@ -231,8 +231,9 @@ impl Studio {
             let free = (j..count).any(|k| s.slot_free(i, k));
             ensure!(
                 over || free,
-                "{} has no free slot after scene {j}",
-                lane.name
+                "{name} has no free slot after scene {j}",
+                name = lane.name,
+                j
             );
             all.extend(self.take_slots(i, j, over)?);
         }
@@ -390,15 +391,15 @@ impl Studio {
             noted: false,
         });
         self.status = match (same, bars) {
-            (Some(_), _) => "Recording another take from the next launch point".into(),
+            (Some(_), _) => say("Recording another take from the next launch point").into(),
             (_, 0) => {
-                "Recording from the next launch point • press the slot again to loop it".into()
+                say("Recording from the next launch point • press the slot again to loop it").into()
             }
-            (_, 1) => "Recording one bar from the next launch point, then looping".into(),
-            (_, n) => format!("Recording {n} bars from the next launch point, then looping"),
+            (_, 1) => say("Recording one bar from the next launch point, then looping").into(),
+            (_, n) => said!("Recording {n} bars from the next launch point, then looping", n),
         };
         if let Some(take) = self.live.take.as_ref().filter(|t| t.round.many()) {
-            self.status = take.round.says(bars == 0 && same.is_none());
+            self.status = take.round.says(bars == 0 && same.is_none()).into();
         }
         Ok(())
     }
@@ -420,8 +421,8 @@ impl Studio {
                 self.take_drop(take, false);
             }
             self.status = match items[..] {
-                [(_, slot)] => format!("Recording into slot {} cancelled", slot + 1),
-                _ => "Recording cancelled".into(),
+                [(_, slot)] => said!("Recording into slot {slot} cancelled", slot = slot + 1),
+                _ => say("Recording cancelled").into(),
             };
             return Ok(());
         }
@@ -437,7 +438,7 @@ impl Studio {
         }
         take.end = Some(take.end.map_or(end, |e| e.min(end)));
         take.again = again;
-        self.status = "Take ends at the next launch point".into();
+        self.status = say("Take ends at the next launch point").into();
         self.take_tick()
     }
     /// Something else is about to start or stop on these tracks.
@@ -574,7 +575,7 @@ impl Studio {
                 }
                 let kept = self.take_drop(take, true);
                 Err(match kept {
-                    Some(path) => e.context(format!("Partial take kept at {path}")),
+                    Some(path) => e.context(told!("Partial take kept at {path}", path)),
                     None => e,
                 })
             }
@@ -634,7 +635,7 @@ impl Studio {
         );
         let lost: u64 = take.reels.iter().map(|r| r.lost().0).sum();
         if lost > 0 {
-            self.status = format!("{lost} frames were lost   •   Silence stands in their place");
+            self.status = said!("{lost} frames were lost   •   Silence stands in their place", lost);
         }
         if !take.noted {
             if let Some(skips) = self.take_skips(take) {
@@ -760,9 +761,9 @@ impl Studio {
             jobs.push((item.track, place, shots, tape, !item.over && named));
         }
         let status = match (cuts.len(), take.items.len()) {
-            (1, 1) => "Take kept in its slot".into(),
-            (1, _) => "Takes kept in their slots".into(),
-            (n, _) => format!("{n} takes kept   •   Number {} of them plays on", plays + 1),
+            (1, 1) => say("Take kept in its slot").into(),
+            (1, _) => say("Takes kept in their slots").into(),
+            (n, _) => told!("{n} takes kept   •   Number {plays} of them plays on", n, plays = plays + 1),
         };
         self.grid_change(&status, |s| {
             for (i, slot, mut shots, tape, named) in jobs {
@@ -786,13 +787,13 @@ impl Studio {
             None => self.panel.soon(),
         }
         if count == 0 {
-            self.status = "No notes received. The slot loops in silence".into();
+            self.status = say("No notes received. The slot loops in silence").into();
             return Ok(());
         }
         // A step of its own, so that one undo gives back how it was played.
         let (grid, name) = GRIDS[self.recorder().grid as usize % GRIDS.len()];
         if grid > 0 && !keys.is_empty() {
-            self.grid_change(&format!("Take moved to {name}"), |s| {
+            self.grid_change(&told!("Take moved to {name}", name), |s| {
                 keys.into_iter().try_for_each(|(i, slot)| {
                     s.quantize_last(i, session::takes::Place::Slot(slot), grid, cuts.len())
                 })
@@ -807,7 +808,7 @@ impl Studio {
             return Ok(());
         };
         if end <= take.start {
-            self.status = "Stopped before the take began. Nothing recorded".into();
+            self.status = say("Stopped before the take began. Nothing recorded").into();
             self.take_drop(take, false);
             return Ok(());
         }
@@ -826,18 +827,18 @@ impl Studio {
         let end = take.end.unwrap_or(end);
         let notes = take.items.iter().all(|i| i.file.is_none());
         if notes && take.events.is_empty() && take.notes.is_empty() {
-            self.status = "No notes received".into();
+            self.status = say("No notes received").into();
             return Ok(());
         }
         let kept = match self.take_skips(&take) {
             Some(skips) => self.take_keep(&mut take, end, clock, skips),
-            None => Err(anyhow::anyhow!("The input never started")),
+            None => Err(anyhow!("The input never started")),
         };
         if let Err(e) = kept {
             let path = self.take_drop(take, true);
             return Err(e.context(match path {
-                Some(path) => format!("Take kept at {path}"),
-                None => "The notes were not kept".into(),
+                Some(path) => told!("Take kept at {path}", path),
+                None => say("The notes were not kept").into(),
             }));
         }
         Ok(())
@@ -848,7 +849,7 @@ impl Studio {
     pub(super) fn dub_toggle(&mut self) -> Result<()> {
         if self.live.dub.is_some() {
             self.dub_end();
-            self.status = "Overdub off".into();
+            self.status = say("Overdub off").into();
             return Ok(());
         }
         ensure!(self.live.take.is_none(), "Finish the take first");
@@ -872,16 +873,16 @@ impl Studio {
             played: self.live.heard.get(&i).cloned().into_iter().collect(),
             merged: None,
         });
-        self.status = format!(
-            "Overdub on {} • play along, O ends it",
-            self.now.session.tracks[i].lane.name
+        self.status = said!(
+            "Overdub on {name} • play along, O ends it",
+            name = self.now.session.tracks[i].lane.name
         );
         Ok(())
     }
     pub(super) fn dub_end(&mut self) {
         if self.live.dub.is_some() {
             if let Err(e) = self.dub_merge(true) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
             self.live.dub = None;
         }
@@ -969,7 +970,7 @@ impl Studio {
         }
         self.rebuild()?;
         let n: usize = added.iter().map(|a| a.1.len()).sum();
-        self.status = format!("{n} note{} added", if n == 1 { "" } else { "s" });
+        self.status = counted!(n, "{n} note added", "{n} notes added").into();
         Ok(())
     }
 

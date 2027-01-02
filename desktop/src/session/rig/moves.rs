@@ -380,8 +380,8 @@ impl Track {
         );
         ensure!(
             l.players.len() < hosted::MAX_PLAYERS,
-            "Up to {} note effects in front of an instrument",
-            hosted::MAX_PLAYERS
+            "Up to {what} note effects in front of an instrument",
+            what = hosted::MAX_PLAYERS
         );
         let at = at.min(l.players.len());
         l.players.insert(at, player);

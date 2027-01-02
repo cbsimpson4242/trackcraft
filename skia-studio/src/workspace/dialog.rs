@@ -30,7 +30,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let more = lines.len().saturating_sub(LINES);
     if more > 0 {
         lines.truncate(LINES - 1);
-        lines.push(format!("and {} more", more + 1));
+        lines.push(told!("and {more} more", more = more + 1));
     }
     let top = 46. + lines.len() as f32 * LINE + if lines.is_empty() { 0. } else { 8. };
     let below = top + f.items.len() as f32 * ROW + 8.;
@@ -71,10 +71,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
 fn note(d: &mut Draw<'_>, f: &Dialog, x: f32, y: f32, room: f32) {
     let ink = if f.note.is_empty() { DIM } else { HOT };
     let text = match f.note.as_str() {
-        "" => "Tab goes on   •   Enter uses it   •   Esc cancels",
+        "" => say("Tab goes on   •   Enter uses it   •   Esc cancels"),
         why => why,
     };
-    let lines = palette::wrap(d, text, 10., room);
+    let lines = palette::wrap(d, own(text), 10., room);
     let from = y + 13. - (lines.len().min(3) - 1) as f32 * 7.;
     for (n, l) in lines.iter().take(3).enumerate() {
         d.text(x, from + n as f32 * 14., 10., l, ink);
@@ -114,7 +114,7 @@ fn item(
                 if *set { "Yes" } else { "No" },
                 TEXT,
             );
-            let about = fit(d, about, 11., w - 46.);
+            let about = fit(d, known(about), 11., w - 46.);
             d.text(x + 44., cy, 11., &about, MID);
         }
         Field::Pick { choices, at } => {
@@ -125,7 +125,7 @@ fn item(
                 d.rect(x - 0.5, cy - 11.5, kw + 1., 25., 5., INK);
             }
             key(d, x, cy - 11., kw, 23., false, LIT, heat(v, a));
-            let text = choices.get(*at).map_or("", |c| c);
+            let text = known(choices.get(*at).map_or("", |c| c));
             let text = fit(d, text, 11., kw - 32.);
             d.center(x + kw / 2., cy + 1., 11., &text, TEXT);
             for way in [-1., 1.] {
@@ -140,7 +140,7 @@ fn item(
                     ink,
                 );
             }
-            let about = fit(d, about, 11., w - kw - 12.);
+            let about = fit(d, known(about), 11., w - kw - 12.);
             d.text(x + kw + 12., cy, 11., &about, MID);
         }
     }

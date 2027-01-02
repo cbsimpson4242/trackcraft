@@ -114,9 +114,9 @@ impl Builder<'_> {
                 Some(at) => at,
                 None => {
                     if bars > most || set.notes.len() > MAX_NOTES {
-                        self.report.lost(format!(
-                            "Clip {:?}, which is longer than a track of notes can be",
-                            job.piece.name
+                        self.report.lost(told!(
+                            "Clip {name:?}, which is longer than a track of notes can be",
+                            name = job.piece.name
                         ));
                         continue;
                     }

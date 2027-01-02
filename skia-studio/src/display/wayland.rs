@@ -2,7 +2,8 @@
 //! What the Wayland compositor offers. SDL uses it but does not tell, so the
 //! program asks once by itself, over a connection of its own that it closes
 //! again. That takes a few messages of the wire protocol and no library.
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use std::{
     collections::HashMap,
     io::{Read, Write},
@@ -280,14 +281,14 @@ fn listen(
         let mut words = Words(&head);
         let (object, second) = (words.word()?, words.word()?);
         let (len, code) = ((second >> 16) as usize, second as u16);
-        ensure!((8..=LARGEST).contains(&len), "A message of {len} bytes");
+        ensure!((8..=LARGEST).contains(&len), "A message of {len} bytes", len);
         let mut body = vec![0; len - 8];
         socket.read_exact(&mut body)?;
         let mut words = Words(&body);
         match (object, code) {
             (DISPLAY, 0) => {
                 let _which = (words.word()?, words.word()?);
-                bail!("The compositor refused: {}", words.text()?);
+                bail!("The compositor refused: {words}", words = words.text()?);
             }
             (DISPLAY, _) => {}
             (o, 0) if o == mark => return Ok(()),

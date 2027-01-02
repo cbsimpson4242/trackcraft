@@ -60,7 +60,7 @@ pub(super) fn key_names(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
     let mut spans = spans(roll, f, a.x + a.w).into_iter().skip(1).peekable();
     while let Some((x, _, key)) = spans.next() {
         let next = spans.peek().map_or(a.x + a.w, |n| n.0);
-        let label = key.map_or("No key".into(), |k| k.label());
+        let label = key.map_or(say("No key").into(), |k| k.told());
         let label = fit(d, &label, 9., next - x - 10.);
         if !label.is_empty() {
             let w = d.measure(&label, 9.) + 8.;
@@ -187,7 +187,7 @@ pub(super) fn releases(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32
     let (ux, uy) = d.unit();
     d.text(14., a.y + 8., 10., "Release", MID);
     if let Some(n) = roll.focus().filter(|_| roll.lifting()) {
-        d.text(14., a.y + 22., 11., &level_of(&n, true).to_string(), TEXT);
+        d.text(14., a.y + 22., 11., level_of(&n, true).to_string(), TEXT);
     }
     d.clip(a.x, a.y, a.w, a.h);
     d.rect(a.x, a.y, a.w, a.h, 0., INK);
@@ -325,8 +325,8 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
         } else {
             value
         };
+        let on = item.look == Look::Switch && value == say("On");
         let value = fit(d, &value, 10., 92.);
-        let on = item.look == Look::Switch && value == "On";
         d.right(edge, cy, 10., &value, if on { HOT } else { TEXT });
         let wide = edge - x - 16. - d.measure(&value, 10.);
         let label = fit(d, item.label, 11., wide);
@@ -341,7 +341,7 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
     }
     let fy = y + h - 6. - foot;
     d.rect(x + 4., fy, w - 8., 1., 0., RULE);
-    let key = t.here.map_or("No key".into(), |k| k.label());
+    let key = t.here.map_or(say("No key").into(), |k| k.told());
     let sound = roll.chord_name(v.playing).unwrap_or_default();
     let sound = fit(d, &sound, 10., w / 2.);
     d.right(x + w - 9., fy + 9., 10., &sound, HOT);
@@ -355,8 +355,8 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
     let mut lines = vec![String::new()];
     for word in words.split(' ') {
         let last = lines.last_mut().unwrap();
-        let longer = format!("{last} {word}");
-        if d.measure(longer.trim(), 9.) <= w - 18. {
+        let longer = told!("{last} {word}", last, word);
+        if d.measure(own(longer.trim()), 9.) <= w - 18. {
             *last = longer.trim().into();
         } else {
             lines.push(word.into());
@@ -403,18 +403,18 @@ pub(super) fn hand(roll: &Roll) -> &'static str {
 /// Status line text for what belongs to the tools.
 pub(super) fn describe(roll: &Roll, act: Act, way: i8) -> String {
     match act {
-        Act::Open => "Knife, chords, quantize, key, step input and more".into(),
-        Act::Close => "Close the note tools".into(),
+        Act::Open => say("Knife, chords, quantize, key, step input and more").into(),
+        Act::Close => say("Close the note tools").into(),
         act => {
             let Some(item) = item_of(act, way) else {
-                return "Use this control".into();
+                return say("Use this control").into();
             };
             let more = match item.look {
                 Look::Value => ", right-click lowers it",
                 _ if item.page == QUANTIZE && roll.first().is_none() => "",
                 _ => "",
             };
-            format!("{}{more}", item.about)
+            told!("{about}{more}", about = item.about, more)
         }
     }
 }

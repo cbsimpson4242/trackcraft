@@ -76,6 +76,6 @@ fn history(d: &mut Draw<'_>, s: &Seen, on: bool, (x, y, w, h): (f32, f32, f32, f
     }
     let now = s.cut();
     if now >= 0.1 {
-        d.right(x + w - 4., y + h - 8., 9., &format!("-{now:.1}"), TEXT);
+        d.right(x + w - 4., y + h - 8., 9., &told!("-{now:.1}", now), TEXT);
     }
 }

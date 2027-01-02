@@ -276,13 +276,13 @@ impl Studio {
     }
     pub(in crate::studio) fn follow_text(&self) -> String {
         let Some(f) = &self.sync.follower else {
-            return "Off".into();
+            return say("Off").into();
         };
         let text = match f.by_code() {
             true => f.stamp(self.moment()),
-            false => f.bpm().map(|b| format!("{b:.2} BPM")),
+            false => f.bpm().map(|b| told!("{b:.2} BPM", b)),
         };
-        text.unwrap_or("Waiting".into())
+        text.unwrap_or(say("Waiting").into())
     }
     /// How well that goes.
     pub(super) fn followed(&self) -> Option<Followed> {
@@ -294,24 +294,24 @@ impl Studio {
         let state = if code {
             let place = f.known.and_then(|_| f.place(now));
             match place {
-                None => "Time code stands still".to_string(),
+                None => say("Time code stands still").to_string(),
                 Some(p) if p < 0. => {
-                    format!("The song begins in {:.1} s", -p / RATE as f64)
+                    told!("The song begins in {what:.1} s", what = -p / RATE as f64)
                 }
-                Some(p) if p >= self.now.session.end() as f64 => "Past the end of the song".into(),
-                Some(_) if f.held => "Stopped here".into(),
-                Some(_) if f.chase.silent(now) > 1.5 => "Bridging a dropout".into(),
-                Some(_) if f.what == Follow::Tempo => "Speed only".into(),
-                Some(_) if playing && near => "Locked".into(),
-                Some(_) => "Catching up".into(),
+                Some(p) if p >= self.now.session.end() as f64 => say("Past the end of the song").into(),
+                Some(_) if f.held => say("Stopped here").into(),
+                Some(_) if f.chase.silent(now) > 1.5 => say("Bridging a dropout").into(),
+                Some(_) if f.what == Follow::Tempo => say("Speed only").into(),
+                Some(_) if playing && near => say("Locked").into(),
+                Some(_) => say("Catching up").into(),
             }
         } else {
             match f.bpm() {
-                None => "Waiting for a clock".to_string(),
-                Some(_) if f.what == Follow::Tempo => "Tempo only".into(),
-                Some(_) if !f.running => "Ready, stopped".into(),
-                Some(_) if playing && near => "Locked".into(),
-                Some(_) => "Catching up".into(),
+                None => say("Waiting for a clock").to_string(),
+                Some(_) if f.what == Follow::Tempo => say("Tempo only").into(),
+                Some(_) if !f.running => say("Ready, stopped").into(),
+                Some(_) if playing && near => say("Locked").into(),
+                Some(_) => say("Catching up").into(),
             }
         };
         let tempo = f.what == Follow::Tempo || !code && !f.running;
@@ -334,7 +334,7 @@ impl Studio {
                 s.roles.clock_in = false;
             }
             self.control_store();
-            self.status = "Clock in off • the transport is its own again".into();
+            self.status = say("Clock in off • the transport is its own again").into();
             return Ok(());
         }
         ensure!(
@@ -428,7 +428,7 @@ impl Studio {
                     self.pause()?;
                     // By now it is known better than when it started.
                     self.follow_tempo()?;
-                    self.status = "Stopped by the external clock".into();
+                    self.status = say("Stopped by the external clock").into();
                 }
             }
             Some(Cue::Play(beat)) => {
@@ -470,7 +470,7 @@ impl Studio {
         }
         if self.live.running {
             // A change of tempo would end what is being played.
-            self.status = format!("External clock at {bpm} BPM, project at {own}");
+            self.status = said!("External clock at {bpm} BPM, project at {own}", bpm, own);
             return Ok(false);
         }
         if self.holding() {
@@ -536,7 +536,7 @@ impl Studio {
             return Ok(());
         }
         self.follow_start(frame, at)?;
-        self.status = "Following the external clock".into();
+        self.status = say("Following the external clock").into();
         Ok(())
     }
     /// Let the frame be heard at a moment.
@@ -629,7 +629,7 @@ impl Studio {
                 return Ok(());
             }
             if !self.now.session.one_tempo() || what == Follow::Position {
-                self.status = format!("External clock at {bpm:.2} BPM, the song at {own:.2} here");
+                self.status = said!("External clock at {bpm:.2} BPM, the song at {own:.2} here", bpm, own);
             }
             return Ok(());
         }
@@ -662,7 +662,7 @@ impl Studio {
             return Ok(());
         }
         if smooth.abs() > FAR {
-            self.status = format!("{:+.0} ms from the external clock", smooth * 1000.);
+            self.status = said!("{smooth:+.0} ms from the external clock", smooth = smooth * 1000.);
         }
         let by = if moves { smooth } else { 0. };
         p.steer(faster - by / filter::catch(jitter));
@@ -701,7 +701,7 @@ impl Studio {
                 if was && playing && f.what != Follow::Tempo {
                     f.holds = false;
                     self.pause()?;
-                    self.status = "Stopped without time code".into();
+                    self.status = say("Stopped without time code").into();
                 }
                 self.follow_parked();
             }
@@ -800,7 +800,7 @@ impl Studio {
         self.follow_start(frame, at)?;
         let f = self.sync.follower.as_ref();
         let name = f.map_or("", |f| f.chase.rate.name());
-        self.status = format!("Following time code at {name} frames a second");
+        self.status = said!("Following time code at {name} frames a second", name);
         Ok(())
     }
 }

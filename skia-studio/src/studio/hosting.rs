@@ -16,10 +16,10 @@ const WAIT: &str = "Stop playback first: plug-ins start again for this";
 /// The names of some plug-ins, or how many there are of them.
 fn few(names: &[String]) -> String {
     match names {
-        [] => "Nothing".into(),
+        [] => say("Nothing").into(),
         [a] => a.clone(),
-        [a, b] => format!("{a}, {b}"),
-        all => format!("{} others", all.len()),
+        [a, b] => told!("{a}, {b}", a, b),
+        all => told!("{all} others", all = all.len()),
     }
 }
 /// The one before or after, with ends that meet.
@@ -49,7 +49,7 @@ impl Studio {
             tool(
                 "Process",
                 "This plug-in",
-                own.map_or("As all others".into(), |a| a.name().to_string()),
+                own.map_or(say("As all others").into(), |a| say(a.name()).to_string()),
                 own.is_some(),
             ),
             tool("Process", "All others", rules.all.name(), false),
@@ -58,8 +58,8 @@ impl Studio {
                 "Process",
                 "Bring back",
                 match stopped {
-                    0 => "None stopped".into(),
-                    n => format!("{n} stopped"),
+                    0 => say("None stopped").into(),
+                    n => told!("{n} stopped", n),
                 },
                 stopped > 0,
             ),
@@ -81,9 +81,9 @@ impl Studio {
             "Format",
             "Other format",
             match (&other, missing) {
-                (Some(t), true) => format!("Use {}, as this one is missing", t.format),
-                (Some(t), false) => format!("{} is here, too", t.format),
-                (None, _) => "Not here".into(),
+                (Some(t), true) => told!("Use {format}, as this one is missing", format = t.format),
+                (Some(t), false) => told!("{format} is here, too", format = t.format),
+                (None, _) => say("Not here").into(),
             },
             missing && other.is_some(),
         ));
@@ -96,7 +96,7 @@ impl Studio {
         let twin = self.census().twin(p).context(ALONE)?;
         self.mix_check(twin.path, twin.id)?;
         self.hosted.exchanging = Some(p.uid());
-        self.status = format!("Checking {} as {}…", p.name(), twin.format);
+        self.status = said!("Checking {what} as {format}…", what = p.name(), format = twin.format);
         Ok(())
     }
     pub(super) fn plugin_exchange_now(&mut self) -> Result<()> {
@@ -122,7 +122,7 @@ impl Studio {
             false => "VST3",
         };
         let name = new.name();
-        self.saying = Some(format!("{name} as {format}"));
+        self.saying = Some(told!("{name} as {format}", name, format));
         let (mut lost, mut now) = (vec![], None);
         let done = self.change(|s, _, _| {
             lost = s.exchange_plugin(seat, new)?;
@@ -133,8 +133,8 @@ impl Studio {
         done?;
         self.hosted.uid = now.context(hosted::NONE)?;
         self.status = match lost.is_empty() {
-            true => format!("{name} is the {format} one now   •   Settings by name"),
-            false => format!("{name} is the {format} one now   •   Left out: {}", lost.join(", ")),
+            true => said!("{name} is the {format} one now   •   Settings by name", name, format),
+            false => said!("{name} is the {format} one now   •   Left out: {lost}", name, format, lost = lost.join(", ")),
         };
         Ok(true)
     }
@@ -167,9 +167,9 @@ impl Studio {
             _ => self.plugin_power(seat, !on)?,
         }
         self.status = match (now, p.own_bypass().is_some() && on) {
-            (true, _) => format!("{} works again", p.name()),
-            (false, true) => format!("{} bypasses itself and keeps its latency", p.name()),
-            (false, false) => format!("{} is switched off", p.name()),
+            (true, _) => said!("{what} works again", what = p.name()),
+            (false, true) => said!("{what} bypasses itself and keeps its latency", what = p.name()),
+            (false, false) => said!("{what} is switched off", what = p.name()),
         };
         Ok(())
     }
@@ -195,8 +195,8 @@ impl Studio {
                 let others = live::find(p.uid()).map_or(vec![], |i| i.others());
                 let names: Vec<_> = others.into_iter().map(|o| o.1).collect();
                 self.status = match names.is_empty() {
-                    true => format!("{} shares its process with nothing else", p.name()),
-                    false => format!("In the same process: {}", names.join(", ")),
+                    true => said!("{what} shares its process with nothing else", what = p.name()),
+                    false => said!("In the same process: {names}", names = names.join(", ")),
                 };
                 Ok(())
             }
@@ -204,7 +204,7 @@ impl Studio {
             6 => self.plugin_bypass(p.uid()),
             7..=10 => self.window_tool(p, k - 7, d),
             11 => self.plugin_exchange(p),
-            _ => anyhow::bail!("Unknown control"),
+            _ => bail!("Unknown control"),
         }
     }
     /// Choose what plug-ins share their processes with: one of them, or all that
@@ -230,7 +230,7 @@ impl Studio {
         self.plugins_again(&other)?;
         let rules = self.plugin_rules();
         let means = p.map_or(rules.all, |p| rules.of(p));
-        self.status = format!("{}   •   {}", means.name(), means.risk());
+        self.status = said!("{means}   •   {risk}", means = means.name(), risk = means.risk());
         Ok(())
     }
     /// Start every plug-in again that has stopped.
@@ -241,7 +241,7 @@ impl Studio {
         ensure!(!all.is_empty(), "No plug-in has stopped");
         self.plugins_restore(&all)?;
         self.plugins_again(&all)?;
-        self.status = format!("{} loading again", arrange::count(all.len(), "plug-in"));
+        self.status = said!("{what} loading again", what = arrange::count(all.len(), "plug-in"));
         Ok(())
     }
     pub(super) fn stopped_refusal(&self) -> Option<&'static str> {

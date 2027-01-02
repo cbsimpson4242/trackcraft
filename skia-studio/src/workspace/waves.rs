@@ -24,14 +24,14 @@ fn shown(p: &Patch, osc: usize, id: &str) -> f32 {
 fn title(p: &Patch, osc: usize) -> (String, String) {
     if let Some(own) = &p.waves[osc] {
         let count = own.cycles();
-        let s = if count == 1 { "" } else { "s" };
-        let note = format!("{count} cycle{s} of {} samples", own.size());
+        let size = own.size();
+        let note = counted!(count, "{n} cycle of {size} samples", "{n} cycles of {size} samples", size);
         return (own.name.clone(), note);
     }
     let layout = p.kind.layout();
     let name = p.kind.tables().get(osc).and_then(|id| layout.find(id));
     let name = name.map(|i| layout.param(i).show(p.at(i)));
-    (name.unwrap_or_default(), "Built in".into())
+    (name.unwrap_or_default(), say("Built in").into())
 }
 pub(super) fn stack(d: &mut Draw<'_>, s: &Shown<'_>, area: Area, accent: u32) {
     let (p, osc) = (s.patch, s.osc);

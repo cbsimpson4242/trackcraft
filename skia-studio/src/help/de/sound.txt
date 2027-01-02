@@ -1,0 +1,35 @@
+area: Sound and mixing
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 30
+
+# page.mixer
+title: Mixer
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.mix, page.buses, panel.track-head, page.automation
+Ein Kanalzug für jede Spur, jeden Ordner und jeden Bus, und rechts der Master. Jeder hat einen Fader, ein Panorama, eine Pegelanzeige, Stumm, Solo, seinen Ausgang, Sends und die eingefügten Geräte. Auch der Cue und die Seite des [page.cue|Crossfaders] sind dort.
+Zieh einen Fader auf oder ab, und klick rechts auf ihn für 0 dB. Die Zahl über der Pegelanzeige ist die bisher höchste Spitze. Sie wird rot, wenn der Pegel einmal über 0 dB ging; ein Klick löscht sie. Inserts stehen von oben nach unten in der Reihenfolge, in der der Klang sie durchläuft. Klick auf einen, um ihn zu öffnen, zieh ihn an einen anderen Platz, und schalte ihn mit einem Rechtsklick aus.
+Auf der Tastatur wählen <mixer.left> und <mixer.right> einen Kanalzug, <mixer.next-part> geht durch seine Regler, und Auf und Ab verstellen sie.
+Lass auf dem Master etwas Luft unter 0 dB. Eine zu laute Spur wird besser vor ihren Geräten leiser gemacht, denn ein Fader kommt nach ihnen.
+- „Stems“ oben im Master-Kanalzug zeigt an der Stelle von all diesen [guide.stems-view|einen Kanalzug für jeden Stem-Typ] und geht wieder zurück.
+- Das Dreieck auf dem Kanalzug eines Instruments mit [page.mixer-layers|Layern oder Pads] zeigt für jedes davon einen Kanalzug.
+- „Zeigen“ im Master-Kanalzug öffnet eine Liste dessen, was dieser Mixer noch zeigen kann, etwa [page.mixer-meters|hohe Pegelanzeigen], [page.mixer-devices|Bilder der Geräte], [page.mixer-remotes|Fernregler] oder [page.mixer-lanes|Automations-Lanes unter den Kanalzügen]. Jedes Fenster wählt für sich und behält seine Wahl. <mixer.show> tut dasselbe.
+- Hat ein Kanalzug mehr Inserts oder Sends, als Platz ist, zählt seine letzte Zeile die unsichtbaren. Klick darauf, um die nächsten zu sehen, oder geh mit <mixer.next-part> durch alle.
+- Die Lautheit des Mixes wird ab dem Beginn der Wiedergabe gemessen. Sie ist, was Hörer bemerken, mehr als Spitzen.
+! go.mixer
+! mixer.*
+
+# page.devices
+title: Geräte einer Spur
+see: page.sound, page.device, page.modulation, page.plugins, page.mixer
+Die Geräte der gewählten Spur nebeneinander, in der Reihenfolge, in der der Klang sie durchläuft. Jedes zeigt eine Kurve dessen, was es tut, und einige seiner Regler.
+Zieh einen Regler oder einen Punkt in der Kurve. Klick auf den Titel eines Geräts, um seine Seite mit allen Einstellungen zu öffnen, und auf seinen Schalter, um es auszuschalten. Das Rad scrollt die Reihe. Ein ausgeschaltetes Gerät gibt den Klang unverändert weiter.
+Die Reihenfolge zählt: Ein Kompressor vor einem Equalizer hört andere Pegel als einer dahinter. Hinzufügen, verschieben und entfernen kannst du Geräte auf der [page.sound|Seite Sound].
+! device.row-next device.row-previous
+
+# page.sound
+title: Seite Sound
+see: page.device, page.devices, page.modulation, page.buses, page.plugins
+Hier werden Geräte hinzugefügt, geordnet und nach Zahlen eingestellt. Ihre Blätter sind Module, Modulation, Quellen, Bibliothek und Gerät.
+„Hinzufügen oder entfernen“ fügt ein Gerät hinter dem gewählten ein. „Familie“ und „Typ“ wählen dann, welches es ist. „Klang von“ wechselt zwischen der Spur und den Bussen. Das Blatt Bibliothek lädt fertige Klänge und bewahrt deine eigenen auf.
+Eine Aufteilung schickt den Klang durch bis zu vier Ketten nebeneinander: das Ganze, die Mitte und die Seiten, links und rechts, oder Frequenzbänder. In jeder Kette können Geräte stehen, und bis zu 16 Container können ineinander liegen, mit Layern bis zu acht.
+Die älteren Blätter für Modulation mit zwei LFOs, einem Follower und Makros gehen weiterhin. Die [page.modulation|Modulatoren] können mehr und lassen sich leichter zuweisen.
+! go.sound

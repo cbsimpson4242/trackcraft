@@ -911,8 +911,8 @@ impl Track {
                 Ok(clip)
             }
             (_, Ok(_)) => bail!(
-                "The notes of {} do not take in a clip of audio",
-                self.lane.name
+                "The notes of {name} do not take in a clip of audio",
+                name = self.lane.name
             ),
             _ if continues(&self.media, &from.media)
                 && transfer::equal(&self.media, &from.media, c.offset, c.len) =>
@@ -1014,7 +1014,7 @@ impl Session {
     }
     pub fn put_slot(&mut self, track: usize, slot: usize, clip: Option<Clip>) -> Result<()> {
         let count = self.scene_count();
-        ensure!(slot < count, "Choose a slot from 1 to {count}");
+        ensure!(slot < count, "Choose a slot from 1 to {count}", count);
         if clip.is_some() && self.sweep(Rail::Track(track), slot).is_some() {
             self.put_sweep(Rail::Track(track), slot, None)?;
         }
@@ -1049,7 +1049,7 @@ impl Session {
         linked: bool,
     ) -> Result<()> {
         let count = self.scene_count();
-        ensure!(slot < count, "Choose a slot from 1 to {count}");
+        ensure!(slot < count, "Choose a slot from 1 to {count}", count);
         let clip = self.graft(track, from, c)?;
         let clip = if linked { clip } else { clip.unlinked() };
         self.put_slot(track, slot, Some(clip))?;
@@ -1070,7 +1070,7 @@ impl Session {
     pub fn insert_scene(&mut self, at: usize) -> Result<()> {
         let count = self.scene_count();
         ensure!(at <= count, "Choose a scene");
-        ensure!(count < MAX_SCENES, "A project holds {MAX_SCENES} scenes");
+        ensure!(count < MAX_SCENES, "A project holds {MAX_SCENES} scenes", MAX_SCENES);
         self.scenes_mut();
         if at < count {
             for bank in self.freeze() {

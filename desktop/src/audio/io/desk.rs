@@ -303,8 +303,8 @@ impl Playback {
         let desk = Desk::shared(s, rig, shape.rate, &roll)?;
         ensure!(
             !desk.returns() || shape.block as usize <= bay::BLOCKS * speed(shape.rate),
-            "Hardware devices need a smaller buffer: {} samples at most",
-            bay::BLOCKS * speed(shape.rate)
+            "Hardware devices need a smaller buffer: {what} samples at most",
+            what = bay::BLOCKS * speed(shape.rate)
         );
         let buffer = shape.block as usize * 4;
         let (mut p, mut speaker) =

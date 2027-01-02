@@ -81,7 +81,7 @@ impl Studio {
         turn: impl Fn(u32) -> Result<Turn>,
     ) -> Result<()> {
         if let Some(why) = self.strand_range_refusal(false) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut edits: Edits = vec![];
         for (n, (owner, param, times)) in self.dice_aimed(false).into_iter().enumerate() {
@@ -104,7 +104,7 @@ impl Studio {
         self.strand_reroll("Remove random ranges", |points, times, _| {
             *points = widened(points, times, Turn::Is(0.), 0);
         })?;
-        self.status = "Every point lands on its value   •   Ctrl+Z to undo".into();
+        self.status = say("Every point lands on its value   •   Ctrl+Z to undo").into();
         Ok(())
     }
     /// New dice for what is selected, for marked time, or for the whole lane.
@@ -112,7 +112,7 @@ impl Studio {
         self.strand_reroll("New dice", |points, times, chance| {
             thrown::again(points, |p| times.binary_search(&p.at).is_ok(), chance);
         })?;
-        self.status = "New dice   •   Ctrl+Z to undo".into();
+        self.status = say("New dice   •   Ctrl+Z to undo").into();
         Ok(())
     }
     fn strand_reroll(
@@ -121,7 +121,7 @@ impl Studio {
         f: impl Fn(&mut Vec<Point>, &[u64], u32),
     ) -> Result<()> {
         if let Some(why) = self.strand_range_refusal(true) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut edits: Edits = vec![];
         for (n, (owner, param, times)) in self.dice_aimed(true).into_iter().enumerate() {
@@ -137,12 +137,12 @@ impl Studio {
         let all = self.strand_spreads();
         let n = all.len();
         if let ([_], Some(text)) = (&all[..], self.strand_range_text()) {
-            self.status = text;
+            self.status = text.into();
             return;
         }
         let (text, mixed) = inspector::agree(all.into_iter(), |s| show(*s));
-        let text = if mixed { "Different ranges".into() } else { text };
-        self.status = format!("Random range of {}   •   {text}", arrange::count(n, "point"));
+        let text = if mixed { say("Different ranges").into() } else { text };
+        self.status = said!("Random range of {what}   •   {text}", what = arrange::count(n, "point"), text);
     }
     /// The same for a single one, by what it may come to.
     fn strand_range_text(&self) -> Option<String> {
@@ -153,8 +153,8 @@ impl Studio {
         let (low, high) = points[i].reach();
         let value = |v| self.strand_value(*owner, param, v);
         Some(match points[i].spread() {
-            0. => format!("No random range   •   {}", value(points[i].value)),
-            s => format!("Random range {}   •   {} to {}", show(s), value(low), value(high)),
+            0. => told!("No random range   •   {value}", value = value(points[i].value)),
+            s => told!("Random range {show}   •   {value} to {value2}", show = show(s), value = value(low), value2 = value(high)),
         })
     }
 

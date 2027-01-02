@@ -46,7 +46,7 @@ impl Factor {
         ((self.num >> by).max(1) as u32, (self.den >> by).max(1) as u32)
     }
     pub fn label(self) -> String {
-        let text = format!("{:.3}", self.value());
+        let text = told!("{value:.3}", value = self.value());
         let text = text.trim_end_matches('0').trim_end_matches('.');
         format!("\u{d7}{text}")
     }
@@ -155,10 +155,10 @@ impl Studio {
         let song = self.now.session.phrased()?;
         let k = factor(&song, at, left, by)?;
         let (notes, sound) = kinds_of(&song, &clips);
-        let label = format!("Stretch {} {}", count(clips.len(), "clip"), k.label());
+        let label = told!("Stretch {count} {what}", count = count(clips.len(), "clip"), what = k.label());
         if sound.is_empty() {
             self.arrange_change(&label, |s| spread(s, &notes, k, left))?;
-            self.status = format!("{label}   •   Ctrl+Z to undo");
+            self.status = said!("{label}   •   Ctrl+Z to undo", label);
             return Ok(());
         }
         ensure!(
@@ -197,7 +197,7 @@ impl Studio {
         self.wave_submit(clip::Task {
             work: Box::new(work),
             doing: "Stretching",
-            done: format!("{label}   •   Ctrl+Z to undo"),
+            done: told!("{label}   •   Ctrl+Z to undo", label),
             shown: None,
             tempo: None,
         })
@@ -233,7 +233,7 @@ impl Studio {
     pub(in crate::studio) fn pull_cancel(&mut self) -> bool {
         let pulled = self.arrange.pull.is_some() && self.arrange_cancel();
         if pulled {
-            self.status = "Cancelled. Nothing changed".into();
+            self.status = say("Cancelled. Nothing changed").into();
         }
         pulled
     }

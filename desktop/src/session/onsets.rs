@@ -305,7 +305,7 @@ pub fn analyze(media: &Media, region: (u64, u64), progress: &Progress) -> Result
         for h in all {
             out.extend(
                 h.join()
-                    .map_err(|_| anyhow::anyhow!("Analysis stopped"))??,
+                    .map_err(|_| anyhow!("Analysis stopped"))??,
             );
         }
         Ok::<_, anyhow::Error>(out)

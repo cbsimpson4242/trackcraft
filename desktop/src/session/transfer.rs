@@ -2,6 +2,7 @@
 //! Taking clips, tracks and scenes out of a project and into another one, or
 //! back into the same. What was taken holds on to its audio, so it outlives
 //! the project it is from.
+use crate::lang::say;
 use super::{
     folders::{copy_name, Folder, Place, MAX_FOLDERS},
     *,
@@ -282,8 +283,8 @@ impl Session {
         );
         ensure!(
             self.folders.len() + what.folders.len() <= MAX_FOLDERS,
-            "Up to {MAX_FOLDERS} folders"
-        );
+            "Up to {MAX_FOLDERS} folders",
+            MAX_FOLDERS);
         let at = to.index.min(self.tracks.len());
         let around = if self.folder(to.folder).is_some() {
             to.folder
@@ -352,8 +353,8 @@ impl Session {
         let mut absent = vec![];
         let mut lose = |id: u16| {
             let name = what.others.iter().find(|b| b.0 == id);
-            let name = name.map_or("a bus".to_string(), |b| b.1.clone());
-            let name = format!("the send to {name}");
+            let name = name.map_or(say("a bus").to_string(), |b| b.1.clone());
+            let name = told!("the send to {name}", name);
             if !lost.contains(&name) {
                 lost.push(name);
             }
@@ -416,7 +417,7 @@ impl Session {
                     }
                 }
                 (_, Some((new, _))) => ids.push((*old, *new)),
-                _ => absent.push(format!("the source {name}")),
+                _ => absent.push(told!("the source {name}", name)),
             }
         }
         // Whatever was taken for one of them is taken for the next one.
@@ -547,7 +548,7 @@ impl Session {
             for i in at..at + count {
                 let names = self.unring(Owner::Track(i));
                 let names = names.into_iter();
-                lost.extend(names.map(|n| format!("the source {n}, which would feed back")));
+                lost.extend(names.map(|n| told!("the source {n}, which would feed back", n)));
             }
         }
         routing::check(self)?;

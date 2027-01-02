@@ -224,11 +224,8 @@ impl Cell {
     pub fn plays(&self) -> bool {
         self.on && !self.off
     }
-    pub fn title(&self) -> &str {
-        match self.lane.name.as_str() {
-            "" => "Layer",
-            name => name,
-        }
+    pub fn title(&self) -> crate::lang::Name<'_> {
+        crate::lang::Name::or(&self.lane.name, "Layer")
     }
 }
 impl Rig {
@@ -255,11 +252,8 @@ impl Rig {
     pub fn specs(&self) -> &'static [crate::audio::sound::Spec] {
         engine::specs(self.kind)
     }
-    pub fn title(&self) -> &str {
-        match self.name.as_str() {
-            "" => self.kind.name(),
-            name => name,
-        }
+    pub fn title(&self) -> crate::lang::Name<'_> {
+        crate::lang::Name::or(&self.name, self.kind.name())
     }
     pub fn valid(&self) -> bool {
         let specs = self.specs();

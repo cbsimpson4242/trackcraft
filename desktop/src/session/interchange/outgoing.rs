@@ -240,7 +240,7 @@ impl Session {
             }
             Piece::Span(_, span, kind) => {
                 let (sort, body) = self.between(index, *kind, *span, shape)?;
-                ("Loop".into(), sort, body)
+                (crate::lang::say("Loop").into(), sort, body)
             }
         };
         Ok(Goods {

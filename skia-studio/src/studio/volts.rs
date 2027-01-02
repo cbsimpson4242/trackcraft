@@ -84,7 +84,7 @@ impl Studio {
             return None;
         }
         if let Some(n) = self.tuner_at((owner, way, m.id)) {
-            let text = format!("Calibrating, {n}%. The gear plays a row of tones, twice");
+            let text = told!("Calibrating, {n}%. The gear plays a row of tones, twice", n);
             return Some((text, false));
         }
         let claimed = self.claimed();
@@ -107,16 +107,16 @@ impl Studio {
             let name = m.kind.specs()[param].name;
             if let Some(other) = claims::clash(&claimed, i) {
                 let channel = c.jack.label();
-                let text = format!("{name}: silent, output {channel} has {}", other.name);
+                let text = told!("{name}: silent, output {channel} has {name2}", name, channel, name2 = other.name);
                 return Some((text, true));
             }
             if !self.jack_there(false, c.jack) {
-                let text = format!("{name}: {}", self.jack_name(false, c.jack));
+                let text = told!("{name}: {jack_name}", name, jack_name = self.jack_name(false, c.jack));
                 return Some((text, true));
             }
         }
         if let Some(t) = m.tuning.as_ref().filter(|t| t.points.is_empty()) {
-            let text = format!("The calibration {} is not on this computer", t.name);
+            let text = told!("The calibration {name} is not on this computer", name = t.name);
             return Some((text, true));
         }
         let text = match (open, marked) {
@@ -126,13 +126,13 @@ impl Studio {
             }
             _ => "A voltage. It needs DC-coupled outputs, and is only sent while the song plays",
         };
-        Some((text.into(), false))
+        Some((say(text).into(), false))
     }
     /// The input that a modulator reads, by the user's name for it.
     pub(super) fn gauge_text(&self, code: f32) -> String {
         match Jack::of_code(code) {
             Some(jack) => self.jack_name(true, jack),
-            None => "None".into(),
+            None => say("None").into(),
         }
     }
     /// The next one. A voltage comes from one channel.
@@ -154,7 +154,7 @@ impl Studio {
                 "A voltage needs an input that is DC-coupled. It moves things a sixth of a second later"
             }
         };
-        self.wires_note(Some(note.into()));
+        self.wires_note(Some(say(note).into()));
         next
     }
     /// Whether a setting is a connector of the device that plays, not listens.

@@ -2,7 +2,8 @@
 //! Says something aloud without a screen reader, through the speech service of
 //! the desktop where there is one. It takes plain lines on a local socket. All
 //! of it is done on a thread that ends with the words, so nothing waits.
-use anyhow::{ensure, Context, Result};
+use crate::lang::{own, Context};
+use anyhow::Result;
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
@@ -30,8 +31,10 @@ pub fn say(
     wake: impl Fn() + Send + 'static,
 ) -> Receiver<Result<()>> {
     let (tx, rx) = channel();
+    // The voice has to know which language it reads.
+    let code = crate::lang::now().map(|t| t.code.clone()).filter(|c| c != "und");
     let work = move || {
-        let _ = tx.send(speak(&place, start, &text));
+        let _ = tx.send(speak(&place, start, &text, code.as_deref()));
         wake();
     };
     let thread = std::thread::Builder::new().name("speech".into());
@@ -39,7 +42,7 @@ pub fn say(
     let _ = thread.spawn(work);
     rx
 }
-fn speak(place: &Path, start: bool, text: &str) -> Result<()> {
+fn speak(place: &Path, start: bool, text: &str, code: Option<&str>) -> Result<()> {
     const NONE: &str = "There is no speech service on this computer";
     let line = match UnixStream::connect(place) {
         Ok(line) => line,
@@ -75,17 +78,21 @@ fn speak(place: &Path, start: bool, text: &str) -> Result<()> {
             if said.as_bytes().get(3) == Some(&b' ') {
                 ensure!(
                     said.starts_with('2'),
-                    "The speech service says: {}",
-                    said.trim()
+                    "The speech service says: {said}",
+                    said = own(said.trim())
                 );
                 return Ok(());
             }
         }
-        anyhow::bail!("The speech service says too much")
+        bail!("The speech service says too much")
     };
     order("SET SELF CLIENT_NAME user:trackcraft:main\r\n")?;
     // New words of this kind stop older ones, and leave a reader alone.
     order("SET SELF PRIORITY TEXT\r\n")?;
+    if let Some(code) = code {
+        // Without a voice for it, the usual one reads.
+        let _ = order(&format!("SET SELF LANGUAGE {code}\r\n"));
+    }
     order("SPEAK\r\n")?;
     order(&message(text))?;
     let _ = order("QUIT\r\n");
@@ -155,6 +162,21 @@ mod tests {
             heard[from + 1..],
             ["Cutoff, 1.2 kilohertz.", "..5 is a half", ".", "QUIT"]
         );
+    }
+    #[test]
+    fn the_voice_is_told_the_language() {
+        let built = crate::studio::languages::BUILT.iter().find(|b| b.code == "de").unwrap();
+        let german = crate::studio::languages::known(built.file).unwrap();
+        for no in ["", "SET SELF LANGUAGE"] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("speech");
+            let heard = service(&at, no);
+            let done = crate::lang::holding(Some(german), || say(at, false, "Wiedergabe".into(), || ()));
+            done.recv().unwrap().unwrap();
+            let heard = heard.join().unwrap();
+            assert!(heard.iter().any(|l| l == "SET SELF LANGUAGE de"), "{heard:?}");
+            assert!(heard.iter().any(|l| l == "Wiedergabe"), "{heard:?}");
+        }
     }
     #[test]
     fn a_missing_or_angry_service_is_told_and_nothing_hangs() {

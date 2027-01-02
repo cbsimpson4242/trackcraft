@@ -7,7 +7,8 @@
 //! callbacks carry device frames. Only software monitoring converts inside a
 //! callback, from the input's rate straight to the output's.
 use crate::session::{self, rest, rig::Way, tempo, Bpm, Fx, Rate, Session, MAX_FRAMES};
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
@@ -296,7 +297,7 @@ impl Source {
         let media = t
             .media
             .reader()
-            .with_context(|| format!("Source changed: {}", lane.name))?;
+            .with_context(|| told!("Source changed: {name}", name = lane.name))?;
         let tape = t.tape.as_ref().filter(|_| !inner).map(|m| m.reader());
         let tape = tape.transpose().context("The audio of a track with notes has changed")?;
         // Only the track's own instrument has outputs for other tracks.
@@ -333,8 +334,8 @@ impl Source {
         if instrument {
             ensure!(
                 t.sequence().is_ok(),
-                "Choose a MIDI track for {}",
-                lane.name
+                "Choose a MIDI track for {name}",
+                name = lane.name
             );
         }
         let out = lane.midi.output.as_ref().filter(|_| t.sequence().is_ok());
@@ -1294,10 +1295,10 @@ fn negotiate(
         .with_context(|| {
             let side = if input { "input" } else { "output" };
             if rate == 0 {
-                format!("The {side} needs PCM at 44.1 to 192 kHz; select a compatible device in Linux audio settings")
+                told!("The {side} needs PCM at 44.1 to 192 kHz; select a compatible device in Linux audio settings", side)
             } else {
                 let rate = khz(rate);
-                format!("The {side} does not run at {rate}. Set Rate to Auto or change the device")
+                told!("The {side} does not run at {rate}. Set Rate to Auto or change the device", side, rate)
             }
         })
 }

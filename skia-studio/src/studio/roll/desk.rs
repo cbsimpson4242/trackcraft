@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The page of note tools: every tool with its name, description and keys. The
 //! registry, the page beside the notes and the hints all read this table.
+use crate::lang::say;
 use super::*;
 use Act as A;
 use Look::*;
 
 pub const PAGES: [&str; 7] = [
-    "Edit", "Velocity", "Quantize", "Key", "Steps", "View", "Draw",
+    "Edit", "Velocity", "Quantize", crate::lang::twice::TONALITY, "Steps", "View", "Draw",
 ];
 pub const QUANTIZE: usize = 2;
 
@@ -207,95 +208,95 @@ impl Roll {
     /// What a row says at its right end.
     pub fn desk_value(&self, act: Act) -> String {
         let t = &self.tools;
-        let on = |on: bool| if on { "On" } else { "Off" }.to_string();
+        let on = |on: bool| say(if on { "On" } else { "Off" }).to_string();
         let rate = |i: usize| match i <= SLOWEST {
-            true => RATES[i].1.to_string(),
-            false => format!("Roll, {}", rate_name(self.step())),
+            true => say(RATES[i].1).to_string(),
+            false => told!("Roll, {rate_name}", rate_name = rate_name(self.step())),
         };
         match act {
             A::Pick(tool) => on(t.tool == tool),
             A::Brush => on(t.brush),
             A::Ratio => {
                 let (a, b) = RATIOS[t.ratio % RATIOS.len()];
-                format!("{a}:{b}")
+                told!("{a}:{b}", a, b)
             }
-            A::ChordKind => STAMPS[t.chord % STAMPS.len()].name.into(),
-            A::Voicing => VOICINGS[t.voicing % VOICINGS.len()].into(),
-            A::StrumTime => format!("{} ticks", t.strum),
+            A::ChordKind => say(STAMPS[t.chord % STAMPS.len()].name).into(),
+            A::Voicing => say(VOICINGS[t.voicing % VOICINGS.len()]).into(),
+            A::StrumTime => told!("{strum} ticks", strum = t.strum),
             A::StrumCurve => match t.curve {
-                0 => "Even".into(),
-                c => format!("{c:+}"),
+                0 => say("Even").into(),
+                c => told!("{c:+}", c),
             },
             A::Center => match t.center {
-                0 => "Average".into(),
+                0 => say("Average").into(),
                 v => v.to_string(),
             },
-            A::Amount => format!("{}%", t.amount),
+            A::Amount => told!("{amount}%", amount = t.amount),
             A::ReleaseLane => on(t.release),
             A::Grid => rate(t.grid),
-            A::Strength => format!("{}%", t.strength),
-            A::Swing => format!("{}%", t.swing),
+            A::Strength => told!("{strength}%", strength = t.strength),
+            A::Swing => told!("{swing}%", swing = t.swing),
             A::Window => match t.window {
-                0 => "Nothing".into(),
-                w => format!("{w}% of grid"),
+                0 => say("Nothing").into(),
+                w => told!("{w}% of grid", w),
             },
             A::Starts => on(t.starts),
             A::Ends => on(t.ends),
             A::Lengths => on(t.lengths),
             A::Preview => on(t.preview),
-            A::Late => format!("{} ticks", t.late),
-            A::Loud => format!("±{}", t.loud),
+            A::Late => told!("{late} ticks", late = t.late),
+            A::Loud => told!("±{loud}", loud = t.loud),
             A::Seed => t.seed.to_string(),
             A::Length => rate(t.length),
             A::Root => t
                 .here
-                .map_or("None".into(), |k| k.letter(k.root.into()).into()),
-            A::Scale => t.here.map_or("None".into(), |k| k.scale().short.into()),
-            A::Spell => match t.here.map(|k| k.spelling) {
+                .map_or(say("None").into(), |k| k.letter(k.root.into()).into()),
+            A::Scale => t.here.map_or(say("None").into(), |k| say(k.scale().short).into()),
+            A::Spell => say(match t.here.map(|k| k.spelling) {
                 None | Some(key::Spelling::Auto) => "Automatic",
                 Some(key::Spelling::Sharps) => "Sharps",
                 Some(key::Spelling::Flats) => "Flats",
-            }
+            })
             .into(),
             A::Shade => on(t.shade),
             A::Fold => {
                 let all = Fold::ALL.iter().find(|f| f.0 == t.fold);
-                all.map_or("", |f| f.1).into()
+                all.map_or("", |f| say(f.1)).into()
             }
             A::InKey => on(t.in_key),
-            A::Correct => match t.correct {
+            A::Correct => say(match t.correct {
                 None => "Off",
                 Some(Pull::Nearest) => "Nearest",
                 Some(Pull::Up) => "Up",
                 Some(Pull::Down) => "Down",
-            }
+            })
             .into(),
             A::Steps => on(t.steps.on),
             A::StepLength => rate(t.steps.length),
             A::StepVelocity => match t.steps.velocity {
-                0 => "As played".into(),
+                0 => say("As played").into(),
                 v => v.to_string(),
             },
             A::Hear => on(self.audition),
             A::Ghosts => on(t.ghosted),
             A::GhostTracks => match t.others.len() {
-                0 => "None".into(),
-                1 => "1 track".into(),
-                n => format!("{n} tracks"),
+                0 => say("None").into(),
+                1 => say("1 track").into(),
+                n => told!("{n} tracks", n),
             },
             A::Drums => on(t.drums),
-            A::Tint => t.look.tint.name().into(),
+            A::Tint => say(t.look.tint.name()).into(),
             A::Legend => on(t.look.legend),
-            A::Behind => t.look.behind.kind.name().into(),
+            A::Behind => say(t.look.behind.kind.name()).into(),
             A::BehindTrack => t.look.behind.track_name(),
-            A::PitchGrain => t.pen.grain.name().into(),
-            A::GlideLength => format!("{}% of the note", t.pen.glide),
-            A::VibratoRate => format!("{}.{} Hz", t.pen.rate / 10, t.pen.rate % 10),
-            A::VibratoDepth => format!("{} cents", t.pen.depth),
+            A::PitchGrain => say(t.pen.grain.name()).into(),
+            A::GlideLength => told!("{glide}% of the note", glide = t.pen.glide),
+            A::VibratoRate => told!("{rate}.{pen} Hz", rate = t.pen.rate / 10, pen = t.pen.rate % 10),
+            A::VibratoDepth => told!("{depth} cents", depth = t.pen.depth),
             A::InTime => on(t.in_time),
-            A::SprayDensity => format!("{} in a beat", t.spray.density),
-            A::SprayScatter => format!("{}%", t.spray.scatter),
-            A::SpraySpread => format!("±{}", t.spray.spread),
+            A::SprayDensity => told!("{density} in a beat", density = t.spray.density),
+            A::SprayScatter => told!("{scatter}%", scatter = t.spray.scatter),
+            A::SpraySpread => told!("±{spread}", spread = t.spray.spread),
             A::SprayLow => t.spray.low.to_string(),
             A::SprayHigh => t.spray.high.to_string(),
             A::SpraySeed => t.spray.seed.to_string(),
@@ -328,5 +329,5 @@ impl Roll {
 }
 fn rate_name(ticks: u32) -> String {
     let known = RATES.iter().find(|r| r.0 == ticks);
-    known.map_or_else(|| format!("{ticks} ticks"), |r| r.1.into())
+    known.map_or_else(|| told!("{ticks} ticks", ticks), |r| say(r.1).into())
 }

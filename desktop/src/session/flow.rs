@@ -617,8 +617,8 @@ impl Session {
                     seq.bpm = next;
                     ensure!(
                         next.playable() && seq.valid(),
-                        "{} is too long for that tempo",
-                        t.lane.name
+                        "{name} is too long for that tempo",
+                        name = t.lane.name
                     );
                     t.stale.get_or_insert(old);
                     t.lane.sequence = Some(seq.clone());
@@ -807,7 +807,7 @@ impl Session {
     /// start stays.
     pub fn remove_point(&mut self, frame: u64) -> Result<Moved> {
         let i = self.point_at(frame);
-        ensure!(i > 0, "{FIRST_TEMPO}");
+        ensure!(i > 0, "{FIRST_TEMPO}", FIRST_TEMPO);
         let mut points = self.points();
         points.remove(i);
         self.retime(&points, &self.meters())
@@ -859,7 +859,7 @@ impl Session {
     pub fn set_ramp(&mut self, frame: u64, ramp: bool) -> Result<Moved> {
         let i = self.point_at(frame);
         let mut points = self.points();
-        ensure!(i + 1 < points.len(), "{LAST_TEMPO}");
+        ensure!(i + 1 < points.len(), "{LAST_TEMPO}", LAST_TEMPO);
         points[i].ramp = ramp;
         self.retime(&points, &self.meters())
     }
@@ -874,7 +874,7 @@ impl Session {
     /// meter change can go: behind that one and ahead of the next.
     pub fn meter_place(&self, i: usize, frame: u64) -> Result<u64> {
         let meters = self.meters();
-        ensure!(i > 0, "{FIRST_METER}");
+        ensure!(i > 0, "{FIRST_METER}", FIRST_METER);
         let own = meters.get(i).context("This meter is gone")?;
         let before = meters[i - 1];
         let bar = tempo::parts(f64::from(before.over) * 4. / f64::from(before.under)).max(1);
@@ -891,7 +891,7 @@ impl Session {
     /// Begin the `i`th meter somewhere else, in parts of a beat. What plays
     /// stays where it is, as the tempo is the same.
     pub fn move_meter(&mut self, i: usize, at: u64) -> Result<Moved> {
-        ensure!(i > 0, "{FIRST_METER}");
+        ensure!(i > 0, "{FIRST_METER}", FIRST_METER);
         let mut meters = self.meters();
         meters.get_mut(i).context("This meter is gone")?.at = at;
         self.retime(&self.points(), &meters)
@@ -899,7 +899,7 @@ impl Session {
     /// Take the meter change away that is in force at a frame.
     pub fn remove_meter(&mut self, frame: u64) -> Result<Moved> {
         let i = self.meter_at(frame);
-        ensure!(i > 0, "{FIRST_METER}");
+        ensure!(i > 0, "{FIRST_METER}", FIRST_METER);
         let mut meters = self.meters();
         meters.remove(i);
         self.retime(&self.points(), &meters)
@@ -1006,7 +1006,7 @@ impl Session {
         let own = |c: &Clip| c.flow.as_ref().is_some_and(|f| f.pace != EVEN);
         if Bpm::near(seq.f64()) != seq || t.lane.clips.iter().any(own) {
             bail!(notefx::Unplayed(
-                "this track".into(),
+                told!("this track"),
                 "Its notes have a tempo of their own"
             ));
         }

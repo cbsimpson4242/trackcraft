@@ -49,7 +49,7 @@ pub(super) struct Guests {
 /// One of the program's own entries, ahead of those of the plug-in.
 fn own(deed: Deed) -> Item {
     Item {
-        text: deed.name().into(),
+        text: say(deed.name()).into(),
         on: true,
         checked: false,
         depth: 0,
@@ -86,8 +86,8 @@ pub(super) fn message_of(text: &str) -> Result<Vec<u8>> {
     ensure!(!inside.is_empty(), "There is nothing in this message");
     ensure!(
         out.len() <= long::LONGEST,
-        "A message can have {} bytes at most",
-        long::LONGEST
+        "A message can have {what} bytes at most",
+        what = long::LONGEST
     );
     Ok(out)
 }
@@ -101,12 +101,12 @@ fn running(uid: u64) -> Option<Arc<Instance>> {
 }
 fn ports(all: &[crate::audio::plugins::offers::Port]) -> String {
     match all {
-        [] => "None".into(),
-        [p] => format!("{}, {} channels", p.name, p.channels),
-        all => format!(
-            "{}, {} in use",
-            all.len(),
-            all.iter().filter(|p| p.on).count()
+        [] => say("None").into(),
+        [p] => told!("{name}, {channels} channels", name = p.name, channels = p.channels),
+        all => told!(
+            "{all}, {count} in use",
+            all = all.len(),
+            count = all.iter().filter(|p| p.on).count()
         ),
     }
 }
@@ -119,28 +119,28 @@ impl Studio {
         let o = i.as_ref().map(|i| i.offers()).unwrap_or_default();
         let known = i.is_some();
         let or = |text: String| if known { text } else { "—".into() };
-        let counted = |n: usize, what: &str| match n {
-            0 => "None".into(),
+        let counted = |n: usize, what: &'static str| match n {
+            0 => told!("None"),
             n => arrange::count(n, what),
         };
         match page {
             4 => {
                 let layout = o.layouts.iter().find(|l| Some(l.id) == o.layout);
                 let layout = match (o.layouts.len(), layout) {
-                    (0, _) => "No choice".into(),
-                    (n, Some(l)) => format!("{}, one of {n}", l.name),
-                    (n, None) => format!("One of {n}"),
+                    (0, _) => say("No choice").into(),
+                    (n, Some(l)) => told!("{name}, one of {n}", name = l.name, n),
+                    (n, None) => told!("One of {n}", n),
                 };
                 let voices = o
                     .voices
-                    .map_or("Not told".into(), |v| match v.most > v.now {
-                        true => format!("{} of {}", v.now, v.most),
+                    .map_or(say("Not told").into(), |v| match v.most > v.now {
+                        true => told!("{now} of {most}", now = v.now, most = v.most),
                         false => v.now.to_string(),
                     });
                 let tail = i.as_ref().map_or(p.has().tail, |i| i.has().tail);
                 let tail = match tail {
-                    u32::MAX => "Without end".into(),
-                    t => format!("{:.1} s", t as f64 / RATE as f64),
+                    u32::MAX => say("Without end").into(),
+                    t => told!("{what:.1} s", what = t as f64 / RATE as f64),
                 };
                 out.extend([
                     tool("Ports", "Channels", or(layout), p.layout.is_some()),
@@ -149,14 +149,14 @@ impl Studio {
                     tool(
                         "Ports",
                         "Numbers",
-                        or(if o.doubles { "64 bits" } else { "32 bits" }.into()),
+                        or(say(if o.doubles { "64 bits" } else { "32 bits" }).into()),
                         false,
                     ),
                     tool(
                         "Playing",
                         "Kinds of notes",
                         or(match o.speaks.is_empty() {
-                            true => "None".into(),
+                            true => say("None").into(),
                             false => o.speaks.join(", "),
                         }),
                         false,
@@ -179,16 +179,16 @@ impl Studio {
             }
             5 => {
                 let part = self.guest_part(&o.programs);
-                let program = part.map_or("None".into(), |p| {
+                let program = part.map_or(say("None").into(), |p| {
                     let now = p.now.and_then(|n| p.names.get(n));
-                    now.cloned().unwrap_or("Not told".into())
+                    now.cloned().unwrap_or(say("Not told").into())
                 });
                 let presets = self.hosted.presets.get(&p.uid()).map(Vec::len);
                 out.extend([
                     tool(
                         "Programs",
                         "Part",
-                        or(part.map_or("None".into(), |p| match p.part.is_empty() {
+                        or(part.map_or(say("None").into(), |p| match p.part.is_empty() {
                             true => p.name.clone(),
                             false => p.part.clone(),
                         })),
@@ -198,19 +198,19 @@ impl Studio {
                     tool(
                         "Programs",
                         "All programs",
-                        or(part.map_or("None".into(), |p| p.names.len().to_string())),
+                        or(part.map_or(say("None").into(), |p| p.names.len().to_string())),
                         false,
                     ),
                     tool(
                         "Programs",
                         "All presets",
-                        presets.map_or("Look".into(), |n| n.to_string()),
+                        presets.map_or(say("Look").into(), |n| n.to_string()),
                         false,
                     ),
                     tool(
                         "Menus",
                         "Plug-in menu",
-                        or(if o.menu { "Open" } else { "None" }.into()),
+                        or(say(if o.menu { "Open" } else { "None" }).into()),
                         false,
                     ),
                     tool("Menus", "Parameter menu", "Of the last touched", false),
@@ -225,7 +225,7 @@ impl Studio {
                     tool(
                         "Messages",
                         "Last said",
-                        said.last().map_or("Nothing yet".into(), |s| s.1.clone()),
+                        said.last().map_or(say("Nothing yet").into(), |s| s.1.clone()),
                         said.last().is_some_and(|s| s.0 >= LOUD),
                     ),
                     tool("Messages", "All said", said.len(), false),
@@ -235,9 +235,9 @@ impl Studio {
                         "Exclusive",
                         "Send",
                         or(match (o.takes, self.hosted.guests.sent) {
-                            (false, _) => "It takes none".into(),
-                            (_, Some(n)) => format!("{n} bytes sent"),
-                            _ => "Type".into(),
+                            (false, _) => say("It takes none").into(),
+                            (_, Some(n)) => told!("{n} bytes sent", n),
+                            _ => say("Type").into(),
                         }),
                         false,
                     ),
@@ -257,19 +257,19 @@ impl Studio {
         let i = running(uid).context(SILENT)?;
         let o = i.offers();
         let listed = |what: &str, all: Vec<String>| match all.is_empty() {
-            true => format!("{name} has no {what}"),
-            false => format!("{name}   •   {}", all.join(", ")),
+            true => told!("{name} has no {what}", name, what = known(what)),
+            false => told!("{name}   •   {all}", name, all = all.join(", ")),
         };
         let ports = |all: &[crate::audio::plugins::offers::Port]| {
             let port = |p: &crate::audio::plugins::offers::Port| {
                 let rest = if p.on { "" } else { ", not in use" };
-                format!("{} ({}{rest})", p.name, p.channels)
+                told!("{name} ({channels}{rest})", name = p.name, channels = p.channels, rest)
             };
             all.iter().map(port).collect()
         };
         match (page, k) {
             (4, 2) => {
-                ensure!(!o.layouts.is_empty(), "{name} has one set of channels only");
+                ensure!(!o.layouts.is_empty(), "{name} has one set of channels only", name);
                 let now = p.layout.or(o.layout);
                 let at = o.layouts.iter().position(|l| Some(l.id) == now);
                 let n = o.layouts.len() as i32;
@@ -281,42 +281,44 @@ impl Studio {
                     Ok(())
                 })?;
                 self.guest_layout(&i, Some(id));
-                self.status = format!("{name}   •   {}", to.name);
+                self.status = said!("{name}   •   {name2}", name, name2 = to.name);
             }
-            (4, 3) => self.status = listed("inputs", ports(&o.inputs)),
-            (4, 4) => self.status = listed("outputs", ports(&o.outputs)),
+            (4, 3) => self.status = listed("inputs", ports(&o.inputs)).into(),
+            (4, 4) => self.status = listed("outputs", ports(&o.outputs)).into(),
             (4, 5) => {
                 self.status = match o.doubles {
-                    true => format!("{name} works with 64 bits only, and is given those"),
-                    false => format!("{name} works with 32 bits, as the mix does"),
+                    true => said!("{name} works with 64 bits only, and is given those", name),
+                    false => said!("{name} works with 32 bits, as the mix does", name),
                 };
             }
-            (4, 6) => self.status = listed("notes that it understands", o.speaks),
+            (4, 6) => self.status = listed("notes that it understands", o.speaks).into(),
             (4, 7) => {
                 let some = o.keys.iter().take(12).map(|k| k.name.clone());
-                self.status = listed("names for keys", some.collect());
+                self.status = listed("names for keys", some.collect()).into();
             }
             (4, 8) => {
-                self.status = o.voices.map_or(format!("{name} does not tell"), |v| {
+                self.status = o.voices.map_or(said!("{name} does not tell", name), |v| {
                     let same = if v.overlap { "can" } else { "cannot" };
-                    format!(
-                        "{} voices now, {} at most. One key {same} sound twice",
-                        v.now, v.most
+                    said!(
+                        "{now} voices now, {most} at most. One key {same} sound twice",
+                        now = v.now,
+                        most = v.most,
+                        same
                     )
                 });
             }
             (4, 9) => {
-                self.status = format!(
+                self.status = said!(
                     "{name} rings on for so long behind its input. Longest tail on its first \
-                     page limits what an export takes of it"
-                );
+                     page limits what an export takes of it",
+                    name);
             }
             (4, _) => {
                 let pages = o.pages.iter().map(|p| p.name.clone());
-                self.status = listed("pages of remote controls of its own", pages.collect());
+                self.status = listed("pages of remote controls of its own", pages.collect()).into();
             }
             (5, 2) => {
-                ensure!(!o.programs.is_empty(), "{name} has no lists of programs");
+                ensure!(!o.programs.is_empty(), "{name} has no lists of programs", name);
                 let n = o.programs.len() as i32;
                 let at = (self.hosted.guests.part.min(n as usize - 1)) as i32;
                 self.hosted.guests.part = (at + d).rem_euclid(n) as usize;
@@ -339,30 +341,30 @@ impl Studio {
             (5, _) => self.touched_menu()?,
             (_, 2) => {
                 let last = i.sayings().pop();
-                self.status = last.map_or(format!("{name} has said nothing"), |s| {
-                    format!("{name}: {}", s.1)
+                self.status = last.map_or(said!("{name} has said nothing", name), |s| {
+                    said!("{name}: {what}", name, what = s.1)
                 });
             }
             (_, 3) => {
-                ensure!(!i.sayings().is_empty(), "{name} has said nothing");
+                ensure!(!i.sayings().is_empty(), "{name} has said nothing", name);
                 self.show_list(Scope::PluginWords)?;
             }
             (_, 4) => {
                 let all = i.exclusive();
                 self.status = match all.last() {
-                    None => format!("{name} has sent none since the last look"),
+                    None => said!("{name} has sent none since the last look", name),
                     Some(m) => {
-                        let some = m.iter().take(24).map(|b| format!("{b:02X}"));
+                        let some = m.iter().take(24).map(|b| told!("{b:02X}", b));
                         let some: Vec<_> = some.collect();
                         let more = if m.len() > 24 { " …" } else { "" };
-                        format!("The last of {}: {}{more}", all.len(), some.join(" "))
+                        said!("The last of {all}: {some}{more}", all = all.len(), some = some.join(" "), more)
                     }
                 };
             }
             (_, 5) => {
-                self.status = format!(
-                    "Messages above {} bytes, or more of them than fit a block, are left out",
-                    long::LONGEST
+                self.status = said!(
+                    "Messages above {what} bytes, or more of them than fit a block, are left out",
+                    what = long::LONGEST
                 );
             }
             _ => self.guest_message()?,
@@ -391,13 +393,13 @@ impl Studio {
         self.hosted_begin();
         i.order(Job::Tell(Tell::Program(part.list, to)));
         self.hosted_touch(i.uid());
-        self.status = format!("{} of {}   •   {name}", to + 1, part.names.len());
+        self.status = said!("{to} of {names}   •   {name}", to = to + 1, names = part.names.len(), name);
         Ok(())
     }
     pub(super) fn guest_programs(&mut self) -> Result<()> {
         let i = self.shown_guest()?;
         let any = i.offered(|o| o.programs.iter().any(|p| !p.names.is_empty()));
-        ensure!(any, "{} has no lists of programs", i.label);
+        ensure!(any, "{label} has no lists of programs", label = i.label);
         self.show_list(Scope::PluginPrograms)
     }
     /// List what presets there are. The plug-in is asked for them the first
@@ -428,8 +430,8 @@ impl Studio {
         let i = self.shown_guest()?;
         ensure!(
             param.is_some() || i.offered(|o| o.menu),
-            "{} has no menu of its own",
-            i.label
+            "{label} has no menu of its own",
+            label = i.label
         );
         i.order(Job::Menu(param));
         Ok(())
@@ -479,7 +481,7 @@ impl Studio {
         const GONE: &str = "This is no longer available";
         let (uid, param, all) = self.hosted.guests.menu.clone().context(GONE)?;
         let What::Entry(id) = all.get(n).context(GONE)?.what else {
-            anyhow::bail!("This is only the title of the entries below it");
+            bail!("This is only the title of the entries below it");
         };
         if let Some(param) = param.filter(|_| n < Deed::ALL.len()) {
             return self.guest_deed(uid, param, Deed::ALL[n]);
@@ -488,7 +490,7 @@ impl Studio {
         self.hosted_begin();
         i.order(Job::Tell(Tell::Pick(param, id)));
         self.hosted_touch(uid);
-        self.status = format!("{}   •   {}", i.label, all[n].text);
+        self.status = said!("{label}   •   {text}", label = i.label, text = all[n].text);
         Ok(())
     }
     /// Something that the program does for a parameter, asked for in its own
@@ -510,14 +512,14 @@ impl Studio {
                 let curve = auto::points(&self.now.session, seat.owner, &param);
                 ensure!(
                     curve.is_some_and(|c| !c.is_empty()),
-                    "{} has no curve",
-                    info.label()
+                    "{info} has no curve",
+                    info = info.label()
                 );
-                self.saying = Some(format!("Clear {}", info.name));
+                self.saying = Some(told!("Clear {name}", name = info.name));
                 let done = self.change(|s, _, _| auto::store(s, seat.owner, &param, vec![]));
                 self.saying = None;
                 done?;
-                self.status = format!("The curve of {} is gone   •   Ctrl+Z to undo", info.label());
+                self.status = said!("The curve of {info} is gone   •   Ctrl+Z to undo", info = info.label());
                 Ok(())
             }
             Deed::Reset => {
@@ -570,14 +572,14 @@ impl Studio {
                             let mut e = entry(
                                 n,
                                 x.text.clone(),
-                                if own { "Program".into() } else { label.clone() },
+                                if own { say("Program").into() } else { label.clone() },
                                 match path.is_empty() {
                                     true => String::new(),
-                                    false => format!("In {}", path.join(" / ")),
+                                    false => told!("In {path}", path = path.join(" / ")),
                                 },
                             );
                             if x.checked {
-                                e.about = format!("On   •   {}", e.about);
+                                e.about = told!("On   •   {about}", about = e.about);
                                 e.about.truncate(e.about.trim_end_matches([' ', '•']).len());
                             }
                             e.why = e.why.or((!x.on).then_some("It is not available now"));
@@ -596,7 +598,7 @@ impl Studio {
                     let of = if p.part.is_empty() { &p.name } else { &p.part };
                     for (n, name) in p.names.iter().enumerate() {
                         let now = if p.now == Some(n) { "It is on now" } else { "" };
-                        out.push(entry(out.len(), name.clone(), of.clone(), now.into()));
+                        out.push(entry(out.len(), name.clone(), of.clone(), say(now).into()));
                     }
                 }
                 out
@@ -610,7 +612,7 @@ impl Studio {
                     } else {
                         ""
                     };
-                    entry(n, p.name.clone(), "Preset".into(), on.into())
+                    entry(n, p.name.clone(), say("Preset").into(), say(on).into())
                 };
                 all.into_iter().flatten().enumerate().map(line).collect()
             }
@@ -623,7 +625,7 @@ impl Studio {
                         2 => "Warning",
                         _ => "Error",
                     };
-                    entry(n, text, how.into(), String::new())
+                    entry(n, text, say(how).into(), String::new())
                 };
                 // The last one is the one to read.
                 all.into_iter().rev().enumerate().map(line).collect()
@@ -644,7 +646,7 @@ impl Studio {
                     }
                     left -= p.names.len();
                 }
-                anyhow::bail!(GONE)
+                bail!(GONE)
             }
             Scope::PluginPresets => {
                 let uid = self.hosted_seat().context(GONE)?.2.uid();
@@ -656,11 +658,11 @@ impl Studio {
                     .clone();
                 let count = list.len();
                 self.hosted.chosen.insert(uid, n);
-                self.status = format!("{} of {count}   •   {name}", n + 1);
+                self.status = said!("{number} of {count}   •   {name}", number = n + 1, count, name = known(name));
                 self.plugin_preset_load(uid, preset)
             }
             _ => {
-                self.status = name.into();
+                self.status = name.to_string().into();
                 Ok(())
             }
         }
@@ -673,8 +675,8 @@ impl Studio {
         let i = self.shown_guest()?;
         ensure!(
             i.offered(|o| o.takes),
-            "{} takes no exclusive messages",
-            i.label
+            "{label} takes no exclusive messages",
+            label = i.label
         );
         self.message_open()
     }
@@ -682,7 +684,7 @@ impl Studio {
         let message = message_of(text)?;
         let i = running(uid).context(SILENT)?;
         self.hosted.guests.sent = Some(message.len());
-        self.status = format!("{} bytes sent to {}", message.len(), i.label);
+        self.status = said!("{message} bytes sent to {label}", message = message.len(), label = i.label);
         self.hosted_begin();
         i.order(Job::Exclusive(message));
         self.hosted_touch(uid);

@@ -15,6 +15,7 @@
 //! Outside of real time there is no hardware. A pass in real time can keep every
 //! return in a file, and with those any export can run as fast as it likes and
 //! gives what was heard, bit for bit.
+use crate::lang::say;
 use super::{
     ports::Jack,
     rig::{Holes, Plug, Rig},
@@ -296,7 +297,7 @@ pub fn spots(s: &Session) -> Vec<Spot> {
 /// What the user calls a track or a bus.
 pub fn name(s: &Session, owner: Owner) -> Option<String> {
     match owner.host() {
-        Owner::PROJECT => Some("The master".into()),
+        Owner::PROJECT => Some(say("The master").into()),
         Owner::Track(i) => s.tracks.get(i).map(|t| t.lane.name.clone()),
         Owner::Bus(id) => s.routing.bus(id).map(|b| b.name.clone()),
         _ => None,
@@ -751,11 +752,12 @@ pub(in crate::audio) fn offline(s: &Session) -> Result<Option<Crane>> {
     let print = PRINT.with_borrow(Clone::clone);
     match print.filter(|p| p.fits(s)) {
         Some(print) => print.crane(s).map(Some),
-        None => bail!(
-            "{} {} hardware, which only plays in real time. Run a real-time pass first",
-            names.join(", "),
-            if names.len() == 1 { "uses" } else { "use" }
-        ),
+        None => bail!(counted!(
+            names.len(),
+            "{names} uses hardware, which only plays in real time. Run a real-time pass first",
+            "{names} use hardware, which only plays in real time. Run a real-time pass first",
+            names = names.join(", ")
+        )),
     }
 }
 

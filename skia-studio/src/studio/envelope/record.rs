@@ -348,7 +348,7 @@ impl Studio {
         if missing {
             // The graph has to know a curve before it can move.
             if let Err(e) = self.rebuild() {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
         if let Some(play) = &self.play {
@@ -501,7 +501,7 @@ impl Studio {
                 self.hand_off(h);
             }
             let n = pass.hands.len();
-            self.status = format!("{n} curves written   •   Ctrl+Z to undo");
+            self.status = said!("{n} curves written   •   Ctrl+Z to undo", n);
         }
     }
 

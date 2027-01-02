@@ -10,7 +10,6 @@
 //! of drums, and their loudest note gets the velocity that the dice say. Copies
 //! of audio keep their pitch, and are turned down by as much.
 use super::*;
-use arrange::count;
 use roll::tools::spray::{Dab, Spray, Way};
 use session::tempo;
 
@@ -116,18 +115,18 @@ impl Studio {
             }
         }
         self.status = match s.drops.len() {
-            MOST => format!("{MOST} copies   •   One stroke makes no more"),
-            n => count(n, "copy").replace("copys", "copies"),
+            MOST => said!("{MOST} copies   •   One stroke makes no more", MOST),
+            n => counted!(n, "{n} copy", "{n} copies").into(),
         };
     }
     pub(super) fn spray_done(&mut self, s: Stroke) -> Result<()> {
         if s.drops.is_empty() {
-            self.status = "There was no room for a copy".into();
+            self.status = say("There was no room for a copy").into();
             return Ok(());
         }
         let label = match s.drops.len() {
-            1 => "Spray 1 clip".into(),
-            n => format!("Spray {n} clips"),
+            1 => say("Spray 1 clip").into(),
+            n => told!("Spray {n} clips", n),
         };
         let new = self.arrange_change(&label, |song| spray(song, &s.drops))?;
         self.arrange.on = arrange::On::Clips;

@@ -21,6 +21,7 @@
 //! whole steps, and are not scaled. The tempo has no such curves: every place
 //! in the project is worked out from its one curve.
 
+use crate::lang::say;
 use super::*;
 
 /// Settings with at least so many steps count as continuous ones.
@@ -34,6 +35,8 @@ pub enum Layer {
     /// Takes it towards zero.
     Scale,
 }
+/// These, and what a lane without them has.
+const _: [&str; 3] = crate::texts!["value", "offset", "scale"];
 impl Layer {
     pub const ALL: [Layer; 2] = [Layer::Add, Layer::Scale];
     /// The value of the curve that changes nothing.
@@ -119,15 +122,15 @@ impl Param {
 /// How far up or down, as a part of the range.
 pub(super) fn offset(v: f64) -> String {
     match (v * 1000.).round() / 10. {
-        0. => "No change".into(),
-        v => format!("{v:+.1}%"),
+        0. => say("No change").into(),
+        v => told!("{v:+.1}%", v),
     }
 }
 pub(super) fn paces(v: f64) -> String {
     match v.round() as i64 {
-        0 => "No change".into(),
-        n if n.abs() == 1 => format!("{n:+} step"),
-        n => format!("{n:+} steps"),
+        0 => say("No change").into(),
+        n if n.abs() == 1 => told!("{n:+} step", n),
+        n => told!("{n:+} steps", n),
     }
 }
 
@@ -152,7 +155,7 @@ pub(super) fn info(s: &Session, owner: Owner, layer: Layer, of: &Param) -> Optio
     };
     Some(Info {
         group: base.group,
-        name: format!("{} {} {}", base.name, layer.sign(), layer.name()),
+        name: told!("{name} {sign} {layer}", name = base.name, sign = layer.sign(), layer = layer.name()),
         scale,
     })
 }

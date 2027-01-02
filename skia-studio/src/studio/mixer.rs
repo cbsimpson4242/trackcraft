@@ -320,7 +320,7 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
     });
     let chain = chain.iter().enumerate().map(|(k, d)| Insert {
         slot: Slot::Device(k),
-        name: format!("{:?}", d.fx),
+        name: lang::choice(&d.fx),
         on: d.enabled,
         off: d.off,
         depth: 0,
@@ -424,7 +424,7 @@ impl Studio {
                             0,
                             Insert {
                                 slot: Slot::Patch,
-                                name: "Patch".into(),
+                                name: say("Patch").into(),
                                 on: l_.modular.enabled,
                                 off: l_.rest.patch,
                                 depth: 0,
@@ -477,8 +477,8 @@ impl Studio {
                         comment: l_.comment.clone(),
                         output: self.output_name(l_.routing.output),
                         group: match (l_.bus, l_.duck) {
-                            (true, _) => format!("Group {}", l_.group + 1),
-                            (_, true) => format!("Ducks {}", l_.group + 1),
+                            (true, _) => told!("Group {group}", group = l_.group + 1),
+                            (_, true) => told!("Ducks {group}", group = l_.group + 1),
                             _ => String::new(),
                         },
                         sends: sends(&l_.routing.sends),
@@ -894,14 +894,14 @@ impl Studio {
             if let Some(p) = &self.play {
                 p.levels().ears.again();
             }
-            self.status = "Clip marks cleared".into();
+            self.status = say("Clip marks cleared").into();
         }
         if loud {
             m.loud = Loud::default();
             if let Some(p) = &self.play {
                 p.levels().restart();
             }
-            self.status = "Loudness starts again".into();
+            self.status = say("Loudness starts again").into();
         }
     }
     pub(super) fn mixer_motion(&mut self, x: f32, y: f32) -> bool {
@@ -974,7 +974,7 @@ impl Studio {
         if let Part::Knob(..) = part {
             // Its page may be about anything, so it goes the way of all knobs.
             if let Err(e) = self.knob_drag(owner, param, v) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
             if self.play.is_some() && !self.live.running {
                 let now = Instant::now();
@@ -994,8 +994,8 @@ impl Studio {
         if level && matches!(owner, Owner::Track(_)) || owner == Owner::PROJECT {
             self.update_mix();
             self.status = match part {
-                Part::Desk(_) => self.desk_says(&param),
-                _ if matches!(param, Param::Trim(_)) => self.desk_says(&param),
+                Part::Desk(_) => self.desk_says(&param).into(),
+                _ if matches!(param, Param::Trim(_)) => self.desk_says(&param).into(),
                 _ => std::mem::take(&mut self.status),
             };
             return true;
@@ -1157,42 +1157,45 @@ impl Studio {
     }
     pub(super) fn mixer_say(&mut self) {
         self.mixer_refresh();
+        if self.mixer.spot == Spot::Page && self.mixer.strips.get(self.mixer.at).is_some() {
+            return self.knobs_say();
+        }
         let m = &self.mixer;
         let Some(s) = m.strips.get(m.at) else {
             if let Spot::Desk(k) = m.spot {
-                self.status = self.desk_says(&Master::PARAMS[k]);
+                self.status = self.desk_says(&Master::PARAMS[k]).into();
                 return;
             }
             if m.spot == Spot::Law {
                 let law = self.now.session.routing.master.law.name();
-                self.status = format!("Crossfader curve • {law}");
+                self.status = said!("Crossfader curve • {law}", law);
                 return;
             }
             let db = 20. * self.now.session.master.max(1e-5).log10();
-            self.status = format!("Master • {db:.1} dB   Up and Down change it");
+            self.status = said!("Master • {db:.1} dB   Up and Down change it", db);
             return;
         };
         let db = |g: f64| match g < 1e-4 {
-            true => "-inf dB".to_string(),
-            false => format!("{:.1} dB", 20. * g.log10() + 0.),
+            true => say("-inf dB").to_string(),
+            false => told!("{what:.1} dB", what = 20. * g.log10() + 0.),
         };
         let what = match m.spot {
             _ if matches!(s.lane, Lane::Stem(stemview::REST)) => String::new(),
             Spot::Volume if matches!(s.lane, Lane::Stem(_)) => {
-                format!("Trim {}", stemview::told(s.gain as f32))
+                told!("Trim {what}", what = stemview::told(s.gain as f32))
             }
-            Spot::Volume => format!("Volume {}", db(s.gain)),
-            Spot::Pan => format!("Pan {:.0}", s.pan * 100.),
-            Spot::Output => format!("Output {}", s.output),
+            Spot::Volume => told!("Volume {db}", db = db(s.gain)),
+            Spot::Pan => told!("Pan {pan:.0}", pan = s.pan * 100.),
+            Spot::Output => told!("Output {output}", output = s.output),
             Spot::Group => match s.group.as_str() {
-                "" => "No group".into(),
+                "" => say("No group").into(),
                 g => g.to_string(),
             },
-            Spot::Send(k) => s.sends.get(k).map_or("No send".into(), |x| {
+            Spot::Send(k) => s.sends.get(k).map_or(say("No send").into(), |x| {
                 let tap = if x.3 { "before" } else { "after" };
-                format!("Send to {} {}, {tap} the fader", x.1, db(x.2 as f64))
+                told!("Send to {what} {db}, {tap} the fader", what = x.1, db = db(x.2 as f64), tap)
             }),
-            Spot::Insert(k) => s.inserts.get(k).map_or("No insert".into(), |x| {
+            Spot::Insert(k) => s.inserts.get(k).map_or(say("No insert").into(), |x| {
                 let on = match (x.off, x.on) {
                     (true, _) => "deactivated",
                     (_, true) => "on",
@@ -1200,18 +1203,17 @@ impl Studio {
                 };
                 let key = match x.key.as_str() {
                     "" => String::new(),
-                    key => format!(", listens to {key}"),
+                    key => told!(", listens to {key}", key = known(key)),
                 };
-                format!("{} {on}{key}", x.name)
+                told!("{name} {on}{key}", name = x.name, on, key)
             }),
             Spot::Knob(k) => match self.strip_knob(s.lane, k) {
-                Some(x) => format!("{} {}", x.name, x.text),
-                None => "Nothing on this knob".into(),
+                Some(x) => told!("{name} {text}", name = x.name, text = x.text),
+                None => say("Nothing on this knob").into(),
             },
-            Spot::Page => return self.knobs_say(),
-            Spot::Desk(_) | Spot::Law => String::new(),
+            Spot::Page | Spot::Desk(_) | Spot::Law => String::new(),
         };
-        self.status = format!("{} • {what}", s.name);
+        self.status = said!("{name} • {what}", name = s.name, what);
     }
     /// Whether a key turns what writes its curve while takes are recorded.
     fn mixer_writes(&self, k: Key) -> bool {
@@ -1298,7 +1300,7 @@ impl Studio {
             }
             Key::Rest => {
                 let Spot::Insert(at) = self.mixer.spot else {
-                    anyhow::bail!("Select an insert first");
+                    bail!("Select an insert first");
                 };
                 let s = strip.context("Select an insert first")?;
                 let slot = s.inserts.get(at).context("Select an insert first")?.slot;
@@ -1340,12 +1342,12 @@ impl Studio {
                     self.grid_tidy();
                     return self.arm(i);
                 }
-                _ => anyhow::bail!("Only tracks can be armed"),
+                _ => bail!("Only tracks can be armed"),
             },
             Key::Fold => {
                 let s = strip.context("Select a folder first")?;
                 let Lane::Folder(k, _) = s.lane else {
-                    anyhow::bail!("Select a folder first");
+                    bail!("Select a folder first");
                 };
                 let id = self.now.session.folders[k].id;
                 return self.fold_toggle(id);
@@ -1366,7 +1368,7 @@ impl Studio {
             Key::RemoveSend | Key::Tap => {
                 let s = strip.context("Select a send first")?;
                 let Spot::Send(at) = self.mixer.spot else {
-                    anyhow::bail!("Select a send first");
+                    bail!("Select a send first");
                 };
                 let bus = s.sends.get(at).context("Select a send first")?.0;
                 let lane = s.lane;
@@ -1393,7 +1395,7 @@ impl Studio {
             Key::Bypass => {
                 let s = strip.context("Select an insert first")?;
                 let Spot::Insert(at) = self.mixer.spot else {
-                    anyhow::bail!("Select an insert first");
+                    bail!("Select an insert first");
                 };
                 let slot = s.inserts.get(at).context("Select an insert first")?.slot;
                 let lane = s.lane;
@@ -1438,14 +1440,14 @@ impl Studio {
                             d.enabled = !d.enabled;
                         }
                         (Slot::Plugin, Some((_, bypass, _))) => *bypass = !*bypass,
-                        _ => anyhow::bail!("This insert is gone"),
+                        _ => bail!("This insert is gone"),
                     }
                     Ok(())
                 })?;
             }
             Key::Carry(d) => {
                 let Spot::Insert(at) = self.mixer.spot else {
-                    anyhow::bail!("Select an insert first");
+                    bail!("Select an insert first");
                 };
                 let slot = strip
                     .as_ref()
@@ -1472,7 +1474,7 @@ impl Studio {
             Key::Open => {
                 let s = strip.context("Select an insert first")?;
                 let Spot::Insert(at) = self.mixer.spot else {
-                    anyhow::bail!("Select an insert first");
+                    bail!("Select an insert first");
                 };
                 let slot = s.inserts.get(at).context("Select an insert first")?.slot;
                 return self.open_insert(s.lane, slot);
@@ -1521,14 +1523,14 @@ impl Studio {
                         let at = b.effects.index_of(id);
                         at.context("This insert is gone")?
                     }
-                    _ => anyhow::bail!("This insert is gone"),
+                    _ => bail!("This insert is gone"),
                 };
                 self.open_bus_device(id, at)?;
             }
-            (Lane::Stem(_), _) => anyhow::bail!("A stem type has no inserts of its own"),
-            (Lane::Layer(..) | Lane::Pad(..), _) => anyhow::bail!("This insert is gone"),
+            (Lane::Stem(_), _) => bail!("A stem type has no inserts of its own"),
+            (Lane::Layer(..) | Lane::Pad(..), _) => bail!("This insert is gone"),
         }
-        self.status = "Insert opened   •   2 returns to the mixer".into();
+        self.status = say("Insert opened   •   2 returns to the mixer").into();
         Ok(())
     }
     fn mixer_carry(&mut self, n: usize, from: usize, to: usize) -> Result<()> {
@@ -1555,9 +1557,9 @@ impl Studio {
                     chain.insert(b, d);
                 }
                 (Slot::Nested(..), ..) | (_, Slot::Nested(..), _) => {
-                    anyhow::bail!("Drag devices inside of others on the Devices tab")
+                    bail!("Drag devices inside of others on the Devices tab")
                 }
-                _ => anyhow::bail!(words),
+                _ => bail!(words),
             }
             Ok(())
         })
@@ -1639,9 +1641,9 @@ impl Studio {
                         Ok(())
                     })
                 }
-                Lane::Stem(_) => anyhow::bail!("A stem type has no output of its own"),
+                Lane::Stem(_) => bail!("A stem type has no output of its own"),
                 Lane::Layer(..) | Lane::Pad(..) => {
-                    anyhow::bail!("Layers and pads are heard with their track")
+                    bail!("Layers and pads are heard with their track")
                 }
             },
             Spot::Group => {
@@ -1651,7 +1653,7 @@ impl Studio {
             Spot::Insert(_) => self.mixer_do(Key::Bypass),
             Spot::Knob(_) => self.knob_step(d, fine),
             Spot::Page => self.knobs_turn(d),
-            Spot::Desk(_) | Spot::Law => anyhow::bail!("Go to the master strip first"),
+            Spot::Desk(_) | Spot::Law => bail!("Go to the master strip first"),
         }
     }
     /// Unity gain, or the middle.
@@ -1791,19 +1793,19 @@ fn sends_mut(s: &mut Session, lane: Lane) -> Result<&mut Vec<Send>> {
             let b = s.routing.buses.iter_mut().find(|b| b.id == id);
             Ok(&mut b.context("This folder has no bus")?.sends)
         }
-        Lane::Stem(_) => anyhow::bail!("A stem type has no sends of its own"),
+        Lane::Stem(_) => bail!("A stem type has no sends of its own"),
         Lane::Layer(i, way) => {
             let t = s.tracks.get_mut(i).context("This track is gone")?;
             let l = t.lane.within_mut(way.path());
             Ok(&mut l.context("This layer is gone")?.routing.sends)
         }
-        Lane::Pad(..) => anyhow::bail!("This pad has no chain yet"),
+        Lane::Pad(..) => bail!("This pad has no chain yet"),
     }
 }
 /// Feed the next bus that nothing keeps from being fed, or a new return.
 pub(super) fn add_send(s: &mut Session, lane: Lane) -> Result<()> {
     let old: Vec<u16> = sends_mut(s, lane)?.iter().map(|x| x.bus).collect();
-    ensure!(old.len() < MAX_SENDS, "Up to {MAX_SENDS} sends");
+    ensure!(old.len() < MAX_SENDS, "Up to {MAX_SENDS} sends", MAX_SENDS);
     let folders: Vec<u16> = s.folders.iter().map(|f| f.bus).collect();
     // Returns before the buses of folders, which already hold tracks.
     let mut ids: Vec<u16> = s.routing.buses.iter().map(|b| b.id).collect();
@@ -1828,7 +1830,7 @@ pub(super) fn add_send(s: &mut Session, lane: Lane) -> Result<()> {
         sends_mut(s, lane)?.pop();
     }
     let n = s.routing.buses.len() + 1;
-    let bus = s.routing.add(&format!("Return {n}"))?;
+    let bus = s.routing.add(&told!("Return {n}", n))?;
     sends_mut(s, lane)?.push(Send {
         bus,
         level: 0.5,
@@ -1861,8 +1863,8 @@ fn rack_of(s: &mut Session, lane: Lane) -> Result<Rack<'_>> {
             let b = s.routing.buses.iter_mut().find(|b| b.id == id);
             Ok((&mut b.context("This folder has no bus")?.effects, None))
         }
-        Lane::Stem(_) => anyhow::bail!("A stem type has no inserts of its own"),
-        Lane::Layer(..) | Lane::Pad(..) => anyhow::bail!("This insert is gone"),
+        Lane::Stem(_) => bail!("A stem type has no inserts of its own"),
+        Lane::Layer(..) | Lane::Pad(..) => bail!("This insert is gone"),
     }
 }
 

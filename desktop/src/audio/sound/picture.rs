@@ -618,10 +618,10 @@ pub fn picture_at(m: &Module, bpm: f64, points: usize, rate: Rate) -> Picture {
         },
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
-                (Some(name), _) => name.to_string(),
-                (None, Routing::MidSide) => ["Mid", "Side"][i.min(1)].into(),
-                (None, Routing::LeftRight) => ["Left", "Right"][i.min(1)].into(),
-                _ => format!("Chain {}", i + 1),
+                (Some(name), _) => say(name).into(),
+                (None, Routing::MidSide) => say(["Mid", "Side"][i.min(1)]).into(),
+                (None, Routing::LeftRight) => say(["Left", "Right"][i.min(1)]).into(),
+                _ => told!("Chain {number}", number = i + 1),
             };
             let chains = m.chains.iter().enumerate();
             Picture::Parts(chains.map(|(i, c)| (name(i), c.len())).collect())
@@ -1166,9 +1166,10 @@ pub fn about(m: &Module, rate: Rate) -> String {
     let late = m.latency_at(rate);
     let name = catalog::title(m.kind);
     if late > 0 {
-        format!(
-            "{name}, {:.1} ms latency, compensated",
-            late as f32 / rate.f32() * 1000.
+        told!(
+            "{name}, {what:.1} ms latency, compensated",
+            name,
+            what = late as f32 / rate.f32() * 1000.
         )
     } else {
         name.into()

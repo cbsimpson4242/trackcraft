@@ -362,7 +362,7 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
         ],
     ),
     (
-        "Tools",
+        crate::lang::twice::UTILITIES,
         &[
             Kind::Tool,
             Kind::Gain,
@@ -497,7 +497,7 @@ pub(super) fn beats(v: f32) -> f32 {
     nearest(v).0
 }
 pub(super) fn length(v: f32) -> String {
-    nearest(v).1.into()
+    say(nearest(v).1).into()
 }
 fn nearest(v: f32) -> (f32, &'static str) {
     let distance = |b: f32| (b / v.max(1e-3)).xln().abs();

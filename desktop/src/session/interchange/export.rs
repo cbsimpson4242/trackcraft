@@ -115,8 +115,8 @@ pub fn write_clips(
         }
     }
     let why = report.0.first().map(|l| l.1.clone()).unwrap_or_default();
-    ensure!(made > 0, "No clip could be written. {why}");
-    report.kept(format!("{made} clips as audio files"));
+    ensure!(made > 0, "No clip could be written. {why}", why);
+    report.kept(told!("{made} clips as audio files", made));
     report.sort();
     place(stage, dir)?;
     Ok(report)
@@ -174,7 +174,7 @@ pub fn write_note_clips(
         let file = format!("{}.mid", file_name(i + 1, &name));
         let start = l.clips[0].start;
         if one.tracks[0].sequence().is_err() {
-            report.lost(format!("{name}, which is audio"));
+            report.lost(told!("{name}, which is audio", name));
             continue;
         }
         if start > 0 {
@@ -194,8 +194,8 @@ pub fn write_note_clips(
         });
     }
     let why = report.0.first().map(|l| l.1.clone()).unwrap_or_default();
-    ensure!(made > 0, "No clip could be written. {why}");
-    report.kept(format!("{made} clips as MIDI files"));
+    ensure!(made > 0, "No clip could be written. {why}", why);
+    report.kept(told!("{made} clips as MIDI files", made));
     report.sort();
     place(stage, dir)?;
     Ok(report)
@@ -212,7 +212,7 @@ pub fn write_parts(
 ) -> Result<Report> {
     let mut report = Report::default();
     let stems = render_stems_as(s, dir, options, labels, progress)?;
-    report.kept(format!("{} stems as they sound in the mix", stems.files));
+    report.kept(told!("{files} stems as they sound in the mix", files = stems.files));
     let name = format!("{}.mid", file_name(0, title));
     if s.tracks.iter().any(|t| t.sequence().is_ok()) {
         smf::write(s, title, &dir.join(name), effects, &mut report)?;

@@ -459,12 +459,12 @@ impl Studio {
     fn comment_title(&self, about: &About) -> String {
         let s = &self.now.session;
         let quoted = |kind: &str, name: &str| match name {
-            "" => format!("Comment on this {}", kind.to_lowercase()),
-            n => format!("Comment on {} \"{n}\"", kind.to_lowercase()),
+            "" => told!("Comment on this {kind}", kind = lang::lower(kind)),
+            n => told!("Comment on {kind} \"{n}\"", kind = lang::lower(kind), n = own(n)),
         };
         match about {
             About::Tracks(all) if all.len() > 1 => {
-                format!("Comment on {}", arrange::count(all.len(), "track"))
+                told!("Comment on {what}", what = arrange::count(all.len(), "track"))
             }
             About::Tracks(all) => {
                 let t = all.first().and_then(|i| s.tracks.get(*i));
@@ -472,7 +472,7 @@ impl Studio {
             }
             About::Bus(id) => quoted("Bus", s.routing.bus(*id).map_or("", |b| &b.name)),
             About::Clips(all) if all.len() > 1 => {
-                format!("Comment on {}", arrange::count(all.len(), "clip"))
+                told!("Comment on {what}", what = arrange::count(all.len(), "clip"))
             }
             About::Clips(all) => {
                 let c = all
@@ -482,14 +482,14 @@ impl Studio {
             }
             About::Slot(i, j) => quoted("Slot", &self.slot_name(*i, *j)),
             About::Scene(j) => match s.scene(*j).name.as_str() {
-                "" => format!("Comment on scene {}", j + 1),
+                "" => told!("Comment on scene {number}", number = j + 1),
                 n => quoted("Scene", n),
             },
             About::Marker(at) => {
                 let f = s.cues.iter().find(|f| f.frame == *at);
                 quoted("Marker", f.map_or("", |f| &f.name))
             }
-            About::Project => "Comment on the project".into(),
+            About::Project => say("Comment on the project").into(),
         }
     }
     /// What has the focus, wherever the keys go.
@@ -574,7 +574,7 @@ impl Studio {
     }
     pub(super) fn comment_open(&mut self, about: About) -> Result<()> {
         if let Some(why) = self.comment_refusal(&about) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.release()?;
         self.hover = None;
@@ -607,7 +607,7 @@ impl Studio {
     }
     fn comment_set(&mut self, about: &About, text: &str) -> Result<()> {
         if self.comment_of(about) == Some(text) {
-            self.status = "Comment unchanged".into();
+            self.status = say("Comment unchanged").into();
             return Ok(());
         }
         let text = text.to_string();
@@ -661,7 +661,7 @@ impl Studio {
     pub(super) fn comment_type(&mut self, text: &str) {
         if let Some(w) = &mut self.desk.comment {
             if !w.insert(text, true) {
-                self.status = "A comment holds 4000 characters".into();
+                self.status = say("A comment holds 4000 characters").into();
             }
         }
     }
@@ -694,14 +694,14 @@ impl Studio {
             Key::Paste => {
                 let text = self.desk.copied.clone().unwrap_or_default();
                 if !w.insert(&text, false) {
-                    self.status = "A comment holds 4000 characters".into();
+                    self.status = say("A comment holds 4000 characters").into();
                 }
             }
             Key::Undo => w.step_back(true),
             Key::Redo => w.step_back(false),
             Key::Cancel => {
                 self.desk.comment = None;
-                self.status = "Cancelled".into();
+                self.status = say("Cancelled").into();
             }
             Key::Keep => {
                 let w = self.desk.comment.take().unwrap();

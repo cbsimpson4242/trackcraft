@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! TrackCraft desktop, sharing session and audio modules with Classic.
+// First, as the others say everything with its macros.
+#[macro_use]
+mod lang;
 mod audio;
 #[path = "../../skia-studio/src/bridge.rs"]
 mod bridge;
@@ -22,7 +25,8 @@ mod theme;
 mod touch;
 #[path = "../../skia-studio/src/workspace.rs"]
 mod workspace;
-use anyhow::{anyhow, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use bridge::Action;
 use sdl2::{
     event::{Event, WindowEvent},
@@ -157,7 +161,7 @@ fn fit_window(
 fn report(app: &mut Studio, r: Result<()>) {
     if let Err(e) = r {
         eprintln!("{e:#}");
-        app.status = format!("{e:#}");
+        app.status = said!("{e:#}", e);
         app.access_fail(&format!("{e:#}"));
     }
 }

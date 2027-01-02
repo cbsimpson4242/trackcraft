@@ -5,7 +5,7 @@ use super::{deep::Form, *};
 use crate::audio::sound::kit::choice;
 
 pub(super) const CLOCKS: &[&str] = &["Rate", "Notes"];
-pub(super) const SHAPES: &[&str] = &["Off", "Round", "Clip", "Fold", "Wrap", "Half wave"];
+pub(super) const SHAPES: &[&str] = &["Off", "Round", "Clip", crate::lang::twice::WAVE_FOLD, crate::lang::twice::MATHS_WRAP, "Half wave"];
 pub(super) const ROUNDS: &[&str] = &["Nearest", "Down", "To zero"];
 pub(in crate::audio::sound) const CLOCK: usize = 5;
 pub(in crate::audio::sound) const CYCLE: usize = 6;

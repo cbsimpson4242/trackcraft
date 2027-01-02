@@ -32,21 +32,21 @@ impl Studio {
         self.sound_choose(next + usize::from(full));
         self.hosted.close();
         self.hosted_instead();
-        self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.status = said!("{label}   •   Ctrl+Z to undo", label);
         Ok(())
     }
     pub(super) fn bus_add(&mut self, new: New, to: Where) -> Result<()> {
         let kind = match new {
             New::Module(kind) => kind,
             New::Plugin => return self.add_plugin(),
-            _ => anyhow::bail!("A bus has sound devices only"),
+            _ => bail!("A bus has sound devices only"),
         };
         let word = match to {
             Where::Behind | Where::Inside => "Add",
             Where::Instead => "Replace with",
             Where::Around => "Wrap in",
         };
-        let label = format!("{word} {}", title(new));
+        let label = told!("{word} {what}", word, what = title(new));
         let chain = self.sound_chain();
         self.bus_devices(label, |p, at| {
             p.enabled |= p.is_empty();
@@ -92,7 +92,7 @@ impl Studio {
         holder(self.sound_patch()?, self.sound_at().0)
     }
     pub(super) fn bus_unwrap(&mut self) -> Result<()> {
-        self.bus_devices("Unwrap container".into(), |p, at| {
+        self.bus_devices(say("Unwrap container").into(), |p, at| {
             ensure!(!p.is_empty(), ADD);
             p.unwrap(holder(p, at).context(NO_HOLDER)?)
         })

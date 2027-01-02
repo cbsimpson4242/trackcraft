@@ -13,7 +13,7 @@ use crate::studio::{
 
 fn rows(a: &Desk, group: &str) -> Vec<(String, String, bool)> {
     let all = a.wires_tools().into_iter().filter(|t| t.group == group);
-    all.map(|t| (t.label, t.value, t.active)).collect()
+    all.map(|t| (t.label.into(), t.value, t.active)).collect()
 }
 fn row(label: &str, value: &str, wrong: bool) -> (String, String, bool) {
     (label.into(), value.into(), wrong)

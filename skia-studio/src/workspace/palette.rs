@@ -117,7 +117,7 @@ pub(super) fn field(
         shown.remove(0);
     }
     if text.is_empty() {
-        let empty = fit(d, empty, 13., room);
+        let empty = fit(d, lang::known(empty), 13., room);
         d.text(left + 4., cy, 13., &empty, DIM);
     } else {
         d.text(left, cy, 13., &shown, TEXT);
@@ -199,7 +199,7 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
         let room = right - left - 34. - d.measure(&e.category, 10.);
         // Words as well as colour say that a row cannot run.
         let (about, ink) = match e.why {
-            Some(why) => (format!("Not now: {why}"), HOT),
+            Some(why) => (told!("Not now: {why}", why), HOT),
             None => (e.about.clone(), MID),
         };
         let about = fit(d, &about, 10., room);
@@ -227,7 +227,7 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
         x + pw - 14.,
         fy,
         10.,
-        &format!("{at} of {}", p.rows.len()),
+        &told!("{at} of {rows}", at, rows = p.rows.len()),
         MID,
     );
 }
@@ -240,7 +240,7 @@ fn press(
     x: f32,
     y: f32,
     w: f32,
-    label: &str,
+    label: impl Show,
     on: bool,
 ) {
     let a = Action::Overlay(spot);
@@ -260,9 +260,9 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
     panel(d, x, y, pw, ph);
     d.bold(x + 16., y + 21., 14., "Shortcuts", TEXT);
     let changed = match (map.set(), map.changes()) {
-        (None, 0) => "All defaults".into(),
-        (None, n) => format!("{n} changed"),
-        (Some(name), n) => format!("{name}   •   {n} changed"),
+        (None, 0) => say("All defaults").into(),
+        (None, n) => told!("{n} changed", n),
+        (Some(name), n) => told!("{name}   •   {n} changed", name = own(name), n),
     };
     d.right(x + pw - 16., y + 21., 11., &changed, MID);
 
@@ -295,7 +295,7 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
     d.rect(x + COLUMN, first, 1., tall, 0., RULE);
 
     let (left, width) = (x + COLUMN + 10., pw - COLUMN - 32.);
-    let found = e.chord.map_or(String::new(), |c| format!("Key {c}"));
+    let found = e.chord.map_or(String::new(), |c| told!("Key {c}", c));
     let text = if e.chord.is_some() { &found } else { &e.query };
     let on = e.focus == 0 && e.typing();
     let empty = "Search by action, page or key";
@@ -315,7 +315,7 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
         row(d, v, Spot::Row(n as u16), left, ry, width, LIST - 2., on);
         let right = left + width - 10.;
         let fixed = locked(c).is_some();
-        let keys: Vec<_> = map.keys(i).iter().take(3).map(Chord::to_string).collect();
+        let keys: Vec<_> = map.keys(i).iter().take(3).map(Chord::label).collect();
         let end = caps(d, &keys, right, ry + 1.5, if fixed { DIM } else { TEXT });
         if keys.is_empty() {
             d.right(right, ry + 10., 10., "No key", DIM);
@@ -327,9 +327,9 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
             d.circle(end + 9., ry + 10., 2.5, RED);
         }
         let place = if fixed {
-            format!("{}, fixed", c.context.name())
+            told!("{context}, fixed", context = c.context.name())
         } else {
-            c.context.name().into()
+            say(c.context.name()).into()
         };
         d.right(right, ry + 24.5, 10., &place, DIM);
         // Without a key it is good to know what else does it.
@@ -343,8 +343,8 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
     if e.rows.is_empty() {
         let (cx, cy) = (left + width / 2., top + 60.);
         let title = match e.chord {
-            Some(c) => format!("{c} does nothing yet"),
-            None => "Nothing matches".into(),
+            Some(c) => told!("{c} does nothing yet", c),
+            None => say("Nothing matches").into(),
         };
         d.center(cx, cy, 13., &title, TEXT);
         d.center(cx, cy + 20., 11., "Backspace clears the search", MID);
@@ -361,11 +361,11 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
         press(d, v, Spot::Button(i as u8), bx, foot + 12., bw, label, on);
     }
     let line = if e.note.is_empty() {
-        "Enter changes the key   •   Delete removes it   •   Ctrl+Delete resets it   •   Ctrl+F finds a key   •   Left and Right change category"
+        say("Enter changes the key   •   Delete removes it   •   Ctrl+Delete resets it   •   Ctrl+F finds a key   •   Left and Right change category")
     } else {
         &e.note
     };
-    let line = fit(d, line, 11., pw - 32.);
+    let line = fit(d, own(line), 11., pw - 32.);
     let ink = if e.note.is_empty() { MID } else { TEXT };
     d.text(x + 16., y + ph - 18., 11., &line, ink);
     question(d, v, e, (x, y, pw, ph));
@@ -373,25 +373,25 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
 /// Box over the list that waits for a key or an answer.
 fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f32, f32, f32)) {
     let (reg, map) = (registry(), &v.desk.map);
-    let name = |i: usize| reg.list[i].name.as_ref();
+    let name = |i: usize| reg.list[i].name.text();
     let choices = e.choices(map);
     let (title, body, at) = match e.mode {
         Mode::Browse => return,
         Mode::Capture { command, add } => (
-            format!("Press the new keys for {}", name(command)),
+            told!("Press the new keys for {what}", what = name(command)),
             if add {
-                "Its other keys stay. Esc cancels".to_string()
+                say("Its other keys stay. Esc cancels").to_string()
             } else if map.keys(command).is_empty() {
-                "Hold Ctrl, Alt or Shift with another key if you like. Esc cancels".into()
+                say("Hold Ctrl, Alt or Shift with another key if you like. Esc cancels").into()
             } else {
-                let old: Vec<_> = map.keys(command).iter().map(Chord::to_string).collect();
-                format!("They replace {}. Esc cancels", old.join(", "))
+                let old: Vec<_> = map.keys(command).iter().map(Chord::label).collect();
+                told!("They replace {old}. Esc cancels", old = old.join(", "))
             },
             0,
         ),
         Mode::Find => (
-            "Press the keys to look up".into(),
-            "The list then shows what they do on every page".into(),
+            say("Press the keys to look up").into(),
+            say("The list then shows what they do on every page").into(),
             0,
         ),
         Mode::Ask {
@@ -403,7 +403,7 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
         } => {
             let place = match reg.list[command].context {
                 commands::Context::Global => String::new(),
-                place => format!("{}: ", place.name()),
+                place => told!("{place}: ", place = place.name()),
             };
             match chord {
                 Some(k) => {
@@ -411,29 +411,29 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
                     let swap = old
                         .filter(|_| choices.len() == 3)
                         .map_or(String::new(), |o| {
-                            format!("Swap keys gives {o} to the other. ")
+                            told!("Swap keys gives {o} to the other. ", o)
                         });
                     (
-                        format!("{k} already runs {}", name(other)),
-                        format!("{place}{swap}Use it here takes it from the other"),
+                        told!("{k} already runs {what}", k, what = name(other)),
+                        told!("{place}{swap}Use it here takes it from the other", place, swap),
                         at,
                     )
                 }
                 None => (
-                    format!("A default key of {} is in use", name(command)),
-                    format!("{place}it runs {} now", name(other)),
+                    told!("A default key of {what} is in use", what = name(command)),
+                    told!("{place}it runs {what} now", place, what = name(other)),
                     at,
                 ),
             }
         }
         Mode::ResetAll { at } => (
-            "Reset every shortcut?".into(),
+            say("Reset every shortcut?").into(),
             match map.changes() {
                 _ if map.set().is_some() => {
-                    format!("The set {} stays, and can be chosen again", map.set_name())
+                    told!("The set {set_name} stays, and can be chosen again", set_name = map.set_name())
                 }
-                1 => "The changed action goes back to its default keys".into(),
-                n => format!("{n} changed actions go back to their default keys"),
+                1 => say("The changed action goes back to its default keys").into(),
+                n => told!("{n} changed actions go back to their default keys", n),
             },
             at,
         ),
@@ -469,8 +469,8 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
 // ------------------------------------------------------------------ hints
 
 /// Lines no wider than `room`, broken between words.
-pub(super) fn wrap(d: &Draw<'_>, text: &str, size: f32, room: f32) -> Vec<String> {
-    broken(text, room, |t| d.measure(t, size))
+pub(super) fn wrap(d: &Draw<'_>, text: impl Show, size: f32, room: f32) -> Vec<String> {
+    broken(&text.show(), room, |t| d.measure(own(t), size))
 }
 fn broken(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
@@ -518,15 +518,15 @@ fn card(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let mut lines = wrap(d, &help.about, 11., room);
     if let Action::Tool(i) = a {
         if let Some(t) = v.tools.get(i).filter(|t| !t.value.is_empty()) {
-            lines.push(format!("Shows {}", fit(d, &t.value, 11., room - 50.)));
+            lines.push(told!("Shows {fit}", fit = fit(d, &t.value, 11., room - 50.)));
         }
-        lines.push(if v.studio.touch_asks() { "A tap uses it" } else { "Click or Enter uses it" }.into());
+        lines.push(lang::say(if v.studio.touch_asks() { "A tap uses it" } else { "Click or Enter uses it" }).into());
     }
     lines.extend(help.extra.iter().flat_map(|t| wrap(d, t, 11., room)));
     if !help.keys.is_empty() {
-        lines.push(format!("Keys: {}", help.keys));
+        lines.push(told!("Keys: {keys}", keys = help.keys));
     }
-    let titles = broken(&help.title, room - 10., |t| d.measure_bold(t, 12.));
+    let titles = broken(&help.title, room - 10., |t| d.measure_bold(own(t), 12.));
     let (cw, ch) = (room + 24., 16. + (titles.len() + lines.len()) as f32 * 16.);
     let x = (hit.x + hit.w / 2. - cw / 2.).min(w - cw - 8.).max(8.);
     // Over the arrangement rather than over the controls next to this one.

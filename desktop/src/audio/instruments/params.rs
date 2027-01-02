@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What can be set on an instrument.
+use crate::lang::{decimal, say};
 use super::{
     dsp::{Adsr, Slow, FILTERS, WAVES},
     voices::{Rules, MAX_STACK},
@@ -198,7 +199,7 @@ impl Param {
         let signed = |x: f32, unit: &str| {
             let x = (x * 10.).round() / 10. + 0.;
             let sign = if x > 0. && self.min < 0. { "+" } else { "" };
-            format!("{sign}{x}{unit}")
+            decimal(format!("{sign}{x}{unit}"))
         };
         match self.unit {
             Unit::Percent => signed(x, "%"),
@@ -206,25 +207,25 @@ impl Param {
                 let (i, part) = ((x / 100.) as usize, x % 100.);
                 let name = |i: usize| all.get(i).copied().unwrap_or("-");
                 if part == 0. {
-                    name(i).into()
+                    say(name(i)).into()
                 } else {
-                    format!("{}-{} {part:.0}%", name(i), name(i + 1))
+                    told!("{what}-{with} {part:.0}%", what = name(i), with = name(i + 1), part)
                 }
             }
             Unit::Semitones => signed(x, " st"),
             Unit::Cents => signed(x, " ct"),
-            Unit::Octaves => signed(x, " oct"),
-            Unit::Decibels if x <= -60. => "Silent".into(),
-            Unit::Decibels => format!("{:.1} dB", x + 0.),
-            Unit::Ratio => format!("x {}", (x * 100.).round() / 100.),
-            Unit::Count | Unit::Level => format!("{x}"),
+            Unit::Octaves => told!("{number} oct", number = signed(x, "")),
+            Unit::Decibels if x <= -60. => say("Silent").into(),
+            Unit::Decibels => told!("{number:.1} dB", number = x + 0.),
+            Unit::Ratio => decimal(format!("x {}", (x * 100.).round() / 100.)),
+            Unit::Count | Unit::Level => decimal(format!("{x}")),
             Unit::Key => format!("{}{}", NAMES[x as usize % 12], x as i32 / 12 - 1),
-            Unit::Milliseconds if x >= 1000. => format!("{:.2} s", x / 1000.),
-            Unit::Milliseconds => format!("{} ms", (x * 10.).round() / 10.),
-            Unit::Hertz if x >= 1000. => format!("{:.2} kHz", x / 1000.),
-            Unit::Hertz if x < 100. => format!("{} Hz", (x * 100.).round() / 100.),
-            Unit::Hertz => format!("{x:.0} Hz"),
-            Unit::Choice(all) => all.get(x as usize).copied().unwrap_or("-").into(),
+            Unit::Milliseconds if x >= 1000. => told!("{number:.2} s", number = x / 1000.),
+            Unit::Milliseconds => decimal(format!("{} ms", (x * 10.).round() / 10.)),
+            Unit::Hertz if x >= 1000. => told!("{number:.2} kHz", number = x / 1000.),
+            Unit::Hertz if x < 100. => decimal(format!("{} Hz", (x * 100.).round() / 100.)),
+            Unit::Hertz => told!("{x:.0} Hz", x),
+            Unit::Choice(all) => say(all.get(x as usize).copied().unwrap_or("-")).into(),
         }
     }
 }

@@ -97,8 +97,8 @@ impl Session {
         list.extend(moved);
         ensure!(
             list.len() <= MAX_CURVES,
-            "A track or bus has room for {MAX_CURVES} automation curves"
-        );
+            "A track or bus has room for {MAX_CURVES} automation curves",
+            MAX_CURVES);
         let shelf = self.with_shelf(from.0, |s| {
             let mut out = crate::session::lanes::Shelf::default();
             s.rows.retain(|r| {

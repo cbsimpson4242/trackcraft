@@ -1,0 +1,67 @@
+area: Tour
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 90
+
+# tour.welcome
+title: Bienvenido a TrackCraft
+Un breve recorrido enseña en doce pasos dónde está cada cosa. Haz lo que dice la tarjeta, o sigue con <help.tour-next>. Nada cambia en tu proyecto si no lo cambias tú.
+Puedes dejarlo cuando quieras y empezar de nuevo desde la página Ayuda.
+
+# tour.transport
+title: Transporte
+Esta barra reproduce y detiene la canción. Pulsa <transport.play> para reproducir y otra vez para hacer una pausa. <transport.stop> vuelve al principio.
+En un proyecto vacío todavía no hay nada que oír.
+
+# tour.arranger
+title: Arreglo
+Esta es la canción: una fila para cada pista, y el tiempo de izquierda a derecha. Haz clic en el espacio vacío bajo la regla, o pulsa <view.switch>, para darle las teclas.
+La rueda hace zoom, y <view.fit> muestra toda la canción.
+
+# tour.track
+title: Añadir una pista
+Haz clic en «Secuencia nueva» para tener una pista con un instrumento y una secuencia vacía, o pulsa <focus.raise> mientras tiene el foco.
+También puedes soltar un archivo de audio sobre la ventana para tener una pista de audio. Deshacer quita cualquiera de las dos.
+
+# tour.piano
+title: Escribir notas
+Estas son las teclas de grave a agudo, con el tiempo hacia la derecha. Arrastra sobre la cuadrícula para dibujar una nota, o mueve el cursor de notas con las flechas y pulsa <notes.insert>.
+
+# tour.device
+title: Añadir un dispositivo
+Los dispositivos cambian el sonido de una pista. Haz clic en «Añadir o quitar» para añadir uno; «Familia» y «Tipo» eligen cuál es.
+La pestaña Dispositivos muestra todos los de la pista con sus gráficos.
+
+# tour.browser
+title: Encontrar sonidos
+El navegador de la derecha tiene todos los dispositivos, presets y muestras. Escribe parte de un nombre, elige un resultado con las flechas y pulsa <browse.use> para añadirlo.
+<file.library> lo abre y lo cierra. Mientras tiene las teclas, las letras van a la búsqueda; <browse.close> las devuelve.
+
+# tour.launcher
+title: Lanzador de clips
+Aquí se lanzan clips a mano, escena por escena. Un clic en una ranura llena lo lanza en el compás siguiente, y <launcher.launch> hace lo mismo.
+Una ranura vacía toma el clip que está seleccionado en el arreglo.
+
+# tour.mixer
+title: Mezclador
+Cada pista tiene un canal con un fader. Arrastra uno hacia arriba o abajo, o usa las flechas. Un clic derecho lo pone a 0 dB.
+<view.arrange> vuelve al arreglo cuando trabajes por tu cuenta.
+
+# tour.recording
+title: Grabación
+Elige en esta página qué graba una pista. Después <transport.record> empieza y termina una grabación, con o sin una pista armada.
+Si no hay nada conectado, sigue adelante sin más.
+
+# tour.saving
+title: Guardar
+Pulsa <file.save> para guardar el proyecto, con todo su audio en un solo archivo. La versión anterior queda como copia de seguridad.
+<file.export> escribe la canción como archivo de audio.
+
+# tour.palette
+title: Paleta de comandos
+Pulsa <help.palette> y escribe lo que quieres hacer. Encuentra cualquier acción, control, pista y marcador, y enseña las teclas.
+Escape la cierra otra vez.
+
+# tour.help
+title: Ayuda
+Señala cualquier cosa y pulsa <help.focus> para leer sobre ella. <help.manual> abre el manual, y <help.keys> todas las teclas.
+Este era el último paso.

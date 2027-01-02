@@ -19,7 +19,6 @@ use crate::audio::{
     automation::{Owner, Param},
     trim::MOST,
 };
-use anyhow::bail;
 use session::stemtypes::{Members, Type};
 
 /// Position of the strip for what has no type.
@@ -165,7 +164,7 @@ impl Studio {
             );
         Strip {
             lane: Lane::Stem(k),
-            name: of.as_ref().map_or("Without a type", |t| t.name()).into(),
+            name: of.as_ref().map_or(lang::Name::Word("Without a type"), |t| t.name()).into(),
             depth: 0,
             folded: Some(!open),
             gain,
@@ -231,10 +230,10 @@ impl Studio {
         self.mixer_refresh();
         self.status = match on {
             true if !self.now.session.typed() => {
-                "Stems view   •   Nothing has a stem type yet. Mark tracks first".into()
+                say("Stems view   •   Nothing has a stem type yet. Mark tracks first").into()
             }
-            true => "Stems view   •   One strip for each stem type".into(),
-            false => "Mixer   •   One strip for each track, folder and bus".into(),
+            true => say("Stems view   •   One strip for each stem type").into(),
+            false => say("Mixer   •   One strip for each track, folder and bus").into(),
         };
         Ok(())
     }
@@ -271,7 +270,7 @@ impl Studio {
             return Ok(false);
         };
         if let Some(no) = stem_refusal(&group, k) {
-            bail!("{no}");
+            bail!("{no}", no);
         }
         match (k, &group.of) {
             (Key::Fold, of) => {
@@ -282,10 +281,10 @@ impl Studio {
                 }
                 self.mixer_refresh();
                 let n = group.strips.len();
-                let name = of.as_ref().map_or("Without a type", |t| t.name());
+                let name = of.as_ref().map_or(lang::Name::Word("Without a type"), |t| t.name());
                 self.status = match group.open {
-                    true => format!("{name} closed"),
-                    false => format!("{name}   •   {}", arrange::count(n, "strip")),
+                    true => said!("{name} closed", name),
+                    false => said!("{name}   •   {what}", name, what = arrange::count(n, "strip")),
                 };
             }
             // Solo buttons that cue go on as they do anywhere.
@@ -299,7 +298,7 @@ impl Studio {
         Ok(true)
     }
     pub(super) fn stem_solo_only(&mut self, of: &Type, members: &Members) -> Result<()> {
-        ensure!(!members.is_empty(), "Nothing is of the type {}", of.name());
+        ensure!(!members.is_empty(), "Nothing is of the type {of}", of = of.name());
         self.release()?;
         let s = &self.now.session;
         let mut others = s.tracks.iter().enumerate();
@@ -318,8 +317,8 @@ impl Studio {
             }
         })?;
         self.status = match alone {
-            true => "Nothing is soloed".into(),
-            false => format!("{} alone", of.name()),
+            true => say("Nothing is soloed").into(),
+            false => said!("{of} alone", of = of.name()),
         };
         Ok(())
     }
@@ -350,8 +349,8 @@ fn stem_refusal(g: &Group, k: Key) -> Option<&'static str> {
 /// A trim in decibels, with its sign.
 pub fn told(gain: f32) -> String {
     match gain {
-        g if g < 1e-4 => "-inf dB".into(),
-        g => format!("{:+.1} dB", 20. * g.min(MOST).log10() + 0.),
+        g if g < 1e-4 => say("-inf dB").into(),
+        g => told!("{what:+.1} dB", what = 20. * g.min(MOST).log10() + 0.),
     }
 }
 

@@ -4,6 +4,7 @@
 //! Places are in beats, quarter notes from the start of the song, as in the
 //! files. TrackCraft keeps time in frames, so the tempo map, with its fractions
 //! and its curves, is settled first and everything else is placed on it.
+use crate::lang::{own};
 use super::{
     super::{
         clips::{self, Phrase, Repeat, View, LEAST, MAX_TAPE},
@@ -596,17 +597,17 @@ pub fn steps(tempo: &[Pace], report: &mut Report) -> Vec<Pace> {
         Some(first) => first.beat = 0.,
     }
     if out.len() > tempo::MAX_POINTS {
-        report.lost(format!(
-            "Tempo changes after the first {}",
-            tempo::MAX_POINTS
+        report.lost(told!(
+            "Tempo changes after the first {what}",
+            what = tempo::MAX_POINTS
         ));
         out.truncate(tempo::MAX_POINTS);
     }
     let odd = |p: &&Pace| !(20. ..=666.).contains(&p.bpm);
     if let Some(p) = out.iter().find(odd) {
-        report.rough(format!(
-            "{} BPM is outside of 20 to 666, and became the closest tempo",
-            (p.bpm * 1000.).round() / 1000.
+        report.rough(told!(
+            "{what} BPM is outside of 20 to 666, and became the closest tempo",
+            what = (p.bpm * 1000.).round() / 1000.
         ));
     }
     out
@@ -619,7 +620,7 @@ fn signature(n: u32, d: u32, report: &mut Report) -> (u8, u8) {
     // Bars that are as long, or nearly, in quarter notes.
     let bar = if d > 0 { (n * 4).div_ceil(d) } else { 4 };
     let bar = bar.clamp(1, 32);
-    report.rough(format!("Bars of {n}/{d} became bars of {bar}/4"));
+    report.rough(told!("Bars of {n}/{d} became bars of {bar}/4", n, d, bar));
     (bar as u8, 4)
 }
 
@@ -633,7 +634,7 @@ pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock
         ("Key changes", song.keys.len()),
     ] {
         if count > MAX_EVENTS {
-            report.lost(format!("{what} after the first {MAX_EVENTS}"));
+            report.lost(told!("{what} after the first {MAX_EVENTS}", what, MAX_EVENTS));
         }
     }
     let mut meter: Vec<(f64, u8, u8)> = vec![];
@@ -692,9 +693,9 @@ fn curve(
         meters.push(m);
     }
     if meters.len() > tempo::MAX_METERS {
-        report.lost(format!(
-            "Time signatures after the first {}",
-            tempo::MAX_METERS
+        report.lost(told!(
+            "Time signatures after the first {what}",
+            what = tempo::MAX_METERS
         ));
         meters.truncate(tempo::MAX_METERS);
     }
@@ -785,14 +786,14 @@ pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
     {
         let frame = clock.frame(*beat).round().clamp(0., MAX_FRAMES as f64) as u64;
         if s.tonal.at(frame) != *key && s.tonal.change(frame, *key).is_err() {
-            report.lost(format!("Key changes after the first {}", key::MAX_MARKS));
+            report.lost(told!("Key changes after the first {what}", what = key::MAX_MARKS));
             break;
         }
     }
     let own = song.exact.as_ref().map_or(&[][..], |x| &x.cues);
     for (i, (beat, name)) in song.cues.iter().enumerate() {
         if s.cues.len() == range::MAX_FLAGS || i == MAX_EVENTS {
-            report.lost(format!("Markers after the first {}", s.cues.len()));
+            report.lost(told!("Markers after the first {cues}", cues = s.cues.len()));
             break;
         }
         if !beat.is_finite() {
@@ -805,7 +806,7 @@ pub fn flags(s: &mut Session, song: &Song, clock: &Clock, report: &mut Report) {
         let name = kept.map_or(name, |f| f.name.clone());
         match s.cues.binary_search_by_key(&frame, |f| f.frame) {
             Ok(k) if s.cues[k].name == name => {}
-            Ok(_) => report.lost(format!("Marker {name:?}, where another one is already")),
+            Ok(_) => report.lost(told!("Marker {name:?}, where another one is already", name)),
             Err(k) => {
                 let said = song.remarks.iter().find(|r| r.0 == *beat);
                 let said = said.map_or("", |r| &r.1);
@@ -1064,7 +1065,7 @@ impl Builder<'_> {
             if scenes.len() > launcher::MAX_SCENES {
                 scenes.truncate(launcher::MAX_SCENES);
                 self.report
-                    .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
+                    .lost(told!("Scenes after the first {what}", what = launcher::MAX_SCENES));
             }
             for (x, own) in scenes.iter_mut().zip(own) {
                 if like(own, x) {
@@ -1093,7 +1094,7 @@ impl Builder<'_> {
                 Err(e) if self.progress.cancelled() => return Err(e),
                 Err(e) => {
                     s.tracks.truncate(from);
-                    self.report.lost(format!("Track {:?}: {e:#}", strip.name));
+                    self.report.lost(told!("Track {name:?}: {e:#}", name = strip.name, e));
                 }
             }
             let made: Vec<usize> = (from..s.tracks.len()).collect();
@@ -1182,15 +1183,15 @@ impl Builder<'_> {
         }
         if s.routing.buses.len() == routing::MAX_BUSES {
             self.report.rough(match strip.role {
-                Role::Folder { .. } => format!(
-                    "There can be {} buses, so folder {:?} has none and its level is lost",
-                    routing::MAX_BUSES,
-                    strip.name
+                Role::Folder { .. } => told!(
+                    "There can be {what} buses, so folder {name:?} has none and its level is lost",
+                    what = routing::MAX_BUSES,
+                    name = strip.name
                 ),
-                _ => format!(
-                    "There can be {} buses, so {:?} was left out of the way of its tracks",
-                    routing::MAX_BUSES,
-                    strip.name
+                _ => told!(
+                    "There can be {what} buses, so {name:?} was left out of the way of its tracks",
+                    what = routing::MAX_BUSES,
+                    name = strip.name
                 ),
             });
             return Ok(Place::Gone);
@@ -1222,7 +1223,7 @@ impl Builder<'_> {
         (b.mute, b.solo) = (strip.mute, strip.solo);
         if strip.volume > 2. {
             self.report
-                .rough(format!("The level of {:?} is now +6 dB", strip.name));
+                .rough(told!("The level of {name:?} is now +6 dB", name = strip.name));
         }
         for g in &strip.gear {
             let done = match &g.what {
@@ -1239,7 +1240,7 @@ impl Builder<'_> {
                     b.effects.insert(last, m).map(drop)
                 }
                 What::Plugin(p) if p.instrument() => {
-                    Err(anyhow::anyhow!("an instrument cannot stand on a bus"))
+                    Err(anyhow!("an instrument cannot stand on a bus"))
                 }
                 What::Plugin(p) => {
                     b.effects.enabled = true;
@@ -1248,21 +1249,22 @@ impl Builder<'_> {
                     let last = b.effects.len().checked_sub(1);
                     b.effects.insert(last, m).map(drop)
                 }
-                _ => Err(anyhow::anyhow!("it is part of another program")),
+                _ => Err(anyhow!("it is part of another program")),
             };
             if let Err(e) = done {
                 self.report.of(
                     Fate::Dropped,
-                    format!("Devices were left out, because {e:#}"),
-                    format!("{} on {}", g.name, strip.name),
+                    told!("Devices were left out, because {e:#}", e),
+                    told!("{name} on {name2}", name = g.name, name2 = strip.name),
                 );
             }
         }
         let clips = strip.clips.len() + strip.slots.len();
         if clips > 0 {
-            self.report.lost(format!(
-                "{clips} clips on {:?}, which is a bus here",
-                strip.name
+            self.report.lost(told!(
+                "{clips} clips on {name:?}, which is a bus here",
+                clips,
+                name = strip.name
             ));
         }
         Ok(Place::Bus(id))
@@ -1313,9 +1315,10 @@ impl Builder<'_> {
                 .for_each(|piece| put(Job { piece, slot: None }));
         }
         if !all {
-            self.report.rough(format!(
-                "Loops on {:?} end after {MAX_REPEATS} rounds",
-                strip.name
+            self.report.rough(told!(
+                "Loops on {name:?} end after {MAX_REPEATS} rounds",
+                name = strip.name,
+                MAX_REPEATS
             ));
         }
         for (scene, piece) in &strip.slots {
@@ -1374,7 +1377,7 @@ impl Builder<'_> {
                     Ok(p) => (player, own) = (p, true),
                     Err(e) => self
                         .report
-                        .lost(format!("The instrument of {name:?}: {e:#}")),
+                        .lost(told!("The instrument of {name:?}: {e:#}", name = crate::lang::own(name), e)),
                 },
                 What::Own(Unit::NoteFx, _) | What::Own(..) | What::Module(..) => {}
                 What::Plugin(p) if p.instrument() => own = true,
@@ -1388,7 +1391,7 @@ impl Builder<'_> {
                 let chain = serde_json::from_value::<notefx::Chain>(chain);
                 match chain.ok().filter(|c| c.valid()) {
                     Some(c) => player.seq.fx = c,
-                    None => self.report.lost(format!("The note effects of {name:?}")),
+                    None => self.report.lost(told!("The note effects of {name:?}", name = crate::lang::own(name))),
                 }
             }
         }
@@ -1410,9 +1413,10 @@ impl Builder<'_> {
             }
             player.seq.program = strip.program;
             if let Some(other) = other {
-                self.report.rough(format!(
-                    "{other:?} is not available here. {name:?} plays a built-in sound"
-                ));
+                self.report.rough(told!(
+                    "{other:?} is not available here. {name:?} plays a built-in sound",
+                    other = crate::lang::own(&other),
+                    name = crate::lang::own(name)));
             }
         }
         let bank = player
@@ -1458,9 +1462,9 @@ impl Builder<'_> {
                 break;
             }
             if part == 1 {
-                self.report.rough(format!(
-                    "{:?} has more notes than one track holds and goes on in others",
-                    strip.name
+                self.report.rough(told!(
+                    "{name:?} has more notes than one track holds and goes on in others",
+                    name = strip.name
                 ));
             }
             ensure!(s.tracks.len() < MAX_TRACKS, "There are too many tracks");
@@ -1509,9 +1513,9 @@ impl Builder<'_> {
                         n => n + ring,
                     };
                     if bars > most || set.notes.len() > MAX_NOTES {
-                        self.report.lost(format!(
-                            "Clip {:?}, which is longer than a track of notes can be",
-                            job.piece.name
+                        self.report.lost(told!(
+                            "Clip {name:?}, which is longer than a track of notes can be",
+                            name = job.piece.name
                         ));
                         continue;
                     }
@@ -1665,7 +1669,7 @@ impl Builder<'_> {
                             let name = file.rsplit('/').next().unwrap_or_default();
                             self.report.of(
                                 Fate::Dropped,
-                                format!("Audio was left out, because {e:#}"),
+                                told!("Audio was left out, because {e:#}", e),
                                 name,
                             );
                             missing.insert(file.to_string());
@@ -1675,9 +1679,9 @@ impl Builder<'_> {
                     if last > 0 && last + media.frames > MAX_MEDIA {
                         if files.is_empty() {
                             // Not even a track of its own could hold them all.
-                            self.report.lost(format!(
-                                "Audio of clip {:?}, which needs more than one track holds",
-                                job.piece.name
+                            self.report.lost(told!(
+                                "Audio of clip {name:?}, which needs more than one track holds",
+                                name = job.piece.name
                             ));
                             continue;
                         }
@@ -1709,9 +1713,9 @@ impl Builder<'_> {
                 return Ok(());
             }
             if part == 1 {
-                self.report.rough(format!(
-                    "{name:?} has more audio than one track holds and goes on in others"
-                ));
+                self.report.rough(told!(
+                    "{name:?} has more audio than one track holds and goes on in others",
+                    name = own(name)));
             }
             ensure!(s.tracks.len() < MAX_TRACKS, "There are too many tracks");
             (rest, part) = (later, part + 1);
@@ -1796,7 +1800,7 @@ impl Builder<'_> {
         };
         let Some(mut place) = lie(job, a, clock, *base, media.frames) else {
             self.report
-                .lost(format!("Clip {:?}, which lies outside of its file", p.name));
+                .lost(told!("Clip {name:?}, which lies outside of its file", name = p.name));
             return Ok(None);
         };
         if job.slot.is_some() {
@@ -1845,7 +1849,7 @@ impl Builder<'_> {
                     Err(e) if self.progress.cancelled() => return Err(e),
                     Err(e) => self
                         .report
-                        .rough(format!("Clip {:?} is not stretched: {e:#}", p.name)),
+                        .rough(told!("Clip {name:?} is not stretched: {e:#}", name = p.name, e)),
                 }
             }
         } else if let (Some(w), Some(x)) = (warp, exact) {
@@ -1886,7 +1890,7 @@ impl Builder<'_> {
         ] {
             if count > most {
                 self.report
-                    .lost(format!("{what} of clip {:?} after the first {most}", p.name));
+                    .lost(told!("{what} of clip {name:?} after the first {most}", what, name = p.name, most));
             }
         }
         if a.swell.iter().any(|p| p.1 > f64::from(MAX_POINT)) {
@@ -1935,9 +1939,9 @@ impl Builder<'_> {
                     label: String::new(),
                     points,
                 }),
-                _ => self.report.lost(format!(
-                    "Mute or send automation inside clips of {:?}",
-                    strip.name
+                _ => self.report.lost(told!(
+                    "Mute or send automation inside clips of {name:?}",
+                    name = strip.name
                 )),
             }
         }
@@ -1990,7 +1994,7 @@ impl Builder<'_> {
         }
         if strip.volume > 2. {
             self.report
-                .rough(format!("The level of {:?} is now +6 dB", strip.name));
+                .rough(told!("The level of {name:?} is now +6 dB", name = strip.name));
         }
         l.volume = strip.volume.clamp(0., 2.);
         l.pan = strip.pan.clamp(-1., 1.);
@@ -2181,9 +2185,9 @@ impl Builder<'_> {
                 }
                 What::Plugin(p) => {
                     if l.plugin.is_some() {
-                        Err(anyhow::anyhow!("a track here has one instrument"))
+                        Err(anyhow!("a track here has one instrument"))
                     } else if p.instrument() && !keyed {
-                        Err(anyhow::anyhow!("it plays notes, and this track has none"))
+                        Err(anyhow!("it plays notes, and this track has none"))
                     } else {
                         // Nothing that a file names is run. The user picks the
                         // plug-in and approves it on this computer.
@@ -2212,13 +2216,13 @@ impl Builder<'_> {
                         place = l.sound.module(i).map_or(0, |m| m.id.into());
                     })
                 }
-                What::Unknown => Err(anyhow::anyhow!("it is part of another program")),
+                What::Unknown => Err(anyhow!("it is part of another program")),
             };
             if let Err(e) = done {
                 self.report.of(
                     Fate::Dropped,
-                    format!("Devices were left out, because {e:#}"),
-                    format!("{} on {}", g.name, strip.name),
+                    told!("Devices were left out, because {e:#}", e),
+                    told!("{name} on {name2}", name = g.name, name2 = strip.name),
                 );
             }
             places.push(place);
@@ -2314,9 +2318,9 @@ impl Builder<'_> {
                 Goal::Gear(g, n) => Self::param(s, owner, strip, gear, g, n),
             };
             let Some(param) = param.filter(|p| automation::info(s, owner, p).is_some()) else {
-                self.report.lost(format!(
-                    "Automation on {:?} of something that is not here",
-                    strip.name
+                self.report.lost(told!(
+                    "Automation on {name:?} of something that is not here",
+                    name = strip.name
                 ));
                 continue;
             };
@@ -2343,14 +2347,14 @@ impl Builder<'_> {
         }
         if out.len() > automation::MAX_CURVES {
             out.truncate(automation::MAX_CURVES);
-            self.report.lost(format!(
-                "Automation curves of {:?} after the first {}",
-                strip.name,
-                automation::MAX_CURVES
+            self.report.lost(told!(
+                "Automation curves of {name:?} after the first {what}",
+                name = strip.name,
+                what = automation::MAX_CURVES
             ));
         }
         for c in &mut out {
-            c.label = automation::info(s, owner, &c.param).map_or_else(String::new, |i| i.label());
+            c.label = automation::label(s, owner, &c.param).unwrap_or_default();
         }
         let track = match owner {
             Owner::Track(i) => i,
@@ -2401,9 +2405,9 @@ impl Builder<'_> {
             }
         }
         if lost {
-            self.report.lost(format!(
-                "Automation inside clips of {:?} for something that is not here",
-                strip.name
+            self.report.lost(told!(
+                "Automation inside clips of {name:?} for something that is not here",
+                name = strip.name
             ));
         }
         // The gain and pan envelopes have fields of their own while they fit.
@@ -2508,18 +2512,18 @@ impl Builder<'_> {
                         pre,
                     });
                 } else {
-                    self.report.lost(format!(
-                        "A send of {:?} to something that is no bus",
-                        strip.name
+                    self.report.lost(told!(
+                        "A send of {name:?} to something that is no bus",
+                        name = strip.name
                     ));
                 }
             }
             if sends.len() > routing::MAX_SENDS {
                 sends.truncate(routing::MAX_SENDS);
-                self.report.lost(format!(
-                    "Sends of {:?} beyond the first {}",
-                    strip.name,
-                    routing::MAX_SENDS
+                self.report.lost(told!(
+                    "Sends of {name:?} beyond the first {what}",
+                    name = strip.name,
+                    what = routing::MAX_SENDS
                 ));
             }
             match &places[i] {
@@ -2535,9 +2539,9 @@ impl Builder<'_> {
                     }
                     if routing::check(s).is_err() {
                         s.routing.buses[b] = old;
-                        self.report.lost(format!(
-                            "The routing of {:?}, which fed back into itself",
-                            strip.name
+                        self.report.lost(told!(
+                            "The routing of {name:?}, which fed back into itself",
+                            name = strip.name
                         ));
                     }
                 }
@@ -2582,9 +2586,10 @@ impl Builder<'_> {
                 false => all.repoint(|_| None, |_| None),
             };
             if !lost.is_empty() {
-                self.report.lost(format!(
-                    "Modulation on {name:?}, whose other end is not known: {}",
-                    lost.join(", ")
+                self.report.lost(told!(
+                    "Modulation on {name:?}, whose other end is not known: {lost}",
+                    name,
+                    lost = lost.join(", ")
                 ));
             }
         }
@@ -2607,7 +2612,7 @@ impl Builder<'_> {
             }
             if s.folders.len() == MAX_FOLDERS {
                 self.report
-                    .lost(format!("Folders after the first {MAX_FOLDERS}"));
+                    .lost(told!("Folders after the first {MAX_FOLDERS}", MAX_FOLDERS));
                 continue;
             }
             let own = exact.and_then(|x| x.folder(&strip.key));
@@ -2737,10 +2742,10 @@ fn usual(s: &Session, jobs: &[Job], clock: &Clock) -> Bpm {
 }
 /// What to say about a plug-in that was not approved on this computer.
 pub fn waits(name: &str) -> String {
-    format!(
+    told!(
         "Plug-in {name:?} is kept with its settings, and bypassed until you choose it on the \
-         Inserts page"
-    )
+         Inserts page",
+        name = own(name))
 }
 fn has_instrument(strip: &Strip) -> bool {
     strip.gear.iter().any(|g| match &g.what {
@@ -3299,8 +3304,8 @@ pub fn check(s: &Session) -> Result<()> {
                 && (0. ..=1.).contains(&l.send)
                 && automation::valid(&l.curves)
                 && edits::valid_notes(&l.notes),
-            "Track {:?} has settings that TrackCraft cannot keep",
-            l.name
+            "Track {name:?} has settings that TrackCraft cannot keep",
+            name = l.name
         );
         for c in clips {
             let whole = t.room(c);
@@ -3323,8 +3328,8 @@ pub fn check(s: &Session) -> Result<()> {
                         .flatten()
                         .all(|(a, b)| a < b && b <= whole.max(media.frames))
                     && c.valid_view(l.sequence.as_ref(), l.swing),
-                "A clip on {:?} cannot be placed",
-                l.name
+                "A clip on {name:?} cannot be placed",
+                name = l.name
             );
         }
     }

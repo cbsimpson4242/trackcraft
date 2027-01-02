@@ -1,0 +1,72 @@
+area: Editing
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 20
+
+# page.arranger
+title: Arreglo
+see: page.clips, page.tools, guide.grid, panel.track-head, page.folders, page.markers, page.automation, page.launcher
+La canción de izquierda a derecha, con una fila para cada pista. Los clips que hay en ella suenan cuando el cabezal llega a ellos.
+Haz clic en un clip para seleccionarlo y arrástralo para moverlo, también a otra pista. Arrastra sus bordes para recortarlo, y los tiradores de arriba para hacer fundidos. En el espacio vacío un clic mueve el cabezal, y al arrastrar se enmarcan varios clips. Marca un tramo de tiempo en la franja estrecha bajo la regla, o arrastrando con Alt pulsado; entonces dividir, borrar, duplicar y repetir en bucle actúan sobre ese tiempo.
+Haz clic en el arreglo o pulsa <view.switch> para darle las teclas. Después <arrange.next-clip> va de clip en clip y las flechas van de pista en pista.
+- La rueda hace zoom en el puntero. Con Mayús se mueve por la canción, con Alt cambia la altura de las filas. Sobre los nombres de las pistas desplaza las pistas.
+- El ajuste mantiene los cambios en la [guide.grid|cuadrícula]. Desactívalo, o usa las teclas finas, para colocar algo libremente.
+- La [page.tools|herramienta] en la mano decide qué hace arrastrar: seleccionar, marcar tiempo, dibujar, cortar o borrar.
+- Un solo clic no cambia nada. Un doble clic abre un clip en su editor, si los ajustes no dicen otra cosa.
+## Vista
+! view.zoom-in view.zoom-out view.fit view.left view.right view.up view.down view.zoom-selection
+! view.rows-*
+## Seleccionar
+! arrange.next-clip arrange.previous-clip arrange.more-next arrange.more-previous
+! arrange.down arrange.up arrange.more-down arrange.more-up
+! arrange.all arrange.in-range arrange.none arrange.help arrange.open
+## Tiempo
+! arrange.cursor-left arrange.cursor-right arrange.range-left arrange.range-right arrange.range-clips arrange.loop
+! arrange.insert-time arrange.delete-time arrange.duplicate-time arrange.paste-time
+
+# page.piano
+title: Piano roll
+see: page.velocity, page.note-tools, guide.note-colors, page.tools, page.layers, page.event-curves, page.expression, page.operators, page.step-input, page.note-detail, page.instruments
+Las notas de un clip: las teclas de abajo arriba, el tiempo de izquierda a derecha. Se abre en la pestaña Notas para un clip de notas, y muestra el clip seleccionado o la ranura elegida del lanzador.
+Con la herramienta de dibujo, arrastra en un lugar vacío para escribir una nota; su duración sigue al puntero. Arrastra una nota para moverla, arrastra su final para cambiar su duración, y haz clic derecho en ella para borrarla. Con la herramienta de selección, el mismo gesto enmarca varias notas. Ctrl cambia entre las dos mientras se mantiene.
+En el teclado hay un cursor de notas. Las flechas lo mueven, <notes.insert> escribe allí una nota, y <notes.next> va de una nota a la siguiente. Ctrl con las flechas mueve las notas seleccionadas, Alt cambia su duración y su velocidad, y Mayús selecciona o da pasos más finos.
+- La rueda desplaza las teclas, con Mayús el tiempo, con Ctrl hace zoom y con Alt cambia la altura de las filas.
+- Haz clic en una tecla a la izquierda para oírla.
+- Un cambio se oye en cada vuelta de un clip en bucle, y en todos los clips [page.clips|enlazados] con este. Los demás clips tienen notas propias.
+- <notes.next-clip> abre el clip siguiente de la pista, y <notes.all-clips> muestra las notas de todos los clips a lo largo de la canción. Las notas nuevas van entonces al clip que hay allí.
+## Buscar y seleccionar
+! notes.left notes.right notes.up notes.down notes.octave-* notes.start notes.end notes.next notes.previous
+! notes.join-* notes.extend-* notes.toggle notes.all notes.clear
+## Editar
+! notes.insert notes.delete notes.nudge-* notes.fine-* notes.transpose-* notes.shorten notes.lengthen notes.shorten-fine notes.lengthen-fine
+! notes.duplicate notes.copy notes.cut notes.paste notes.quantize notes.quantize-* notes.mute
+## Vista y herramientas
+! notes.grid-* notes.tool notes.listen notes.preview notes.locate notes.zoom-* notes.taller notes.shorter notes.scroll-* notes.fit notes.help
+! notes.next-clip notes.previous-clip notes.all-clips notes.pattern notes.same
+
+# page.recording
+title: Grabación
+see: page.takes, panel.take-lanes, page.ports, panel.piano, page.transport
+Cómo empiezan las grabaciones y qué es de ellas: la cuenta previa y el pre-roll, los archivos, la cuantización de notas y las tomas que deja un bucle.
+Se puede grabar audio de las entradas, notas de teclados y la salida de otras pistas o buses, en varias pistas armadas a la vez. Con un bucle, cada vuelta se convierte en una toma, y después eliges entre ellas. Las grabaciones completas quedan como archivos en Music/TrackCraft/Takes.
+Si tocaste algo bueno mientras no se grababa nada, <record.phrase> hace un clip de la última frase. Si el programa terminó en medio de una grabación, «Recuperar tomas» devuelve lo que se había escrito hasta entonces.
+! record.arm record.phrase record.punch record.punch-clear record.page record.recover
+! transport.record
+
+# page.launcher
+title: Lanzador de clips
+see: page.follow, page.launch, panel.slot-automation, page.bounce, page.cue, page.arranger
+Una cuadrícula de clips: una fila para cada pista y una columna para cada escena. Los clips se lanzan a mano, en cualquier orden, y esperan al compás siguiente o a otro punto de la cuadrícula, así que no se salen del tiempo.
+Haz clic en una ranura llena para lanzarla, y en la cabeza de una columna para lanzar la escena en todas las pistas. Una pista reproduce un clip a la vez; un clip lanzado ocupa en su pista el lugar del arreglo hasta que lo devuelves. Un clip en una ranura es lo mismo que uno en el [page.clips|arreglo]: tiene notas o eventos propios, puede enlazarse y puede pasar de un sitio al otro. Arrastra un clip a otra ranura, y haz clic derecho en él para ver sus ajustes bajo la cuadrícula.
+Una ranura puede contener [panel.slot-automation|automatización] en lugar de música, y las carpetas y los buses también tienen ranuras para ella.
+Una ranura vacía en una pista armada graba. La grabación termina en un punto de lanzamiento y se repite en bucle al momento.
+«Vueltas», bajo la cuadrícula, deja que una grabación dé vueltas, y cada vuelta se convierte en una toma de la ranura. Cuánto dura una vuelta lo dice «Grabar durante», y tiene ese número de compases enteros empiece donde empiece. Con «Final abierto», una pulsación en la ranura termina la primera vuelta en el siguiente punto de lanzamiento, y las demás tienen la misma duración. La ranura graba entonces tantas vueltas como se pidieron, o hasta que la pulsas otra vez, y termina con la vuelta en curso. Una pulsación más la termina en el siguiente punto de lanzamiento, y lo que había empezado hasta entonces queda como una toma más corta.
+«Después tocar» dice qué vuelta se repite cuando acaba la grabación: la última o la mejor. <launcher.mark> da una marca a la vuelta que se está grabando, tres veces como mucho, y justo después de una vuelta todavía cuenta para la anterior. Ganan las que tienen más marcas, entre iguales la vuelta más tardía, y sin ninguna marca suena la última. <launcher.takes> muestra las tomas en carriles bajo la cuadrícula, donde se hace con ellas un [panel.take-lanes|comp] como en el arreglo. <launcher.best> vuelve a la mejor, y <launcher.arrange> escribe la ranura en el arreglo junto con sus tomas y su comp.
+En el extremo derecho de su primera línea, un clip que suena muestra en qué vuelta de su bucle está. Donde algo [page.follow|sigue] después de cierto número de veces, también dice cuántas vueltas habrá, por ejemplo 3 de 4. Si eso espera a la cuadrícula de lanzamiento, esas vueltas también cuentan. Un clip que espera muestra cuántos pulsos o compases faltan para que empiece, y uno que está a punto de parar cuántos quedan.
+Puedes editar un clip mientras suena desde su ranura. <launcher.again> lo inicia una vez más en su siguiente punto de lanzamiento, <launcher.again-now> al momento, y «Otra vez» bajo la cuadrícula hace lo primero, o lo segundo con un clic derecho. Mientras el piano roll o el editor de audio muestra el clip que suena, también ellos tienen «Otra vez», y además «Aquí»: <launcher.again-cursor> lo inicia desde el cursor del editor, <launcher.again-cursor-now> sin esperar. Cada uno de ellos cuenta las vueltas otra vez desde uno.
+«Cambios» dice cuándo se oye un cambio así: al momento, o entero con la vuelta siguiente, para que nadie oiga la mitad. Un lanzamiento o una parada antes de eso trae la versión más nueva. Lo que pide más que otras notas u otro trozo de audio, como otro instrumento, se oye siempre al momento. Es un ajuste tuyo y no del proyecto.
+- Disparo inicia el clip, Gate lo reproduce mientras se mantiene, Alternar lo inicia y lo para.
+- «Después» dice qué [page.follow|sigue] tras algunas veces o compases, por ejemplo el clip siguiente o uno al azar.
+- Con «Escribir al parar», lo tocado se escribe en el arreglo cuando para la reproducción.
+! go.launcher
+- <bounce.in-place> convierte en audio la ranura con el foco, como un bucle de la misma duración.
+! launcher.*

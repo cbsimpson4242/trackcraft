@@ -79,7 +79,7 @@ pub const PADS: [(&str, &str); 11] = [
     ("Keys to", "`"),
     ("Esc", "Esc"),
 ];
-pub const LATCHES: [&str; 3] = ["Right-click", "Shift", "Ctrl"];
+pub const LATCHES: [&str; 3] = ["Right-click", crate::lang::twice::KEY_SHIFT, "Ctrl"];
 
 /// What a pane has room for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1283,7 +1283,7 @@ impl Studio {
             self.windows_help(seat.0);
         }
         if let Some(note) = self.windows.note.take() {
-            self.status = note;
+            self.status = note.into();
         }
         self.windows_keep_soon();
     }
@@ -1491,7 +1491,7 @@ impl Studio {
     pub fn window_label(&self, id: u32) -> String {
         match self.windows.list.len() {
             1 => self.window_title(),
-            _ => format!("{} • {}", self.window_name(id), self.window_title()),
+            _ => told!("{window_name} • {window_title}", window_name = self.window_name(id), window_title = self.window_title()),
         }
     }
 
@@ -1520,6 +1520,7 @@ impl Studio {
         let noted = self.pointed().0;
         let shown = &mut self.desk.help.hint.shown;
         let note = shown.take_if(|_| noted != at);
+        let bare = self.desk.help.hint.bare.take_if(|_| noted != at);
         let stacked = self.windows.list[at].stacked();
         if !stacked && self.windows.mode != Mode::Tablet {
             self.sit(at, 0);
@@ -1550,6 +1551,9 @@ impl Studio {
         }
         if note.is_some() {
             self.desk.help.hint.shown = note;
+        }
+        if bare.is_some() {
+            self.desk.help.hint.bare = bare;
         }
         self.settle_down();
     }
@@ -1709,7 +1713,7 @@ impl Studio {
                 let first = names.next().unwrap_or_default().to_string();
                 match pane.show {
                     Show::Both if !mixing => {
-                        format!("{first}, {}", names.next().unwrap_or_default())
+                        told!("{first}, {next}", first, next = names.next().unwrap_or_default())
                     }
                     _ => first,
                 }
@@ -2023,6 +2027,7 @@ impl Studio {
                 _ => self.windows.list[at].pane,
             };
             self.windows.under = Some((at, pane));
+            self.desk.help.hint.moved(x, y);
             for w in 0..self.windows.list.len() {
                 for p in 0..self.windows.list[w].panes.len() {
                     if w != at || area != Area::Pane(p) && !self.simple(w) {
@@ -2360,11 +2365,11 @@ impl Studio {
         let base = [win.panes[k - 1].rect.h, win.panes[k].rect.h];
         let by = d as f32 * 24. * if p < k { 1. } else { -1. };
         if win.panes[p].rect.folded || win.panes[other].rect.folded {
-            self.status = "There is no room to share between these panels".into();
+            self.status = say("There is no room to share between these panels").into();
         } else {
             self.divide(k, by, base);
             let name = self.pane_names(w).swap_remove(p);
-            self.status = format!("{name} {}", if d > 0 { "taller" } else { "shorter" });
+            self.status = said!("{name} {what}", name, what = if d > 0 { "taller" } else { "shorter" });
         }
         true
     }
@@ -2383,7 +2388,7 @@ impl Studio {
                 self.arrange.focus = true;
                 self.windows_settle();
             }
-            self.status = format!("Keys go to {}", self.names(w).join(", "));
+            self.status = said!("Keys go to {names}", names = self.names(w).join(", "));
             return true;
         }
         if !win.stacked() || both && self.arrange.focus {
@@ -2395,7 +2400,7 @@ impl Studio {
             self.arrange.focus = true;
         }
         let name = self.pane_names(w).swap_remove(next);
-        self.status = format!("Keys go to {name}");
+        self.status = said!("Keys go to {name}", name);
         true
     }
 
@@ -2595,7 +2600,7 @@ impl Studio {
         }
         let last = self.windows.list.len() - 1;
         self.moved(last);
-        self.status = format!("Window {} shows {}", last + 1, self.names(last).join(", "));
+        self.status = said!("Window {last} shows {names}", last = last + 1, names = self.names(last).join(", "));
         Ok(())
     }
     /// Send the panel with the keys to the next window, which opens if there
@@ -2629,8 +2634,8 @@ impl Studio {
         let at = self.windows.at(target).unwrap_or(0);
         self.moved(at);
         self.status = match at {
-            0 => format!("{name} is in the main window"),
-            n => format!("{name} is in window {}", n + 1),
+            0 => said!("{name} is in the main window", name),
+            n => said!("{name} is in window {number}", name, number = n + 1),
         };
         Ok(())
     }
@@ -2658,13 +2663,13 @@ impl Studio {
         self.windows.list[a].pane = replace(&mut self.windows.list[b].pane, pane);
         // The keys go along with the panel that had them.
         self.moved(b);
-        self.status = format!("Windows {} and {} have changed places", a + 1, b + 1);
+        self.status = said!("Windows {number} and {number2} have changed places", number = a + 1, number2 = b + 1);
         Ok(())
     }
     /// Close an extra window. Its panels return to the main one.
     pub fn window_close(&mut self, id: u32) -> Result<()> {
         let Some(w) = self.windows.at(id).filter(|w| *w > 0) else {
-            anyhow::bail!("The main window closes the program");
+            bail!("The main window closes the program");
         };
         // A drag ends where it is, as it would at the edge.
         let let_go = self.window_release();
@@ -2718,7 +2723,7 @@ impl Studio {
         self.windows.away = None;
         let focus = self.windows.focus;
         self.moved(focus);
-        self.status = "Window closed. Its panels are in the main window".into();
+        self.status = say("Window closed. Its panels are in the main window").into();
         let_go
     }
     /// The same without taking the page from the main window. All pages of an
@@ -2743,7 +2748,7 @@ impl Studio {
     /// A window could not be drawn any more.
     pub fn window_lost(&mut self, id: u32) {
         if self.window_close(id).is_ok() {
-            self.windows.note = Some("A window was lost. Its panels are in the main window".into());
+            self.windows.note = Some(say("A window was lost. Its panels are in the main window").into());
         }
     }
     pub fn window_next(&mut self) -> Result<()> {
@@ -2753,7 +2758,7 @@ impl Studio {
         let w = (self.windows.focus + 1) % n;
         self.go_to(w, self.windows.list[w].pane);
         self.windows.raise = Some(self.windows.list[w].id);
-        self.status = format!("Window {}   •   {}", w + 1, self.names(w).join(", "));
+        self.status = said!("Window {number}   •   {names}", number = w + 1, names = self.names(w).join(", "));
         Ok(())
     }
     /// Whether a page about controllers is on show anywhere.
@@ -3094,4 +3099,4 @@ impl Studio {
 mod shown;
 #[cfg(test)]
 #[path = "windows_tests.rs"]
-mod tests;
+pub(super) mod tests;

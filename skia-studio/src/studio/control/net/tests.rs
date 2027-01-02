@@ -1151,7 +1151,6 @@ fn a_script_talks_to_the_addresses_it_may() -> Result<()> {
 #[test]
 fn network_control_and_the_clock_of_a_session_keep_out_of_each_others_way() -> Result<()> {
     use crate::studio::{commands::index, shell_tests::key, sync::PORTS};
-    use anyhow::Context as _;
     let mut a = Studio::new(None)?;
     let first = Setup::default();
     assert!(!first.on && !first.everywhere && !host::clock(first.port));

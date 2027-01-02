@@ -242,7 +242,7 @@ impl Studio {
         m.roll.velocity = m.velocity;
         // Words about a clip follow to the next one.
         let said = self.midi.sheet.said.as_ref();
-        if said.is_some_and(|s| s.0 != known && s.1 == self.status) {
+        if said.is_some_and(|s| s.0 != known && self.status == s.1) {
             self.sheet_tell();
         }
         if !ready {
@@ -548,7 +548,7 @@ impl Studio {
         if edit.notes == self.midi.roll.notes() {
             let source = (self.now.id, self.sheet_number(look));
             self.midi.roll.accept(source, edit);
-            self.status = "Nothing to change".into();
+            self.status = say("Nothing to change").into();
             return Ok(());
         }
         let added = edit.notes.len() == self.midi.roll.notes().len() + 1;
@@ -831,39 +831,39 @@ impl Studio {
     }
     /// Say in the status line what is open.
     fn sheet_tell(&mut self) {
-        self.status = self.sheet_says();
+        self.status = self.sheet_says().into();
         let known = (self.now.id, self.now.track, self.sheet_look());
-        self.midi.sheet.said = Some((known, self.status.clone()));
+        self.midi.sheet.said = Some((known, self.status.to_string()));
     }
     /// What is open in words.
     fn sheet_says(&self) -> String {
         match self.sheet_look() {
             Look::All => {
-                return "All clips of the track   •   Edits go to the clip under each note".into()
+                return say("All clips of the track   •   Edits go to the clip under each note").into()
             }
             Look::Layers(_) => return self.layers_say(),
             _ => {}
         }
         let Some((t, p)) = self.sheet_track().zip(self.sheet_place()) else {
-            return "No clip here   •   Draw a note to make one".into();
+            return say("No clip here   •   Draw a note to make one").into();
         };
         let Some(c) = t.lane.at_place(p) else {
             return String::new();
         };
         let mut out = match p {
-            Place::Clip(j) => format!("Clip {}", j + 1),
-            Place::Slot(j) => format!("Clip in scene {}", j + 1),
+            Place::Clip(j) => told!("Clip {number}", number = j + 1),
+            Place::Slot(j) => told!("Clip in scene {number}", number = j + 1),
         };
         if !c.name().is_empty() {
-            out += &format!("   •   {}", c.name());
+            out += &told!("   •   {what}", what = own(c.name()));
         }
         match t.lane.links(p) {
             0 => {}
-            1 => out += "   •   Linked to 1 other clip",
-            n => out += &format!("   •   Linked to {n} other clips"),
+            1 => out += say("   •   Linked to 1 other clip"),
+            n => out += &told!("   •   Linked to {n} other clips", n),
         }
         if c.repeat().is_some() {
-            out += "   •   Loops";
+            out += say("   •   Loops");
         }
         out
     }

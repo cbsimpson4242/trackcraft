@@ -82,7 +82,7 @@ impl Studio {
             .take()
             .unwrap()
             .join()
-            .map_err(|_| anyhow::anyhow!("Plug-in worker stopped"))??;
+            .map_err(|_| anyhow!("Plug-in worker stopped"))??;
         let (id, track) = self.mix.target;
         ensure!(
             id == self.now.id && track < self.now.session.tracks.len(),
@@ -115,13 +115,14 @@ impl Studio {
         let label = plugin.name();
         self.plugin_place(owner, plugin, again)?;
         self.status = if self.mix.classes.len() > 1 {
-            format!(
-                "{label}   •   Class {} of {}   •   Right-click Trust & run to change",
-                index + 1,
-                self.mix.classes.len()
+            said!(
+                "{label}   •   Class {index} of {classes}   •   Right-click Trust & run to change",
+                label,
+                index = index + 1,
+                classes = self.mix.classes.len()
             )
         } else {
-            format!("Inserted {label}")
+            said!("Inserted {label}", label)
         };
         Ok(())
     }
@@ -141,9 +142,9 @@ impl Studio {
         let m = &mut self.mix;
         m.candidates = plugins::candidates()?;
         m.pick = 0;
-        self.status = format!(
-            "{} candidates • select a file and review its path before running",
-            m.candidates.len()
+        self.status = said!(
+            "{candidates} candidates • select a file and review its path before running",
+            candidates = m.candidates.len()
         );
         Ok(())
     }
@@ -161,8 +162,8 @@ impl Studio {
                 m.candidates.len() - 1
             }
         };
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        self.status = format!("{name} was never approved   •   Trust & run checks it and adds it");
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        self.status = said!("{name} was never approved   •   Trust & run checks it and adds it", name);
         Ok(())
     }
     pub(super) fn mix_tools(&self) -> Vec<Tool> {
@@ -189,7 +190,7 @@ impl Studio {
                     "Mix",
                     "File",
                     path.and_then(|p| p.file_name())
-                        .map_or("—".into(), |p| p.to_string_lossy()),
+                        .map_or("—".into(), |p| p.to_string_lossy().into_owned()),
                     false,
                 ),
                 tool(
@@ -207,26 +208,26 @@ impl Studio {
                 tool(
                     "Plugin",
                     "Bypass",
-                    plugin.map_or("Empty".into(), Plugin::name),
+                    plugin.map_or(say("Empty").into(), Plugin::name),
                     l.bypass,
                 ),
                 tool("Plugin", "Remove", "Detach", false),
                 tool(
                     "Plugin",
                     "Parameter",
-                    param.map_or("—", |p| p.name.as_str()),
+                    param.map_or("—".into(), |p| p.name.clone()),
                     false,
                 ),
                 tool(
                     "Plugin",
                     "Value",
-                    param.map_or("—".into(), |p| format!("{:.4}", p.value)),
+                    param.map_or("—".into(), |p| told!("{value:.4}", value = p.value)),
                     false,
                 ),
                 tool(
                     "Chain",
                     "Device",
-                    dev.map_or("Empty".into(), |p| format!("{} {:?}", m.device + 1, p.fx)),
+                    dev.map_or(say("Empty").into(), |p| format!("{} {}", m.device + 1, lang::choice(&p.fx))),
                     false,
                 ),
                 tool("Chain", "Bypass", "Toggle", dev.is_some_and(|p| !p.enabled)),
@@ -262,28 +263,28 @@ impl Studio {
                 tool(
                     "Mix",
                     "Group gain",
-                    format!("{:.0}%", s.group_gain(l.group) * 100.),
+                    told!("{what:.0}%", what = s.group_gain(l.group) * 100.),
                     false,
                 ),
                 tool(
                     "Channel",
                     "Room send",
-                    format!("{:.0}%", l.send * 100.),
+                    told!("{send:.0}%", send = l.send * 100.),
                     l.send > 0.,
                 ),
                 tool(
                     "Channel",
                     "Tremolo",
-                    format!("{:.0}%", l.depth * 100.),
+                    told!("{depth:.0}%", depth = l.depth * 100.),
                     l.depth > 0.,
                 ),
                 tool(
                     "Channel",
                     "Auto pan",
-                    format!("{:.0}%", l.pan_depth * 100.),
+                    told!("{pan_depth:.0}%", pan_depth = l.pan_depth * 100.),
                     l.pan_depth > 0.,
                 ),
-                tool("Channel", "Period", format!("{:.3} beats", l.period), false),
+                tool("Channel", "Period", told!("{period:.3} beats", period = l.period), false),
                 tool(
                     "Automation",
                     "Target",
@@ -293,7 +294,7 @@ impl Studio {
                 tool(
                     "Automation",
                     "At cursor",
-                    at.map_or("Add point".into(), |p| format!("{:.2}", show(p.value))),
+                    at.map_or(say("Add point").into(), |p| told!("{show:.2}", show = show(p.value))),
                     at.is_some(),
                 ),
                 tool(
@@ -347,7 +348,7 @@ impl Studio {
                     .get(m.pick)
                     .context("Find plugins first")?
                     .display()
-                    .to_string();
+                    .to_string().into();
             }
             (true, 3) => {
                 ensure!(m.pending.is_none(), "Scan pending");
@@ -370,9 +371,9 @@ impl Studio {
                 }
                 // One that was approved before and has not changed since is known.
                 if m.confirm.take().as_ref() != Some(&path) && !plugins::trusted(&path) {
-                    self.status = format!(
-                        "Runs with your permissions. Confirm only if trusted • {}",
-                        path.display()
+                    self.status = said!(
+                        "Runs with your permissions. Confirm only if trusted • {path}",
+                        path = path.display()
                     );
                     m.confirm = Some(path);
                 } else {
@@ -382,7 +383,7 @@ impl Studio {
                         &mut self.mix
                     };
                     m.pending = Some(std::thread::spawn(move || Plugin::approve_all(&path)));
-                    self.status = "Checking plugin in a helper process…".into();
+                    self.status = say("Checking plugin in a helper process…").into();
                 }
             }
             (true, 6) => {
@@ -401,7 +402,7 @@ impl Studio {
                     .context("No plugin")?
                     .path()
                     .display()
-                    .to_string()
+                    .to_string().into()
             }
             (false, 8) => m.pan = !pan,
             (false, 11..=13) => {
@@ -515,7 +516,7 @@ impl Studio {
                             }
                             auto::store(s, owner, &target, pts)?;
                         }
-                        _ => anyhow::bail!("Unknown mix control"),
+                        _ => bail!("Unknown mix control"),
                     }
                     Ok(())
                 })?;

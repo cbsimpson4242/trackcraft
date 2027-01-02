@@ -47,8 +47,8 @@ fn write_from(what: &impl Serialize, out: &mut impl Write, short: u64) -> Result
     let made = serde_json::to_writer(&mut m, what);
     ensure!(
         m.len <= MAX_HEADER,
-        "This project holds more than a file can say about it: up to {} MiB beside the audio",
-        MAX_HEADER >> 20
+        "This project holds more than a file can say about it: up to {what} MiB beside the audio",
+        what = MAX_HEADER >> 20
     );
     made?;
     out.write_all(&m.len.to_le_bytes())?;

@@ -76,7 +76,7 @@ impl Studio {
     /// Title of the window.
     pub fn window_title(&self) -> String {
         let mark = if self.dirty() { "* " } else { "" };
-        format!("{mark}{} • TrackCraft", self.title)
+        told!("{mark}{title} • TrackCraft", mark, title = self.title)
     }
     /// Save over the project's file. One without a file gets a name first.
     pub fn save(&mut self) -> Result<()> {
@@ -84,7 +84,7 @@ impl Studio {
         if self.writes() {
             // Whatever changed meanwhile is saved right after.
             self.keep.again = true;
-            self.status = "Saves what changed since right after this".into();
+            self.status = say("Saves what changed since right after this").into();
             return Ok(());
         }
         ensure!(!self.filing(), "Wait for the current file to finish");
@@ -99,13 +99,13 @@ impl Studio {
             _ => {
                 self.ask(Ask {
                     matter: Matter::Overwrite,
-                    title: format!("{} was changed by something else", short(&path)),
+                    title: told!("{short} was changed by something else", short = short(&path)),
                     lines: vec![
-                        "It is no longer the version this project was read from or saved as."
+                        say("It is no longer the version this project was read from or saved as.")
                             .into(),
-                        format!(
-                            "Overwriting keeps it beside the project as {}.bak.",
-                            short(&path)
+                        told!(
+                            "Overwriting keeps it beside the project as {short}.bak.",
+                            short = short(&path)
                         ),
                     ],
                     choices: vec!["Overwrite", "Save under another name", "Cancel"],
@@ -126,7 +126,7 @@ impl Studio {
         self.release()?;
         self.finish_write();
         let there = self.save_folder()?;
-        let note = format!("Goes to {}. A full path works too", there.display());
+        let note = told!("Goes to {there}. A full path works too", there = there.display());
         self.enter(entry::What::SaveAs, "Save project as", name, &note);
         Ok(())
     }
@@ -150,17 +150,17 @@ impl Studio {
         }
         ensure!(
             !self.open_elsewhere(&path),
-            "{} is open in another tab. Choose another name",
-            short(&path)
+            "{short} is open in another tab. Choose another name",
+            short = short(&path)
         );
         if path.symlink_metadata().is_ok() {
-            ensure!(path.is_file(), "{} is not a file", short(&path));
+            ensure!(path.is_file(), "{short} is not a file", short = short(&path));
             let there = path.parent().unwrap_or(&path).display().to_string();
             self.ask(Ask {
-                title: format!("Replace {}?", short(&path)),
+                title: told!("Replace {short}?", short = short(&path)),
                 lines: vec![
-                    format!("There is a project of this name in {there}."),
-                    format!("It is kept beside the new one as {}.bak.", short(&path)),
+                    told!("There is a project of this name in {there}.", there),
+                    told!("It is kept beside the new one as {short}.bak.", short = short(&path)),
                 ],
                 matter: Matter::Replace(path),
                 choices: vec!["Replace", "Choose another name"],
@@ -171,7 +171,7 @@ impl Studio {
         self.save_to(path, Expect::Nothing, true)
     }
     fn save_to(&mut self, path: PathBuf, expect: Expect, named: bool) -> Result<()> {
-        self.status = format!("Saving {}…", short(&path));
+        self.status = said!("Saving {short}…", short = short(&path));
         self.write_soon(Next {
             path,
             expect,
@@ -237,7 +237,7 @@ impl Studio {
         ensure!(!self.filing(), "Wait for the current file to finish");
         self.finish_write();
         let path = self.next_file()?;
-        self.status = "Saving a copy…".into();
+        self.status = say("Saving a copy…").into();
         self.write_soon(Next {
             path,
             expect: Expect::Nothing,
@@ -254,10 +254,10 @@ impl Studio {
         let path = backup_of(file);
         ensure!(path.is_file(), "It was saved only once, so there is none");
         let mut next = Self::from_session(Session::open(&path)?, String::new());
-        next.title = format!("{} before", self.title);
+        next.title = told!("{title} before", title = self.title);
         next.saved = u64::MAX;
         self.tab_open(next)?;
-        self.status = "The version before the last save   •   Save gives it a name".into();
+        self.status = say("The version before the last save   •   Save gives it a name").into();
         Ok(())
     }
     pub(super) fn no_backup(&self) -> Option<&'static str> {
@@ -278,14 +278,14 @@ impl Studio {
             return Ok(());
         }
         let done = self.job.take().unwrap().join();
-        let done = done.unwrap_or_else(|_| Err(anyhow::anyhow!("The writer stopped")));
+        let done = done.unwrap_or_else(|_| Err(anyhow!("The writer stopped")));
         let again = std::mem::take(&mut self.keep.again);
         let w = match done {
             Ok(w) => w,
             Err(e) => {
                 // Too important for the status line alone.
-                self.status = format!("{e:#}");
-                let why = format!("{e:#}");
+                self.status = said!("{e:#}", e);
+                let why = told!("{e:#}", e);
                 let mut lines: Vec<String> = vec![];
                 for word in why.split(' ') {
                     match lines.last_mut().filter(|l| l.len() + word.len() < 64) {
@@ -296,7 +296,7 @@ impl Studio {
                 lines.truncate(4);
                 self.ask(Ask {
                     matter: Matter::Unsaved,
-                    title: format!("{} was not saved", self.title),
+                    title: told!("{title} was not saved", title = self.title),
                     lines,
                     choices: vec!["Save under another name", "Try again", "Cancel"],
                     at: 0,
@@ -306,14 +306,14 @@ impl Studio {
         };
         match w.purpose {
             Purpose::Copy => {
-                self.status = format!("Copy saved   •   {}", w.path.display());
+                self.status = said!("Copy saved   •   {path}", path = w.path.display());
                 return if again { self.save() } else { Ok(()) };
             }
             Purpose::Own { named } => {
                 if named {
                     self.title = projects::stem(&w.path);
                 }
-                self.status = format!("Saved   •   {}", w.path.display());
+                self.status = said!("Saved   •   {path}", path = w.path.display());
             }
             Purpose::Collected => {}
         }
@@ -348,7 +348,7 @@ impl Studio {
             (Matter::Overwrite, 1) | (Matter::Unsaved, 0) => self.save_as(),
             (Matter::Unsaved, 1) => self.save(),
             _ => {
-                self.status = "Not saved".into();
+                self.status = say("Not saved").into();
                 Ok(())
             }
         }
@@ -356,7 +356,7 @@ impl Studio {
     /// Close as soon as nothing is being written.
     pub(super) fn quit_soon(&mut self) {
         self.keep.quitting = true;
-        self.status = "Closes as soon as the file is written".into();
+        self.status = say("Closes as soon as the file is written").into();
     }
 }
 

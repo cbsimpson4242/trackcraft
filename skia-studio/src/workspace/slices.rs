@@ -52,7 +52,7 @@ fn table(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, z: &Zone, area: Area, c:
     for i in 0..VALUES {
         let on = cut.which % VALUES == i;
         let name = match wide >= 44. {
-            true => format!("Value {}", i + 1),
+            true => told!("Value {number}", number = i + 1),
             false => (i + 1).to_string(),
         };
         d.text(left(i), y + 7., 9., &name, if on { TEXT } else { DIM });
@@ -64,9 +64,9 @@ fn table(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, z: &Zone, area: Area, c:
             d.rect(x - 3., ty, w + 6., ROW - 1., 2., mix(WELL, c, 0.22));
         }
         let ink = if i == chosen { TEXT } else { MID };
-        d.text(x + 2., ty + 7., 9., &(i + 1).to_string(), ink);
+        d.text(x + 2., ty + 7., 9., (i + 1).to_string(), ink);
         if fine {
-            let at = format!("{:.3} s", from as f64 / RATE as f64);
+            let at = told!("{what:.3} s", what = from as f64 / RATE as f64);
             d.text(x + 28., ty + 7., 9., &at, DIM);
             let tone = z.tone(from, to);
             let tone = tone.map_or("-".into(), |t| key_name((((t + 50) / 100).min(127)) as u8));

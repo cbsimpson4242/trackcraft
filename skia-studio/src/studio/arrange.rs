@@ -220,7 +220,7 @@ impl Carried {
     /// Add all of it to a track. Returns what modulators lost on the way.
     pub fn put(&self, l: &mut session::Lane) -> Result<Vec<String>> {
         if let Some(why) = self.refusal(l) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         // Curves and routes name devices by identity, so copies start without
         // one. They only get theirs stored once a route needs it.
@@ -453,9 +453,7 @@ impl Arrange {
         (self.heights.len() - fit).min(self.heights.len().saturating_sub(1))
     }
 }
-pub fn count(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
-}
+pub use crate::lang::count;
 /// Lowest automatic row, which still shows a clip and its name.
 const LOW: f32 = 34.;
 /// Lowest and highest usual row height, against the automatic one.
@@ -787,7 +785,7 @@ impl Studio {
     ) -> Result<T> {
         let out = self.arrange_mark(label, edit)?;
         self.rebuild()?;
-        self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.status = said!("{label}   •   Ctrl+Z to undo", label = known(label));
         Ok(out)
     }
     /// The same for changes that cannot be heard, such as names and colours.
@@ -822,7 +820,7 @@ impl Studio {
             self.span = self.song();
         }
         self.arrange_refresh();
-        self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.status = said!("{label}   •   Ctrl+Z to undo", label = known(label));
         Ok(out)
     }
     /// Frames of the song, or of an empty stretch to begin on.
@@ -851,7 +849,7 @@ impl Studio {
                 let shown = self.tracks_between(0, rows);
                 let all = self.clips_within((0, u64::MAX), |i| shown.contains(&i));
                 ensure!(!all.is_empty(), "There are no clips yet");
-                self.status = format!("{} selected", count(all.len(), "clip"));
+                self.status = said!("{count} selected", count = count(all.len(), "clip"));
                 self.pick_clips(all);
                 Ok(())
             }
@@ -861,17 +859,17 @@ impl Studio {
                 let on = |i| lanes.as_ref().is_none_or(|l| l.contains(&i));
                 let all = self.clips_within(range, on);
                 ensure!(!all.is_empty(), "No clips in the marked time");
-                self.status = format!("{} selected", count(all.len(), "clip"));
+                self.status = said!("{count} selected", count = count(all.len(), "clip"));
                 self.pick_clips(all);
                 Ok(())
             }
             Key::Escape => {
                 if self.arrange_cancel() {
-                    self.status = "Cancelled. Nothing changed".into();
+                    self.status = say("Cancelled. Nothing changed").into();
                 } else {
                     self.pick_none();
                     self.arrange.folder = None;
-                    self.status = "Nothing marked".into();
+                    self.status = say("Nothing marked").into();
                 }
                 Ok(())
             }
@@ -892,7 +890,7 @@ impl Studio {
                 let dt = to.max(0) - from as i64;
                 ensure!(dt != 0, "Already at the start");
                 let words = if d < 0 { "earlier" } else { "later" };
-                let label = format!("Move {} {words}", count(clips.len(), "clip"));
+                let label = told!("Move {count} {words}", count = count(clips.len(), "clip"), words);
                 self.arrange_change(&label, |s| s.move_clips_along(&clips, dt, Some, false))?;
                 Ok(())
             }
@@ -924,7 +922,7 @@ impl Studio {
                 let mut clips = self.picked();
                 self.step_clip(d)?;
                 clips.push((self.now.track, self.now.clip));
-                self.status = format!("{} selected", count(clips.len(), "clip"));
+                self.status = said!("{count} selected", count = count(clips.len(), "clip"));
                 self.pick_clips(clips);
                 Ok(())
             }
@@ -932,7 +930,7 @@ impl Studio {
                 let to = self.beside(self.cursor, d);
                 self.locate(to)?;
                 self.show_frame(to);
-                self.status = "Playhead moved".into();
+                self.status = say("Playhead moved").into();
                 Ok(())
             }
             Key::Range(d) => {
@@ -1013,7 +1011,7 @@ impl Studio {
                 let s = &self.now.session;
                 let on = clips.iter().any(|c| !s.tracks[c.0].lane.clips[c.1].silent);
                 let word = if on { "Mute" } else { "Unmute" };
-                let label = format!("{word} {}", count(clips.len(), "clip"));
+                let label = told!("{word} {count}", word, count = count(clips.len(), "clip"));
                 self.arrange_change(&label, |s| {
                     for (i, j) in clips {
                         s.tracks[i].lane.clips[j].silent = on;
@@ -1027,8 +1025,8 @@ impl Studio {
                 let name = self.now.session.tracks[c.0].lane.clips[c.1].cue();
                 let name = name.name.clone();
                 let title = match clips.len() {
-                    1 => "Name of this clip".into(),
-                    n => format!("Name of {n} clips"),
+                    1 => say("Name of this clip").into(),
+                    n => told!("Name of {n} clips", n),
                 };
                 self.enter(
                     entry::What::Clips,
@@ -1156,20 +1154,20 @@ impl Studio {
     }
     pub(super) fn say_range(&mut self) {
         let Some((a, b)) = self.arrange.range else {
-            self.status = "No time marked".into();
+            self.status = say("No time marked").into();
             return;
         };
         let what = match &self.arrange.lanes {
-            None => "all tracks".into(),
+            None => say("all tracks").into(),
             Some(l) => count(l.len(), "track"),
         };
         let what = match self.arrange.curves.len() {
             0 => what,
-            n => format!("{what} and {}", count(n, "lane")),
+            n => told!("{what} and {count}", what, count = count(n, "lane")),
         };
         let secs = (b - a) as f64 / RATE as f64;
         self.status =
-            format!("{secs:.2} s marked on {what}   •   P loops it, Shift+Delete takes it out");
+            said!("{secs:.2} s marked on {what}   •   P loops it, Shift+Delete takes it out", secs, what);
     }
     fn beside(&self, at: u64, d: i32) -> u64 {
         let step = self.step_frames(if d < 0 { at.max(1) - 1 } else { at }, false);
@@ -1213,10 +1211,10 @@ impl Studio {
             ensure!(b - a >= 256, "Mark a longer stretch to loop");
             self.arrange.cycle = want;
             self.looping = true;
-            self.status = "Loops the marked time   •   P again loops the song".into();
+            self.status = say("Loops the marked time   •   P again loops the song").into();
         } else {
             self.arrange.cycle = None;
-            self.status = "Loops the whole song".into();
+            self.status = say("Loops the whole song").into();
         }
         self.rebuild()
     }
@@ -1232,17 +1230,17 @@ impl Studio {
             let lanes = self.arrange.lanes.as_deref();
             let beside = self.curves_apart();
             let piece = self.now.session.copy_marked(range, lanes, &beside)?;
-            self.status = format!(
-                "{:.2} s of {} copied",
-                piece.len as f64 / RATE as f64,
-                count(piece.lanes.len(), "track")
+            self.status = said!(
+                "{piece:.2} s of {count} copied",
+                piece = piece.len as f64 / RATE as f64,
+                count = count(piece.lanes.len(), "track")
             );
             self.copied_from_here(Copied::Time(Box::new(piece)));
             return Ok(());
         }
         let clips = self.picked();
         let lifted = self.now.session.lift_clips(&clips)?;
-        self.status = format!("{} copied", count(clips.len(), "clip"));
+        self.status = said!("{count} copied", count = count(clips.len(), "clip"));
         self.copied_from_here(Copied::Clips(lifted));
         Ok(())
     }
@@ -1252,7 +1250,7 @@ impl Studio {
     /// Delete what is selected and leave its place empty.
     pub(super) fn arrange_delete(&mut self, word: &str) -> Result<()> {
         if self.lanes_only() {
-            return self.lane_time(&format!("{word} marked automation"), Time::Clear);
+            return self.lane_time(&told!("{word} marked automation", word = known(word)), Time::Clear);
         }
         if self.arrange.on == On::Tracks {
             return self.delete_tracks();
@@ -1260,7 +1258,7 @@ impl Studio {
         if let (On::Time, Some(range)) = (self.arrange.on, self.arrange.range) {
             let lanes = self.arrange.lanes.clone();
             let beside = self.curves_beside();
-            return self.arrange_change(&format!("{word} marked time"), |s| {
+            return self.arrange_change(&told!("{word} marked time", word = known(word)), |s| {
                 let clips = s.clear_range_along(range, lanes.as_deref())?;
                 let curves = s.time_curves(range, Time::Clear, &beside)?;
                 ensure!(clips || curves, "Nothing in the marked time");
@@ -1269,7 +1267,7 @@ impl Studio {
         }
         let clips = self.picked();
         ensure!(!clips.is_empty(), "Select a clip first");
-        let label = format!("{word} {}", count(clips.len(), "clip"));
+        let label = told!("{word} {count}", word = known(word), count = count(clips.len(), "clip"));
         let last = clips[0];
         self.arrange_change(&label, |s| s.delete_clips_along(&clips))?;
         self.arrange.clips.clear();
@@ -1305,7 +1303,7 @@ impl Studio {
             .session
             .clip_span(&clips)
             .context("Select a clip first")?;
-        let label = format!("Duplicate {}", count(clips.len(), "clip"));
+        let label = told!("Duplicate {count}", count = count(clips.len(), "clip"));
         let dt = (b - a) as i64;
         let new = self.arrange_change(&label, |s| s.copy_clips_along(&clips, dt, Some, false))?;
         self.pick_new(new);
@@ -1375,7 +1373,7 @@ impl Studio {
         copy: Option<bool>,
     ) -> Result<()> {
         let word = if copy.is_some() { "Copy" } else { "Move" };
-        let label = format!("{word} {}", count(clips.len(), "clip"));
+        let label = told!("{word} {count}", word, count = count(clips.len(), "clip"));
         let new = self.arrange_change(&label, |s| match copy {
             Some(linked) => s.copy_clips_along(clips, dt, to, linked),
             None => s.move_clips_along(clips, dt, to, false),
@@ -1405,7 +1403,7 @@ impl Studio {
                 ensure!(!insert, "Copy a stretch of time first");
                 let track = self.now.track;
                 let n: usize = c.lanes.iter().map(|l| l.2.len()).sum();
-                let label = format!("Paste {}", count(n, "clip"));
+                let label = told!("Paste {count}", count = count(n, "clip"));
                 let new = self.arrange_change(&label, |s| s.drop_clips(&c, at, track))?;
                 self.pick_new(new);
                 self.reveal_row(Row::Track(self.now.track));
@@ -1481,7 +1479,7 @@ impl Studio {
         let taken = self.now.session.cues.iter().any(|f| f.frame == at);
         ensure!(!taken, "There is a marker already");
         let n = self.now.session.cues.len() + 1;
-        self.arrange_mark("Add marker", |s| s.add_flag(at, &format!("Marker {n}")))?;
+        self.arrange_mark("Add marker", |s| s.add_flag(at, &told!("Marker {n}", n)))?;
         self.arrange.flag = Some(at);
         Ok(())
     }
@@ -1528,7 +1526,7 @@ impl Studio {
         if !(self.start..self.start + self.span).contains(&f.frame) {
             self.start = f.frame.saturating_sub(self.span / 8).min(last);
         }
-        self.status = format!("Playhead at {}", f.name);
+        self.status = said!("Playhead at {name}", name = f.name);
         Ok(())
     }
     /// The marker with the focus, or else the last one before the playhead.
@@ -1627,7 +1625,7 @@ impl Studio {
                 // The editor below consolidates the same clips.
                 self.wave_extend(j);
             }
-            self.status = format!("{} selected", count(clips.len(), "clip"));
+            self.status = said!("{count} selected", count = count(clips.len(), "clip"));
             self.pick_clips(clips);
             return false;
         }
@@ -1663,7 +1661,7 @@ impl Studio {
         if self.drag.as_ref().is_some_and(|d| !d.changed) {
             // Clips of notes cover each other as they will once they are there.
             if let Err(e) = self.now.session.use_phrases_everywhere() {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
         let Some(d) = &self.drag else { return };
@@ -1771,7 +1769,7 @@ impl Studio {
                     true => self.arrange.clips.clone(),
                     false => vec![(i, j)],
                 };
-                let label = format!("Move {}", count(clips.len(), "clip"));
+                let label = told!("Move {count}", count = count(clips.len(), "clip"));
                 let new = self.arrange_change(&label, |s| {
                     s.move_clips_along(&clips, dt, Some, false)
                 })?;
@@ -1798,7 +1796,7 @@ impl Studio {
                     }
                     self.pick_clips(clips);
                 }
-                self.status = format!("{} selected", count(self.picked().len(), "clip"));
+                self.status = said!("{count} selected", count = count(self.picked().len(), "clip"));
                 return Ok(true);
             }
             self.arrange.clips.clear();
@@ -1837,7 +1835,7 @@ impl Studio {
                 self.arrange.filter.clear();
                 self.arrange_refresh();
                 self.reveal_row(Row::Track(self.now.track));
-                self.status = "All tracks shown".into();
+                self.status = say("All tracks shown").into();
                 return Ok(());
             }
             Part::Fold(row) => {
@@ -2060,7 +2058,7 @@ impl Studio {
                 let held = self.arrange.held.as_mut().unwrap();
                 held.grab = Grab::Band(a, spot);
                 clips.extend(held.keep.iter().copied());
-                self.status = format!("{} selected", count(clips.len(), "clip"));
+                self.status = said!("{count} selected", count = count(clips.len(), "clip"));
                 if clips.is_empty() {
                     self.arrange.clips.clear();
                 } else {
@@ -2182,7 +2180,7 @@ impl Studio {
                     let marks = &self.now.session.tonal.marks;
                     let at = i.checked_sub(1).and_then(|i| marks.get(i));
                     self.locate(at.map_or(0, |m| m.frame))?;
-                    self.status = self.key_here().map_or("No key".into(), |k| k.label());
+                    self.status = self.key_here().map_or(say("No key").into(), |k| k.told().into());
                 }
                 Select(i) if !h.keep.is_empty() => {
                     // A plain click keeps only this one of several.
@@ -2227,7 +2225,7 @@ impl Studio {
                         if keys {
                             self.rebuild()?;
                         }
-                        self.status = "Moved   •   Ctrl+Z to undo".into();
+                        self.status = say("Moved   •   Ctrl+Z to undo").into();
                     }
                 }
             }
@@ -2290,7 +2288,7 @@ impl Studio {
             }),
             Part::Time | Part::Edge(_) | Part::Flags => {
                 self.pick_none();
-                self.status = "No time marked".into();
+                self.status = say("No time marked").into();
                 Ok(())
             }
             Part::Height(row) => {
@@ -2408,6 +2406,6 @@ impl Studio {
         let z = if (z - 1.).abs() < 0.08 { 1. } else { z };
         self.arrange.zoom = z.clamp(ZOOM.0, ZOOM.1);
         self.reveal_row(Row::Track(self.now.track));
-        self.status = format!("Row height {:.0}%", self.arrange.zoom * 100.);
+        self.status = said!("Row height {zoom:.0}%", zoom = self.arrange.zoom * 100.);
     }
 }

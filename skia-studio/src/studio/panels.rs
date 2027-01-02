@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use crate::bridge::Tool;
-use std::{fs, time::Duration};
+use std::{borrow::Cow, fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
-    "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
+    "Session", "Takes", "Clip", "MIDI", lang::twice::LAUNCH_PAGE, "Mix", "Sound", "Help", "Time", "Grid", "Auto",
     "Patch", "Mod", "Keys",
 ];
-pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
+/// `label` is a text of the program, or a `String` that names something of the
+/// user's.
+pub(super) fn tool(
+    group: &'static str,
+    label: impl Into<Cow<'static, str>>,
+    value: impl Show,
+    active: bool,
+) -> Tool {
     Tool {
         group,
         label: label.into(),
-        value: value.to_string(),
+        value: value.show().into_owned(),
         active,
         level: 0.,
     }
@@ -102,9 +109,9 @@ impl Studio {
     /// An empty project, whatever others begin with.
     pub(super) fn new_blank(&mut self) -> Result<()> {
         ensure!(!self.busy(), "Wait for output first");
-        self.tab_open(Self::from_session(Session::default(), "Untitled".into()))?;
+        self.tab_open(Self::from_session(Session::default(), say("Untitled").into()))?;
         self.tab = Tab::Tools(0);
-        self.status = "Empty session  •  R record  •  Ctrl+I browse  •  Drop audio".into();
+        self.status = say("Empty session  •  R record  •  Ctrl+I browse  •  Drop audio").into();
         Ok(())
     }
     pub(super) fn browse(&mut self, dir: PathBuf) -> Result<()> {
@@ -120,7 +127,7 @@ impl Studio {
             })
             .collect();
         entries.sort_by_cached_key(|p| (!p.is_dir(), p.file_name().unwrap_or_default().to_owned()));
-        self.status = dir.display().to_string();
+        self.status = dir.display().to_string().into();
         if self.panel.browser.is_none() {
             self.midi.inst.forget();
         }
@@ -158,7 +165,7 @@ impl Studio {
             }
             3 => {
                 self.panel.browser = None;
-                self.status = "Browser closed".into()
+                self.status = say("Browser closed").into()
             }
             _ => {
                 let path = b
@@ -204,7 +211,7 @@ impl Studio {
                 .take()
                 .unwrap()
                 .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Recovery worker stopped")));
+                .unwrap_or_else(|_| Err(anyhow!("Recovery worker stopped")));
             if let Err(e) = result {
                 self.panel.last_copy = None;
                 return Err(e.context("No recovery copy was written"));
@@ -268,7 +275,7 @@ impl Studio {
                 .rem_euclid(len) as usize,
         );
         if let Some(t) = self.panel.tools.get(self.panel.focus.unwrap()) {
-            self.status = format!("{} • {}   Enter +   Shift+Enter −", t.label, t.value);
+            self.status = said!("{label} • {value}   Enter +   Shift+Enter −", label = t.label, value = t.value);
         }
     }
     pub fn adjust_at(&mut self, x: f32, y: f32, d: i32) -> Result<()> {
@@ -373,7 +380,7 @@ impl Studio {
             for (i, f) in b.entries.iter().skip(b.offset).take(12).enumerate() {
                 list.push(tool(
                     ["Files", "More", "Items"][i / 4],
-                    &f.file_name().unwrap_or_default().to_string_lossy(),
+                    f.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                     if f.is_dir() { "Open" } else { "Load" },
                     false,
                 ))
@@ -514,9 +521,9 @@ impl Studio {
                         "Inputs",
                         "Track mode",
                         if p.io.channels == 0 {
-                            "Stereo".into()
+                            say("Stereo").into()
                         } else {
-                            format!("{} mono", p.io.channels)
+                            told!("{channels} mono", channels = p.io.channels)
                         },
                         p.io.channels > 0,
                     ),
@@ -561,11 +568,11 @@ impl Studio {
         let set = p.io.rate;
         match (input, output) {
             (Some(i), Some(o)) if i != o => {
-                format!("In {} • Out {}", audio::khz(i), audio::khz(o))
+                told!("In {what} • Out {with}", what = audio::khz(i), with = audio::khz(o))
             }
             _ if set != 0 => audio::khz(set),
-            (Some(rate), _) | (_, Some(rate)) => format!("Auto • {}", audio::khz(rate)),
-            _ => "Auto".into(),
+            (Some(rate), _) | (_, Some(rate)) => told!("Auto • {what}", what = audio::khz(rate)),
+            _ => say("Auto").into(),
         }
     }
     /// Ask the output what it can do. Keeps a chosen rate only if it is there.
@@ -589,7 +596,7 @@ impl Studio {
         let rate = step_rate(set, d, known.as_ref().unwrap_or(&all));
         self.panel.io.rate = rate;
         let name = if rate == 0 {
-            "Automatic rate".into()
+            say("Automatic rate").into()
         } else {
             audio::khz(rate)
         };
@@ -597,13 +604,13 @@ impl Studio {
             Ok(_) => {
                 let actual = self.panel.output_rate.unwrap_or(RATE);
                 if actual == RATE {
-                    format!("{name} • device and timeline both at 48 kHz")
+                    said!("{name} • device and timeline both at 48 kHz", name)
                 } else {
                     let actual = audio::khz(actual);
-                    format!("{name} • device at {actual}, timeline at 48 kHz")
+                    said!("{name} • device at {actual}, timeline at 48 kHz", name, actual)
                 }
             }
-            Err(e) => format!("{name} • could not check the output: {e:#}"),
+            Err(e) => said!("{name} • could not check the output: {e:#}", name, e),
         };
     }
     /// The next audio device for the input or the output.
@@ -625,12 +632,12 @@ impl Studio {
             .map_or(0, |v| v + 1);
         let next = (pos as i32 + d).rem_euclid(list.len() as i32 + 1) as usize;
         *slot = next.checked_sub(1).map(|j| list[j].clone());
-        self.status = slot.clone().unwrap_or("Default device".into());
+        self.status = slot.clone().unwrap_or(say("Default device").into()).into();
         if !input {
             self.midi.idle_cue = None;
             let set = self.panel.io.rate;
             if self.check_rate().is_ok() && set != self.panel.io.rate {
-                self.status += &format!(" • no {}, Rate set to Auto", audio::khz(set));
+                self.status += &told!(" • no {what}, Rate set to Auto", what = audio::khz(set));
             }
         }
         Ok(())
@@ -818,7 +825,7 @@ fn step_rate(now: u32, d: i32, offered: &[u32]) -> u32 {
     (next as usize).checked_sub(1).map_or(0, |i| offered[i])
 }
 fn point(p: Option<u64>) -> String {
-    p.map_or("Set".into(), |x| format!("{:.2}s", x as f64 / RATE as f64))
+    p.map_or(say("Set").into(), |x| told!("{what:.2}s", what = x as f64 / RATE as f64))
 }
 
 #[cfg(test)]

@@ -102,6 +102,10 @@ impl Viewer {
         let other = self.other.as_ref().filter(|_| self.compares());
         all.chain(other.map(|o| (o.place, Way::default(), OUTLET, o.tap.clone())))
     }
+    /// Pictures and what is said about them, as after a change of the language.
+    pub fn again(&mut self) {
+        self.shown.iter_mut().for_each(Shown::work_out);
+    }
     /// Forget pictures and taps. They are made again when they are looked at.
     pub fn rest(&mut self) {
         self.shown = vec![];
@@ -325,6 +329,8 @@ impl Viewer {
 /// Why no more bands can be added.
 const FULL: &str = "All sixteen bands are in use";
 
+// Without the number of their set, and as the lanes have them.
+const _: [&str; 4] = crate::texts!["Freq", "Send back", "Point {n}", "{n} Point {m}"];
 /// The set a parameter belongs to, and its name without the number.
 fn split_name(name: &str) -> &str {
     match name.split_once(' ') {
@@ -458,7 +464,7 @@ pub(super) fn edit(
         p.enabled |= p.is_empty();
         e.module = p.insert(f.module, Module::new(Kind::EqPlus))?;
         (e.param, e.chain, e.set) = (0, 0, 0);
-        return Ok("Device added. Choose its family and type".into());
+        return Ok(say("Device added. Choose its family and type").into());
     }
     let at = f.module.context("Add a device first")?;
     let m = p.module_mut(at).unwrap();
@@ -477,7 +483,7 @@ pub(super) fn edit(
         };
         p.routes.retain(|r| r.module != id);
         (e.param, e.chain, e.set) = (0, 0, 0);
-        Ok(catalog::title(kind).into())
+        Ok(say(catalog::title(kind)).into())
     };
     let family = catalog::family(m.kind);
     match i {
@@ -499,13 +505,13 @@ pub(super) fn edit(
                 None => count - 1,
             };
             let name = presets::apply(m, next).context("Missing factory setting")?;
-            return Ok(format!("{name} loaded"));
+            return Ok(told!("{name} loaded", name));
         }
         4 => {
             p.remove(at);
             e.module = at.saturating_sub(1);
             (e.param, e.chain, e.set) = (0, 0, 0);
-            return Ok("Device removed".into());
+            return Ok(say("Device removed").into());
         }
         5 => e.module = p.shift(at, d).unwrap(),
         6 | 7 => {
@@ -516,13 +522,13 @@ pub(super) fn edit(
                 ensure!(d > 0, "Select a device inside to remove it");
                 e.module = p.nest(at, f.chain, Module::new(Kind::EqPlus))?;
                 (e.param, e.chain, e.set) = (0, 0, 0);
-                return Ok("Device added inside the split".into());
+                return Ok(say("Device added inside the split").into());
             }
         }
         8 => e.slot = cycle(e.slot, d, SLOTS),
         9 => {
             store(dir, e.slot % SLOTS, &lone(m.clone()))?;
-            return Ok("Device saved in ~/Music/TrackCraft/Skia/Sounds".into());
+            return Ok(say("Device saved in ~/Music/TrackCraft/Skia/Sounds").into());
         }
         10 => {
             let one = recall(dir, e.slot % SLOTS)?;
@@ -536,7 +542,7 @@ pub(super) fn edit(
             ensure!(m.kind == Kind::Convolver, "Only a convolver takes a file");
             m.impulse = None;
             m.params[1] = m.kind.specs()[1].default;
-            return Ok("File removed. A built-in impulse takes its place".into());
+            return Ok(say("File removed. A built-in impulse takes its place").into());
         }
         _ => {
             let mut n = i - 12;
@@ -581,15 +587,15 @@ impl Studio {
     pub(super) fn device_tools(&self, p: &Patch, f: &Focus) -> Vec<Tool> {
         let e = &self.sound;
         let m = f.module.and_then(|i| p.module(i));
-        let none = || "None".to_string();
+        let none = || say("None").to_string();
         let used = self.sound_slot_used();
         let split = m.filter(|m| m.kind.splits());
         let on = m.is_some_and(|m| m.on);
         let preset = m.map_or_else(none, |m| match presets::current(m) {
-            Some(i) => presets::list(m.kind)[i].0.into(),
+            Some(i) => say(presets::list(m.kind)[i].0).into(),
             None if presets::list(m.kind).is_empty() => none(),
-            None if m.params == Module::new(m.kind).params => "Default".into(),
-            None => "Own".into(),
+            None if m.params == Module::new(m.kind).params => say("Default").into(),
+            None => say("Own").into(),
         });
         let file = m.and_then(|m| m.impulse.as_ref());
         let mut out = vec![
@@ -603,7 +609,7 @@ impl Studio {
             tool(
                 "Device",
                 "Type",
-                m.map_or("None".into(), |m| m.title()),
+                m.map_or(say("None").into(), |m| m.title()),
                 false,
             ),
             tool("Device", "Preset", preset, false),
@@ -612,14 +618,14 @@ impl Studio {
                 "Chain",
                 "Move",
                 f.module
-                    .map_or_else(none, |i| format!("{} of {}", i + 1, p.len())),
+                    .map_or_else(none, |i| told!("{number} of {what}", number = i + 1, what = p.len())),
                 false,
             ),
             tool(
                 "Chain",
                 "Edit chain",
                 split.map_or_else(none, |m| match m.kind.parts().get(f.chain) {
-                    Some(name) => name.to_string(),
+                    Some(name) => say(name).to_string(),
                     None => (f.chain + 1).to_string(),
                 }),
                 false,
@@ -673,7 +679,7 @@ impl Studio {
                     "Impulse file",
                     match (m, file) {
                         (_, Some(i)) => i.name.clone(),
-                        (Some(m), None) if m.kind == Kind::Convolver => "Choose".into(),
+                        (Some(m), None) if m.kind == Kind::Convolver => say("Choose").into(),
                         _ => none(),
                     },
                     file.is_some(),
@@ -710,7 +716,7 @@ impl Studio {
         }
         if let Some((name, _, _, count)) = picture::sets(m) {
             let set = e.set.min(count - 1);
-            out.push(tool(GROUP, name, format!("{} of {count}", set + 1), false));
+            out.push(tool(GROUP, name, told!("{set} of {count}", set = set + 1, count), false));
         }
         let specs = m.kind.specs();
         for n in visible(m, e.set) {
@@ -824,8 +830,8 @@ impl Studio {
         let next = cycle(at.map_or(0, |i| i + 1), d, all.len() + 1);
         let other = next.checked_sub(1).map(|i| all[i].clone());
         self.status = match &other {
-            Some((.., name)) => format!("The line behind the curve is {name}"),
-            None => "No other spectrum is shown".into(),
+            Some((.., name)) => said!("The line behind the curve is {name}", name),
+            None => say("No other spectrum is shown").into(),
         };
         let rate = self.now.session.rate;
         self.viewer.other = other.map(|(feed, place, name)| Other {
@@ -853,7 +859,7 @@ impl Studio {
         self.sound.page = DEVICE;
         self.sound.module = index;
         (self.sound.param, self.sound.chain, self.sound.set) = (0, 0, 0);
-        self.status = "Left click raises, right click lowers, Ctrl makes fine steps".into();
+        self.status = say("Left click raises, right click lowers, Ctrl makes fine steps").into();
         self.hosted_instead();
         Ok(())
     }
@@ -1152,7 +1158,7 @@ impl Studio {
         self.sound.set = band;
         self.sound.param = at + 2;
         self.sound_apply(p)?;
-        self.status = format!("Band {} added. Drag it, or use the arrow keys", band + 1);
+        self.status = said!("Band {band} added. Drag it, or use the arrow keys", band = band + 1);
         Ok(())
     }
     /// Right click: a handle goes back to rest, a row button the other way.
@@ -1450,9 +1456,9 @@ impl Studio {
         if let Some(m) = at.and_then(|i| p.module(i)) {
             let all = [h.across, h.up, h.wide].into_iter().flatten();
             let text: Vec<_> = all
-                .map(|n| format!("{} {}", specs[n].name, specs[n].show(m.params[n])))
+                .map(|n| told!("{name} {show}", name = specs[n].name, show = specs[n].show(m.params[n])))
                 .collect();
-            self.status = text.join("   •   ");
+            self.status = text.join("   •   ").into();
         }
         Ok(())
     }
@@ -1477,7 +1483,7 @@ impl Studio {
     /// One key of the page, or of the row on the Devices tab.
     pub(in crate::studio) fn device_key(&mut self, k: Key) -> Result<()> {
         if let Some(why) = self.device_refusal(k) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let (now, count) = match (k, self.viewer.shown.first()) {
             (Key::Row(d), _) => {
@@ -1492,7 +1498,7 @@ impl Studio {
             Key::Point(d) => {
                 let next = cycle(now, d, count);
                 self.device_choose(next);
-                self.status = format!("Point {} of {count}", next + 1);
+                self.status = said!("Point {next} of {count}", next = next + 1, count);
                 Ok(())
             }
             Key::Across(d, fine) => self.device_nudge(now, 0.01 * d as f32 * size(fine), 0., 0.),
@@ -1561,7 +1567,7 @@ impl Studio {
         ensure!(m.kind == Kind::Convolver, "Only a convolver takes a file");
         self.viewer.wanted = Some((self.sound_place(), self.sound_way(), m.id));
         self.browse(home()?)?;
-        self.status = "Choose an audio file for the convolver, up to ten seconds of it".into();
+        self.status = say("Choose an audio file for the convolver, up to ten seconds of it").into();
         Ok(())
     }
     /// An audio file that was meant for a convolver: chosen from its list, or
@@ -1610,7 +1616,7 @@ impl Studio {
         self.viewer.wanted = None;
         self.open_device(at)?;
         self.sound.bus = bus;
-        self.status = format!("Impulse loaded, {seconds:.2} s{ways}, stored with the project");
+        self.status = said!("Impulse loaded, {seconds:.2} s{ways}, stored with the project", seconds, ways);
         Ok(true)
     }
 }

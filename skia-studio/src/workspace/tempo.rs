@@ -160,7 +160,7 @@ fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
         d.hit(fold, x + 6., y, 18., 16.);
     }
     d.text(x + 25., y + 8., 10., "Meter", DIM);
-    d.right(x + HEAD - 10., y + 8., 10., &s.signature(), MID);
+    d.right(x + HEAD - 10., y + 8., 10., s.signature(), MID);
     if let Some(n) = seen {
         let edge = Action::Arrange(crate::studio::arrange::Part::Strand(Strand::Edge(n as u16)));
         let hot = heat(v, edge);
@@ -181,7 +181,7 @@ fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
         false => "Slows down",
     };
     d.text(x + 12., mid + 8., 10., moves, DIM);
-    d.right(x + HEAD - 10., mid - 7., 12., &now.to_string(), TEXT);
+    d.right(x + HEAD - 10., mid - 7., 12., now.to_string(), TEXT);
     d.right(x + HEAD - 10., mid + 8., 10., "BPM", DIM);
 }
 
@@ -220,7 +220,7 @@ pub(super) fn values(d: &mut Draw<'_>, v: &View<'_>, x: f32) {
         x + 66.,
         36.,
         11.,
-        &now.signature(),
+        now.signature(),
         if near > 0. { TEXT } else { MID },
     );
     d.hit(speed, x, 29., 32., 14.);

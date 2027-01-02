@@ -24,7 +24,7 @@ fn row(d: &mut Draw<'_>, r: &Told, text: &[String], x: f32, y: f32) -> f32 {
     let (mark, ink) = color(r.mark);
     let tall = text.len() as f32 * LINE;
     d.rect(x, y + 1., 3., tall - 4., 1., mark);
-    let tag = fit(d, &r.tag, 10., TAG - 8.);
+    let tag = fit(d, lang::known(&r.tag), 10., TAG - 8.);
     d.text(x + 9., y + 6., 10., &tag, DIM);
     for (i, line) in text.iter().enumerate() {
         d.text(x + 9. + TAG, y + 6. + i as f32 * LINE, 11., line, ink);
@@ -47,7 +47,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, p: &Panel, w: f32, y: f32, h:
             if cut {
                 last.push_str(" …");
             }
-            *last = fit(d, last, 11., room);
+            *last = fit(d, &*last, 11., room);
         }
         all
     };

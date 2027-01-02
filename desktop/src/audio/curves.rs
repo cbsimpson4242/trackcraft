@@ -12,7 +12,7 @@
 //! so. A curve that comes from the other side brings its formula along, which
 //! is what a [`Way`] beside the settings of a point says.
 use super::automation::ease;
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub mod built_in;
@@ -257,7 +257,7 @@ impl Drawing {
     pub fn check(&self) -> Result<()> {
         let p = &self.points;
         ensure!(!p.is_empty(), "This curve has no points");
-        ensure!(p.len() <= MOST, "A curve has up to {MOST} points");
+        ensure!(p.len() <= MOST, "A curve has up to {MOST} points", MOST);
         let low = self.low();
         ensure!(
             p.windows(2).all(|w| w[0].at <= w[1].at)

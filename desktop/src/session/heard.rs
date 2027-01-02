@@ -3,6 +3,7 @@
 //! track or bus has a number. That says nothing in another one, so whatever
 //! leaves a project takes the names along, and looks for them where it arrives.
 //! A source that is not there is left out, and the program says so.
+use crate::lang::own;
 use super::*;
 use crate::audio::{
     io::{Jack, Side},
@@ -126,7 +127,7 @@ impl Names {
     pub fn find(&self, s: &mut Session, lost: &mut Vec<String>) -> Result<Found> {
         let mut out = Found::default();
         let mut miss = |name: &str| {
-            let text = format!("the source {name}");
+            let text = told!("the source {name}", name = own(name));
             if !lost.contains(&text) {
                 lost.push(text);
             }

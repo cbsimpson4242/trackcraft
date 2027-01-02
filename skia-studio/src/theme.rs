@@ -25,7 +25,7 @@ impl Theme {
     pub fn name(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
-            Self::Light => "Light",
+            Self::Light => crate::lang::twice::arm::THEME_LIGHT,
             Self::HighContrast => "High contrast",
         }
     }

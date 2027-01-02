@@ -214,7 +214,7 @@ impl Studio {
             super::super::edit::set_fade(&mut next, *rising, len);
             self.now.session.tracks[*i].lane.clips[*j] = next;
             let side = if *rising { "in" } else { "out" };
-            self.status = format!("Fade {side} {} ms", len * 1000 / RATE as u64);
+            self.status = said!("Fade {side} {what} ms", side, what = len * 1000 / RATE as u64);
             return;
         }
         s.to = (self.at(x), row(self, y));
@@ -237,8 +237,8 @@ impl Studio {
             }
             s.last = (x, y);
             self.status = match s.hit.len() {
-                0 => "Drag over clips to delete them".into(),
-                n => format!("{} to delete", count_of(n)),
+                0 => say("Drag over clips to delete them").into(),
+                n => said!("{count_of} to delete", count_of = count_of(n)),
             };
             return;
         }
@@ -253,10 +253,10 @@ impl Studio {
             let cut = s.hit.len();
             s.hit.sort_unstable();
             s.hit.dedup();
-            self.status = format!("{} on {}", count(cut, "cut"), count(tracks.len(), "track"));
+            self.status = said!("{count} on {count2}", count = count(cut, "cut"), count2 = count(tracks.len(), "track"));
         } else {
             s.hit = self.clips_within(self.lanes_part(s), |i| tracks.contains(&i));
-            self.status = format!("Part of {} to delete", count_of(s.hit.len()));
+            self.status = said!("Part of {count_of} to delete", count_of = count_of(s.hit.len()));
         }
     }
     pub(in crate::studio) fn lanes_done(&mut self, s: Stroke) -> Result<()> {
@@ -266,7 +266,7 @@ impl Studio {
                 let status = std::mem::take(&mut self.status);
                 self.commit(base);
                 self.rebuild()?;
-                self.status = format!("{status}   •   Ctrl+Z to undo");
+                self.status = said!("{status}   •   Ctrl+Z to undo", status);
             }
             return Ok(());
         }
@@ -279,7 +279,7 @@ impl Studio {
         }
         match s.hit.is_empty() {
             true => {
-                self.status = "Nothing to erase here".into();
+                self.status = say("Nothing to erase here").into();
                 Ok(())
             }
             false => self.lanes_erase(s.hit),
@@ -298,7 +298,7 @@ impl Studio {
             Ok(parts)
         })?;
         self.pick_clips(parts);
-        self.status = format!("{}   •   Ctrl+Z to undo", count(cut, "cut"));
+        self.status = said!("{count}   •   Ctrl+Z to undo", count = count(cut, "cut"));
         Ok(())
     }
     /// The same edit as the delete key, for these clips.
@@ -400,7 +400,7 @@ impl Studio {
                 }
                 self.arrange.on = On::Clips;
                 self.arrange.tracks.clear();
-                self.status = format!("{} selected", count(clips.len(), "clip"));
+                self.status = said!("{count} selected", count = count(clips.len(), "clip"));
                 self.pick_clips(clips);
                 Ok(())
             }
@@ -408,7 +408,7 @@ impl Studio {
                 let Some(from) = self.hands.began.take().filter(|f| *f != at) else {
                     self.hands.began = Some(at);
                     self.status =
-                        "Marking begins here   •   Move the playhead and use the tool again".into();
+                        say("Marking begins here   •   Move the playhead and use the tool again").into();
                     return Ok(());
                 };
                 self.arrange.range = Some((from.min(at), from.max(at)));

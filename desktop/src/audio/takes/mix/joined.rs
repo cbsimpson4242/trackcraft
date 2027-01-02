@@ -64,7 +64,7 @@ impl Heard {
     fn new(mut run: Run) -> Result<Self> {
         let kept = run.mix.path().to_owned();
         let stopped = run.mix.reel.stop();
-        stopped.with_context(|| format!("Check {}", kept.display()))?;
+        stopped.with_context(|| told!("Check {kept}", kept = kept.display()))?;
         let reel = &run.mix.reel;
         let start = reel.began().unwrap_or(run.end);
         Ok(Self {
@@ -197,7 +197,7 @@ pub fn join(
             }
         })
     })
-    .with_context(|| format!("The recording is in {}", kept.display()))?;
+    .with_context(|| told!("The recording is in {kept}", kept = kept.display()))?;
     let tape = tape(&all)?;
     let (mut at, mut holes) = (0, vec![]);
     for x in &all {

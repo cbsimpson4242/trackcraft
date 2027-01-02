@@ -1093,7 +1093,7 @@ impl Rig {
                     rig.used = now;
                     let name = rig.system.name();
                     return Some(match first {
-                        Some(true) => News::Told(format!("Connected to {name}")),
+                        Some(true) => News::Told(told!("Connected to {name}", name)),
                         _ => News::Back(name),
                     });
                 }

@@ -58,7 +58,7 @@ impl Rate {
     }
     /// As in "44.1 kHz".
     pub fn name(self) -> String {
-        format!("{} kHz", f64::from(self.0) / 1000.)
+        crate::lang::decimal(format!("{} kHz", f64::from(self.0) / 1000.))
     }
     /// How many frames take as long as `n` at the rate of files, to the nearest.
     pub const fn of(self, n: usize) -> usize {

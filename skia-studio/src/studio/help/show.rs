@@ -59,7 +59,7 @@ impl Studio {
             _ => self.help_shown().and_then(target),
         };
         let Some(target) = chosen else {
-            self.status = "There is nothing to open for this topic".into();
+            self.status = say("There is nothing to open for this topic").into();
             return Ok(());
         };
         let topic = self.help_shown().map_or(String::new(), |p| p.topic.clone());
@@ -103,7 +103,7 @@ impl Studio {
                 if let Run::Control(sheet, group, label, _) = c.run {
                     return self.help_point(sheet, group, label);
                 }
-                self.help_name(&c.name)
+                self.help_name(&c.name.text())
             }
             Target::Thing(t) => self.help_thing(t),
         }
@@ -125,7 +125,7 @@ impl Studio {
         }
         let i = index(id);
         if let Some(why) = self.blocked_in(i, &self.layers_below()) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         self.perform(i)?;
         self.focus_panel();
@@ -142,7 +142,7 @@ impl Studio {
     fn help_point(&mut self, sheet: Sheet, group: &str, label: &str) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
         if let Some(why) = self.missing(sheet, group, label) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         self.focus_panel();
         self.show_control(sheet, group, label).map(|_| ())
@@ -176,14 +176,15 @@ impl Studio {
                     ));
                 }
                 if kind == crate::audio::sound::Kind::Plugin {
-                    return self.help_name(&registry().list[index("plugin.add")].name);
+                    return self.help_name(&registry().list[index("plugin.add")].name.text());
                 }
                 self.open_device(self.sound_at().0)?;
                 self.show_control(Sheet::Sound, "Chain", "Add or remove")?;
                 let family = t.family().unwrap_or_default();
-                self.status = format!(
-                    "Add a device here, then choose the family {family} and the type {}",
-                    kind.name()
+                self.status = said!(
+                    "Add a device here, then choose the family {family} and the type {kind}",
+                    family,
+                    kind = kind.name()
                 );
                 Ok(())
             }
@@ -199,7 +200,7 @@ impl Studio {
             Thing::Modulator(kind) => {
                 let add = |c: &commands::Command| matches!(c.run, Run::Mover(k) if k == kind);
                 let i = registry().list.iter().position(add);
-                self.help_name(&registry().list[i.context("Unknown modulator")?].name)
+                self.help_name(&registry().list[i.context("Unknown modulator")?].name.text())
             }
             Thing::Module(kind) => {
                 ensure!(!none, commands::NO_TRACKS);
@@ -227,7 +228,7 @@ impl Studio {
                 }
                 self.open_note_effects()?;
                 self.show_control(Sheet::NoteFx, "Chain", "Add or remove")?;
-                self.status = format!("Add an effect here, then choose the type {}", kind.name());
+                self.status = said!("Add an effect here, then choose the type {kind}", kind = kind.name());
                 Ok(())
             }
             Thing::Instrument(kind) => {
@@ -292,7 +293,7 @@ impl Studio {
             false => ("Instrument", "Instrument"),
         };
         self.show_control(Sheet::Midi, label.0, label.1)?;
-        self.status = format!("Choose the instrument {} here", kind.name());
+        self.status = said!("Choose the instrument {kind} here", kind = kind.name());
         Ok(())
     }
 }

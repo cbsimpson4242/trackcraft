@@ -320,8 +320,8 @@ impl Track {
     pub(super) fn put_events(&mut self, p: Place, mut c: Clip, events: Vec<Clip>) -> Result<()> {
         ensure!(
             events.len() <= MAX_EVENTS,
-            "A clip holds {MAX_EVENTS} events"
-        );
+            "A clip holds {MAX_EVENTS} events",
+            MAX_EVENTS);
         let frames = self.media.frames;
         ensure!(
             events.iter().all(|e| e.valid_event(frames)),
@@ -521,7 +521,7 @@ impl Session {
                     let on = first.carry().past(e.start.saturating_sub(first.start), bpm);
                     on.near(&e.carry())
                 };
-                ensure!(picks.iter().all(|&k| along(k)), "{}", carried::STUCK);
+                ensure!(picks.iter().all(|&k| along(k)), "{what}", what = carried::STUCK);
                 let alike = picks
                     .windows(2)
                     .all(|w| s.events[w[0]].goes_on(&s.events[w[1]]));
@@ -729,7 +729,7 @@ impl Session {
                 }
                 if done == 0 {
                     return Err(wrong.unwrap_or_else(|| {
-                        anyhow::anyhow!("Select two events that touch or overlap")
+                        anyhow!("Select two events that touch or overlap")
                     }));
                 }
             }
@@ -873,8 +873,8 @@ fn split(
     ensure!(any, "There is nothing to cut here");
     ensure!(
         s.events.len() <= MAX_EVENTS,
-        "A clip holds {MAX_EVENTS} events"
-    );
+        "A clip holds {MAX_EVENTS} events",
+        MAX_EVENTS);
     Ok(())
 }
 fn stretch(

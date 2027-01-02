@@ -130,7 +130,7 @@ impl Studio {
         }
         self.refresh_tools(self.desk.height);
         self.reveal_row(session::folders::Row::Track(self.now.track));
-        self.status = format!("{} layout", kind.name());
+        self.status = said!("{kind} layout", kind = kind.name());
         Ok(())
     }
     /// The layout as it is now, to be stored.
@@ -169,14 +169,14 @@ impl Studio {
         self.panel.dock = (now + d as f32 * 24.).clamp(216., self.panel.limit.max(216.));
         self.refresh_tools(self.desk.height);
         self.reveal_row(session::folders::Row::Track(self.now.track));
-        self.status = format!("Lower panel {:.0} high", self.panel.effective);
+        self.status = said!("Lower panel {effective:.0} high", effective = self.panel.effective);
         Ok(())
     }
     pub fn side_step(&mut self, d: i32) -> Result<()> {
         let width = self.layout.side() + d as f32 * 16.;
         self.layout.show_side(true);
         self.layout.set_side(width.max(NARROW));
-        self.status = format!("Inspector {:.0} wide", self.layout.side());
+        self.status = said!("Inspector {side:.0} wide", side = self.layout.side());
         Ok(())
     }
     /// The wheel over the arrangement, the inspector or the mixer. False leaves

@@ -41,12 +41,12 @@ pub(super) fn played(s: &Session, number: usize, slot: usize) -> Option<Region> 
 }
 /// What its curves move, in a few words.
 pub fn about(s: &Session, rail: Rail, sweep: &Sweep) -> String {
-    let name = |p: &Param| auto::info(s, rail.owner(), p).map_or("Gone".into(), |i| i.name);
+    let name = |p: &Param| auto::info(s, rail.owner(), p).map_or(say("Gone").into(), |i| i.name);
     let mut all = sweep.named();
     match (all.next(), all.count()) {
-        (None, _) => "No curves".into(),
+        (None, _) => say("No curves").into(),
         (Some(p), 0) => name(p),
-        (Some(p), n) => format!("{} + {n}", name(p)),
+        (Some(p), n) => told!("{what} + {n}", what = name(p), n),
     }
 }
 /// Its length in quarters as text, in bars where these come out even.
@@ -150,8 +150,8 @@ impl Live {
             clip.is_some_and(|x| x.curves.iter().any(|c| c.param == *param))
         };
         Some(match plays.filter(moves) {
-            Some(j) => format!("Slot {}", j + 1),
-            None => "Slot".into(),
+            Some(j) => told!("Slot {number}", number = j + 1),
+            None => say("Slot").into(),
         })
     }
     /// The settings of an owner that they have now.
@@ -340,17 +340,17 @@ impl Studio {
         let name = self.rail_name(rail);
         let s = &self.now.session;
         let what = match (self.live.state(rail.number(), j), s.sweep(rail, j)) {
-            (_, None) => "empty".into(),
-            (Now::Idle, Some(x)) => format!("automation, {}", about(s, rail, x)),
-            (now, Some(_)) => format!("automation, {now:?}").to_lowercase(),
+            (_, None) => say("empty").into(),
+            (Now::Idle, Some(x)) => told!("automation, {about}", about = about(s, rail, x)),
+            (now, Some(_)) => told!("automation, {now}", now = lang::small(&now)),
         };
-        format!("{name}, scene {}: {what}", j + 1)
+        told!("{name}, scene {number}: {what}", name, number = j + 1, what)
     }
     /// Show the curves of the automation clip with the focus. An empty slot
     /// gets a new one, four bars long.
     pub(in crate::studio) fn sweep_open(&mut self) -> Result<()> {
         if let Some(why) = self.sweep_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let (rail, j) = (self.grid_rail().context(WHOLE)?, self.live.slot);
         if self.sweep_here().is_none() {
@@ -379,7 +379,7 @@ impl Studio {
     /// Launch the automation of a folder without its tracks.
     pub(in crate::studio) fn sweep_alone(&mut self) -> Result<()> {
         if let Some(why) = self.alone_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.sweep_knob(Knob::Alone, 1, 1)
     }
@@ -424,7 +424,7 @@ impl Studio {
         let (rail, x) = self.sweep_shown().context("This slot is empty")?;
         let (name, x) = (self.rail_name(rail), x.clone());
         self.live.clipboard = Some(Clipboard::Sweep(Box::new(x)));
-        self.status = format!("Automation of {name} copied");
+        self.status = said!("Automation of {name} copied", name);
         Ok(())
     }
     pub(super) fn sweep_paste(&mut self, x: &Sweep) -> Result<()> {
@@ -436,7 +436,7 @@ impl Studio {
         self.grid_change("Automation pasted", |s| s.put_sweep(rail, j, Some(x)))?;
         if left > 0 {
             let curves = arrange::count(left, "automation curve");
-            self.status = format!("Automation pasted without {curves} for settings not here");
+            self.status = said!("Automation pasted without {curves} for settings not here", curves);
         }
         Ok(())
     }
@@ -539,15 +539,15 @@ impl Studio {
             return vec![];
         };
         let curves = match x.curves.len() {
-            0 => "None".into(),
+            0 => say("None").into(),
             n => n.to_string(),
         };
         let mut out = vec![
-            (Knob::Ending, "At the end", x.end.name().into(), x.end != Ending::Lane),
+            (Knob::Ending, "At the end", say(x.end.name()).into(), x.end != Ending::Lane),
             (Knob::Curves, "Curves", curves, false),
         ];
         if self.live.folder.is_some() {
-            out.push((Knob::Alone, "Launch", "Automation".into(), false));
+            out.push((Knob::Alone, "Launch", say("Automation").into(), false));
         }
         out
     }

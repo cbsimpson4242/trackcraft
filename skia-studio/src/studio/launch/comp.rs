@@ -53,7 +53,7 @@ impl Studio {
         if let Some(why) = self.slot_lanes_refusal() {
             // Those that are open can always be hidden.
             ensure!(std::mem::take(&mut self.live.comp), why);
-            self.status = "Takes hidden".into();
+            self.status = say("Takes hidden").into();
             return Ok(());
         }
         self.live.comp = true;

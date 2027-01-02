@@ -155,7 +155,7 @@ impl Roll {
             }
             new.push(rest);
         }
-        let label = format!("Split {} at grid lines", plural(cuts.len()));
+        let label = told!("Split {plural} at grid lines", plural = plural(cuts.len()));
         self.replaced(&gone, new, label)
     }
     /// What the eraser takes where only a part goes: the notes, and the time.
@@ -194,7 +194,7 @@ impl Roll {
                 new.push(cut(&rest, b, self.bpm)[1]);
             }
         }
-        let mut edit = self.replaced(all, new, format!("Erased part of {}", plural(all.len())))?;
+        let mut edit = self.replaced(all, new, told!("Erased part of {plural}", plural = plural(all.len())))?;
         edit.picked.fill(false);
         Ok(edit)
     }

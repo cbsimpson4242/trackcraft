@@ -231,14 +231,14 @@ impl Builder<'_> {
             }
             if events.is_empty() {
                 self.report
-                    .lost(format!("Clip {:?}, whose audio is missing", p.name));
+                    .lost(told!("Clip {name:?}, whose audio is missing", name = p.name));
                 return Ok(None);
             }
             let most = crate::session::events::MAX_EVENTS;
             if events.len() > most {
                 events.truncate(most);
                 self.report
-                    .lost(format!("Events of clip {:?} after the first {most}", p.name));
+                    .lost(told!("Events of clip {name:?} after the first {most}", name = p.name, most));
             }
             reel.set(List::new(events));
         }
@@ -250,10 +250,10 @@ impl Builder<'_> {
         c.level.gain = over.gain.clamp(0., level::MAX_GAIN as f64) as f32;
         c.level.pan = over.pan.clamp(-1., 1.) as f32;
         if over.swell.len() > level::MAX_POINTS {
-            self.report.lost(format!(
-                "Gain points of clip {:?} after the first {}",
-                p.name,
-                level::MAX_POINTS
+            self.report.lost(told!(
+                "Gain points of clip {name:?} after the first {what}",
+                name = p.name,
+                what = level::MAX_POINTS
             ));
         }
         for (at, v) in &over.swell {

@@ -12,6 +12,7 @@ use crate::studio::{
     controls,
     palette::score,
 };
+use crate::lang::{known, Show};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
@@ -27,6 +28,8 @@ pub struct Index {
     all: Vec<(Found, i32)>,
     /// Words of the topics, in small letters, by their place in `all`.
     words: Vec<(usize, String)>,
+    /// English titles of topics that have another one in the language in use.
+    english: Vec<(usize, String)>,
 }
 /// Topics in the order of the contents: by area, then as their table has them,
 /// or as the files do.
@@ -52,6 +55,10 @@ impl Index {
             index
                 .words
                 .push((index.all.len(), words.join(" ").to_lowercase()));
+            let english = Texts::default().title(&t.id);
+            if english != texts.title(&t.id) {
+                index.english.push((index.all.len(), english));
+            }
             let found = Found {
                 place: Place::topic(&t.id),
                 title: texts.title(&t.id),
@@ -60,8 +67,8 @@ impl Index {
             index.all.push((found, 60));
             for f in thing(&t.id).map(|x| x.facts()).unwrap_or_default() {
                 let title = match &f.group {
-                    Some(group) => format!("{group}: {}", f.name),
-                    None => f.name.clone(),
+                    Some(group) => told!("{group}: {name}", group = known(group), name = known(&f.name)),
+                    None => known(&f.name).show().into_owned(),
                 };
                 let found = Found {
                     place: Place::row(&t.id, setting_row(f.group.as_deref(), &f.name)),
@@ -77,7 +84,7 @@ impl Index {
             };
             let found = Found {
                 place: Place::row(topic, c.id()),
-                title: format!("{}: {}", c.group, c.label),
+                title: told!("{group}: {label}", group = c.group, label = c.label),
                 side: texts.title(topic),
             };
             index.all.push((found, 5));
@@ -112,7 +119,9 @@ impl Index {
             if f.place.row.is_some() && !low.is_empty() && !low.split_whitespace().any(named) {
                 continue;
             }
-            if let Some(s) = score(query, &f.title, &f.side, "", "") {
+            let english = self.english.binary_search_by_key(&i, |e| e.0).ok();
+            let english = english.and_then(|e| score(query, &self.english[e].1, "", "", ""));
+            if let Some(s) = score(query, &f.title, &f.side, "", "").max(english) {
                 // The group in front of a name does not make it a lesser match.
                 let own = f.title.split_once(": ").map(|(_, own)| own.to_lowercase());
                 let begins = match own {

@@ -19,6 +19,7 @@
 //! Only actions that differ from the program are in it, and one with nothing
 //! behind it has no key. Such a file may come from anywhere, so it is checked
 //! against every rule of the registry before any of it is used.
+use crate::lang;
 use super::*;
 use std::{fs::File, io::Read as _};
 
@@ -55,8 +56,8 @@ pub fn name(text: &str) -> Result<&str> {
     ensure!(!text.is_empty(), "Type a name first");
     ensure!(
         text.chars().count() <= LONGEST,
-        "A name has up to {LONGEST} letters"
-    );
+        "A name has up to {LONGEST} letters",
+        LONGEST);
     ensure!(
         !text.chars().any(char::is_control),
         "A name has letters, digits and signs only"
@@ -118,7 +119,7 @@ impl Keymap {
             let data = json!({ "version": VERSION, "sets": self.shelf.all });
             session::atomic_file(&path, true, |f| Ok(serde_json::to_writer_pretty(f, &data)?))
         };
-        write().with_context(|| format!("Shortcut sets not saved in {}", path.display()))
+        write().with_context(|| told!("Shortcut sets not saved in {path}", path = path.display()))
     }
     /// The set in use gets the keys as they are now.
     pub(super) fn keep_set(&mut self) -> Result<()> {
@@ -156,11 +157,11 @@ impl Keymap {
         self.set.as_deref()
     }
     /// What the keys in use are called.
-    pub fn set_name(&self) -> &str {
+    pub fn set_name(&self) -> lang::Name<'_> {
         match &self.set {
-            Some(name) => name,
-            None if self.own.is_empty() => PROGRAM,
-            None => "Without a name",
+            Some(name) => lang::Name::Own(name),
+            None if self.own.is_empty() => lang::Name::Word(PROGRAM),
+            None => lang::Name::Word("Without a name"),
         }
     }
     fn known(&self, name: &str) -> bool {
@@ -178,7 +179,7 @@ impl Keymap {
     }
     fn room(&self) -> Result<()> {
         let n = self.shelf.all.len();
-        ensure!(n < MOST_SETS, "There are {MOST_SETS} sets already. Delete one first");
+        ensure!(n < MOST_SETS, "There are {MOST_SETS} sets already. Delete one first", MOST_SETS);
         Ok(())
     }
     /// Keep the keys in use as a set of this name, and go on with that.
@@ -254,7 +255,7 @@ impl Keymap {
     pub fn text(&self) -> String {
         let name = match &self.set {
             Some(name) => name,
-            None => "Shortcuts",
+            None => say("Shortcuts"),
         };
         let version = env!("CARGO_PKG_VERSION");
         let mut out = format!("{TITLE}{FORM}\nProgram: {version}\nName: {name}\n\n");
@@ -265,10 +266,10 @@ impl Keymap {
                 continue;
             }
             if keys.is_empty() {
-                out += &format!("{} =\n", c.id);
+                out += &told!("{id} =\n", id = c.id);
             }
             for k in keys {
-                out += &format!("{} = {k}\n", c.id);
+                out += &format!("{id} = {k}\n", id = c.id);
             }
         }
         out
@@ -299,8 +300,8 @@ impl Keymap {
         let new = usize::from(self.set.is_none() && !self.own.is_empty());
         ensure!(
             self.shelf.all.len() + new < MOST_SETS,
-            "There are {MOST_SETS} sets already. Delete one first"
-        );
+            "There are {MOST_SETS} sets already. Delete one first",
+            MOST_SETS);
         let kept = self.leave_set()?;
         set.name = self.free_name(&set.name);
         (self.own, self.stale) = (set.own.clone(), Map::new());
@@ -333,20 +334,20 @@ impl Set {
                 continue;
             }
             if let Some(v) = line.strip_prefix("Program:") {
-                ensure!(!program && !v.trim().is_empty(), "Line {n}: one version is expected");
+                ensure!(!program && !v.trim().is_empty(), "Line {n}: one version is expected", n);
                 program = true;
                 continue;
             }
             if let Some(v) = line.strip_prefix("Name:") {
-                ensure!(title.is_none(), "Line {n}: the set has a name already");
-                title = Some(name(v).with_context(|| format!("Line {n}"))?.to_string());
+                ensure!(title.is_none(), "Line {n}: the set has a name already", n);
+                title = Some(name(v).with_context(|| told!("Line {n}", n))?.to_string());
                 continue;
             }
-            let told = || format!("Line {n}: an action, = and a key are expected");
+            let told = || told!("Line {n}: an action, = and a key are expected", n);
             let (id, key) = line.split_once('=').with_context(told)?;
             let (id, key) = (id.trim(), key.trim());
             let fine = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-.".contains(c);
-            ensure!(!id.is_empty() && id.chars().all(fine), "{}", told());
+            ensure!(!id.is_empty() && id.chars().all(fine), "{told}", told = told());
             let Some(i) = registry().find(id) else {
                 if !unknown.contains(&id) {
                     unknown.push(id);
@@ -356,21 +357,21 @@ impl Set {
             let c = &registry().list[i];
             if key.is_empty() {
                 if let Some(why) = locked(c) {
-                    anyhow::bail!("Line {n}: {why}");
+                    bail!("Line {n}: {why}", n, why);
                 }
-                ensure!(!own.contains_key(id), "Line {n}: {} is there twice", c.name);
+                ensure!(!own.contains_key(id), "Line {n}: {name} is there twice", n, name = c.name);
                 own.insert(id.into(), vec![]);
                 empty.push(i);
                 continue;
             }
-            let chord = Chord::parse(key).with_context(|| format!("Line {n}: no such key"))?;
-            ensure!(!empty.contains(&i), "Line {n}: {} is there twice", c.name);
+            let chord = Chord::parse(key).with_context(|| told!("Line {n}: no such key", n))?;
+            ensure!(!empty.contains(&i), "Line {n}: {name} is there twice", n, name = c.name);
             if let Some(why) = refuse(c, chord).or_else(|| muffled(c, chord)) {
-                anyhow::bail!("Line {n}: {chord} for {}: {why}", c.name);
+                bail!("Line {n}: {chord} for {name}: {why}", n, chord, name = c.name, why);
             }
             let keys = own.entry(id.into()).or_default();
-            ensure!(!keys.contains(&chord), "Line {n}: {} is there twice", c.name);
-            ensure!(keys.len() < MOST, "Line {n}: an action has at most {MOST} keys");
+            ensure!(!keys.contains(&chord), "Line {n}: {name} is there twice", n, name = c.name);
+            ensure!(keys.len() < MOST, "Line {n}: an action has at most {MOST} keys", n, MOST);
             keys.push(chord);
             places.push((i, chord, n));
         }
@@ -395,11 +396,13 @@ impl Set {
             };
             if let Some(other) = other {
                 let (a, b) = (&list[i], &list[other]);
-                anyhow::bail!(
-                    "Line {n}: {chord} is for {} and for {} ({})",
-                    a.name,
-                    b.name,
-                    b.context.name()
+                bail!(
+                    "Line {n}: {chord} is for {name} and for {name2} ({context})",
+                    n,
+                    chord,
+                    name = a.name,
+                    name2 = b.name,
+                    context = b.context.name()
                 );
             }
         }

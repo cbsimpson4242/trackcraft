@@ -123,13 +123,13 @@ impl Studio {
                 let owner = all[i].seat.owner;
                 let name = audio::io::bay::name(&self.now.session, owner).unwrap_or_default();
                 match all[i].kind {
-                    Kind::MidiClock => format!("a clock on {name}"),
-                    _ => format!("a song device on {name}"),
+                    Kind::MidiClock => told!("a clock on {name}", name),
+                    _ => told!("a song device on {name}", name),
                 }
             }
-            By::Program => "the program".into(),
-            By::Leads => "gear that leads the program".into(),
-            By::Nobody => "nobody".into(),
+            By::Program => say("the program").into(),
+            By::Leads => say("gear that leads the program").into(),
+            By::Nobody => say("nobody").into(),
         }
     }
     /// What a device does not send to its port because somebody else does.
@@ -143,22 +143,22 @@ impl Studio {
         if own.kind == Kind::MidiClock && beat.ticks != mine {
             return Some(match beat.ticks {
                 By::Program => (
-                    format!("Silent, the program sends this port its clock already. {key} turns that off"),
+                    told!("Silent, the program sends this port its clock already. {key} turns that off", key),
                     true,
                 ),
                 By::Leads => (
-                    "Silent, the program follows this port. Two clocks would chase each other".into(),
+                    say("Silent, the program follows this port. Two clocks would chase each other").into(),
                     true,
                 ),
                 by => {
                     let other = self.source(all, by);
-                    (format!("Silent, {other} has this port already"), true)
+                    (told!("Silent, {other} has this port already", other), true)
                 }
             });
         }
         if self.starts(own) && beat.transport != mine {
             let other = self.source(all, beat.transport);
-            return Some((format!("Does not start and stop this port, as {other} does"), false));
+            return Some((told!("Does not start and stop this port, as {other} does", other), false));
         }
         None
     }
@@ -167,19 +167,19 @@ impl Studio {
         let all = self.senders();
         let beat = self.port_beat(&all, port);
         let name = |by: By| match by {
-            By::Program => "This page".into(),
-            By::Leads => "It leads".into(),
-            By::Nobody => "Nobody".into(),
+            By::Program => say("This page").into(),
+            By::Leads => say("It leads").into(),
+            By::Nobody => say("Nobody").into(),
             By::Device(i) => {
                 let s = &all[i];
                 let name = audio::io::bay::name(&self.now.session, s.seat.owner);
-                format!("{}, {}", name.unwrap_or_default(), s.kind.name())
+                told!("{name}, {kind}", name = name.unwrap_or_default(), kind = s.kind.name())
             }
         };
         let device = matches!(beat.ticks, By::Device(_)) || matches!(beat.transport, By::Device(_));
         let words = match beat.ticks == beat.transport {
             true => name(beat.ticks),
-            false => format!("{} • starts: {}", name(beat.ticks), name(beat.transport)),
+            false => told!("{what} • starts: {with}", what = name(beat.ticks), with = name(beat.transport)),
         };
         (words, device)
     }
@@ -195,10 +195,10 @@ impl Studio {
                 Kind::VoltClock => self.volt_clock_words(&voltages, seat, m),
                 Kind::MidiClock => self
                     .sender_note(owner, way, m)
-                    .unwrap_or(("No port".into(), true)),
+                    .unwrap_or((say("No port").into(), true)),
                 Kind::MidiSong if all.iter().any(|x| x.seat == seat && self.starts(x)) => self
                     .sender_note(owner, way, m)
-                    .unwrap_or(("No port".into(), true)),
+                    .unwrap_or((say("No port").into(), true)),
                 _ => return,
             };
             out.push(Row {
@@ -218,15 +218,15 @@ impl Studio {
         };
         let own: Vec<usize> = (0..all.len()).filter(|&i| mine(&all[i])).collect();
         if own.is_empty() {
-            return ("No output".into(), true);
+            return (say("No output").into(), true);
         }
         let silent = own.iter().find_map(|&i| Some((i, claims::clash(all, i)?)));
         if let Some((i, other)) = silent {
             let jack = self.jack_name(false, all[i].jack);
-            return (format!("Silent, {} has {jack}", other.name), true);
+            return (told!("Silent, {name} has {jack}", name = other.name, jack), true);
         }
         let jacks: Vec<_> = own.iter().map(|&i| self.jack_name(false, all[i].jack)).collect();
-        (format!("Voltage at {}", jacks.join(", ")), !m.on)
+        (told!("Voltage at {jacks}", jacks = jacks.join(", ")), !m.on)
     }
     /// Whether any device of the song sends a clock that is heard somewhere.
     pub(super) fn clock_devices(&self) -> bool {
@@ -270,7 +270,7 @@ impl Studio {
         let Ok(alone) = self.lanes_heard() else { return };
         let s = alone.as_ref().unwrap_or(&self.now.session);
         if let Err(e) = p.replace_graph(s, self.looping) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
 }

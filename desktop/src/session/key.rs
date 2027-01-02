@@ -33,6 +33,9 @@ const fn scale(name: &'static str, short: &'static str, steps: &[u8], major: u8)
         major,
     }
 }
+/// Names of one small word, which the list of all texts would take for the
+/// name of a file or a field.
+const _: [&str; 8] = crate::texts!["major", "blues", "chromatic", "altered", "augmented", "enigmatic", "insen", "kumoi"];
 pub const SCALES: [Scale; 40] = [
     scale("major", "Major", &[0, 2, 4, 5, 7, 9, 11], 0),
     scale("natural minor", "Minor", &[0, 2, 3, 5, 7, 8, 10], 3),
@@ -295,6 +298,10 @@ impl Key {
     pub fn label(&self) -> String {
         format!("{} {}", self.letter(self.root.into()), self.scale().name)
     }
+    /// The same in the language of the program, for what is shown.
+    pub fn told(&self) -> String {
+        told!("{letter} {scale}", letter = crate::lang::own(self.letter(self.root.into())), scale = self.scale().name)
+    }
     /// The key of a label.
     pub fn parse(text: &str) -> Option<Self> {
         let (root, name) = text.trim().split_once(' ')?;
@@ -384,8 +391,8 @@ impl Tonal {
             Err(i) => {
                 ensure!(
                     self.marks.len() < MAX_MARKS,
-                    "Up to {MAX_MARKS} key changes"
-                );
+                    "Up to {MAX_MARKS} key changes",
+                    MAX_MARKS);
                 self.marks.insert(i, Mark { frame, key });
             }
         }

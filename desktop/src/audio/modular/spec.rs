@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Range, unit and wording of one setting.
+use crate::lang::say;
 use crate::audio::exact::Exact;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,21 +84,21 @@ impl Spec {
     }
     pub fn show(&self, v: f32) -> String {
         match self.unit {
-            Unit::Db => format!("{v:.1} dB"),
-            Unit::Hz if v >= 1000. => format!("{:.2} kHz", v / 1000.),
-            Unit::Hz if v >= 100. => format!("{v:.0} Hz"),
-            Unit::Hz => format!("{v:.2} Hz"),
-            Unit::Ms if v >= 1000. => format!("{:.2} s", v / 1000.),
-            Unit::Ms => format!("{v:.1} ms"),
-            Unit::Percent => format!("{:.1}%", v * 100.),
-            Unit::Semitones => format!("{v:+.0} st"),
-            Unit::Cents => format!("{v:+.0} ct"),
-            Unit::Beats => format!("{v:.2} beats"),
-            Unit::Number => format!("{v:.2}"),
-            Unit::Whole => format!("{v:.0}"),
+            Unit::Db => told!("{v:.1} dB", v),
+            Unit::Hz if v >= 1000. => told!("{number:.2} kHz", number = v / 1000.),
+            Unit::Hz if v >= 100. => told!("{v:.0} Hz", v),
+            Unit::Hz => told!("{v:.2} Hz", v),
+            Unit::Ms if v >= 1000. => told!("{number:.2} s", number = v / 1000.),
+            Unit::Ms => told!("{v:.1} ms", v),
+            Unit::Percent => told!("{number:.1}%", number = v * 100.),
+            Unit::Semitones => told!("{v:+.0} st", v),
+            Unit::Cents => told!("{v:+.0} ct", v),
+            Unit::Beats => told!("{v:.2} beats", v),
+            Unit::Number => told!("{v:.2}", v),
+            Unit::Whole => told!("{v:.0}", v),
             Unit::Key => key_name(v),
-            Unit::Port => crate::audio::io::Jack::of_code(v).map_or("None".into(), |j| j.label()),
-            Unit::Choice(names) => names.get(v as usize).copied().unwrap_or("None").into(),
+            Unit::Port => crate::audio::io::Jack::of_code(v).map_or(say("None").into(), |j| j.label()),
+            Unit::Choice(names) => say(names.get(v as usize).copied().unwrap_or("None")).into(),
         }
     }
     pub(crate) fn accepts(&self, v: f32) -> bool {

@@ -205,24 +205,25 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
     };
     let own = (phrased(b) && !phrased(a)).then(|| a.phrased().ok());
     let a = own.as_ref().and_then(Option::as_ref).unwrap_or(a);
-    let named = |n: usize, one: &str, name: &str| match n {
-        1 => format!("{one} {name}"),
-        n => format!("{one}s: {n}"),
-    };
     let (x, y) = (a.tracks.len(), b.tracks.len());
     if x != y {
         // The first place where the two lists part.
         let at = (0..x.min(y)).find(|&i| !a.tracks[i].same_audio(&b.tracks[i]));
         let at = at.unwrap_or(x.min(y));
-        let (s, word) = if y > x { (b, "Add") } else { (a, "Remove") };
+        let s = if y > x { b } else { a };
         let name = &s.tracks[at.min(s.tracks.len() - 1)].lane.name;
-        return named(x.abs_diff(y), &format!("{word} track"), name);
+        return match (y > x, x.abs_diff(y)) {
+            (true, 1) => told!("Add track {name}", name),
+            (true, n) => told!("Add tracks: {n}", n),
+            (false, 1) => told!("Remove track {name}", name),
+            (false, n) => told!("Remove tracks: {n}", n),
+        };
     }
     if a.folders != b.folders {
         return match (a.folders.len(), b.folders.len()) {
-            (m, n) if m < n => "Add folder".into(),
-            (m, n) if m > n => "Remove folder".into(),
-            _ => "Change folder".into(),
+            (m, n) if m < n => say("Add folder").into(),
+            (m, n) if m > n => say("Remove folder").into(),
+            _ => say("Change folder").into(),
         };
     }
     let changed: Vec<usize> = (0..x)
@@ -237,7 +238,7 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
         }) && !a.tracks[*i].same_audio(t)
     };
     if changed.len() > 1 && changed.iter().all(moved) {
-        return "Reorder tracks".into();
+        return say("Reorder tracks").into();
     }
     let kinds: Vec<&str> = changed
         .iter()
@@ -246,13 +247,13 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
     if let Some(first) = kinds.first() {
         let all = kinds.iter().all(|k| k == first);
         return match changed.len() {
-            1 => format!("{first}, {}", b.tracks[changed[0]].lane.name),
-            n if all => format!("{first} on {n} tracks"),
-            n => format!("Edit {n} tracks"),
+            1 => told!("{first}, {name}", first, name = b.tracks[changed[0]].lane.name),
+            n if all => told!("{first} on {n} tracks", first, n),
+            n => told!("Edit {n} tracks", n),
         };
     }
     if a.bpm != b.bpm {
-        return format!("Tempo to {:.2}", b.bpm).replace(".00", "");
+        return told!("Tempo to {bpm:.2}", bpm = b.bpm).replace(".00", "").replace(",00", "");
     }
     for (is, words) in [
         (!a.time_same(b), "Tempo and meter"),
@@ -275,10 +276,10 @@ pub(super) fn describe(a: &Session, b: &Session) -> String {
         (a.globals != b.globals, "Project knobs"),
     ] {
         if is {
-            return words.into();
+            return say(words).into();
         }
     }
-    "Change".into()
+    say("Change").into()
 }
 fn kind(a: &Track, b: &Track) -> &'static str {
     let (l, m) = (&a.lane, &b.lane);
@@ -345,7 +346,7 @@ impl Studio {
     pub fn history(&self) -> (Vec<String>, usize) {
         let back = self.undo.labels().map(String::from);
         let ahead = self.redo.labels().rev().map(String::from);
-        let mut all = vec!["Start of history".to_string()];
+        let mut all = vec![say("Start of history").to_string()];
         all.extend(back.chain(ahead));
         (all, self.undo.len())
     }
@@ -366,7 +367,7 @@ impl Studio {
         self.step_history(back, self.undo.len().abs_diff(step));
         self.settle_history()?;
         let (all, at) = self.history();
-        self.status = format!("Step {at} of {count}   •   {}", all[at]);
+        self.status = said!("Step {at} of {count}   •   {what}", at, count, what = all[at]);
         Ok(())
     }
     /// Steps through the history, without telling anyone yet. Returns what the

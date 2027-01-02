@@ -9,13 +9,14 @@ const LINE: f32 = 16.;
 const TAG: f32 = 104.;
 
 /// Words in lines of a width. A word that is too long gets a line of its own.
-pub(super) fn wrap(d: &Draw<'_>, text: &str, width: f32) -> Vec<String> {
+pub(super) fn wrap(d: &Draw<'_>, text: impl Show, width: f32) -> Vec<String> {
+    let text = text.show();
     let mut out = vec![String::new()];
     for word in text.split_whitespace() {
         let last = out.last_mut().unwrap();
         let longer = match last.is_empty() {
             true => word.to_string(),
-            false => format!("{last} {word}"),
+            false => told!("{last} {word}", last = own(last), word = own(word)),
         };
         if last.is_empty() || d.measure(&longer, 11.) <= width {
             *last = longer;
@@ -37,8 +38,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let tall = if room > cards + 60. { room } else { cards };
     let (x, y, w, h) = (SIDE - 2., y + 8., w - SIDE - 10., tall);
     let title = match title {
-        "" => "Results".into(),
-        t => format!("Results: {t}"),
+        "" => say("Results").into(),
+        t => told!("Results: {t}", t = own(t)),
     };
     card(d, x, y, w, h, &title);
     let (top, end) = (y + 34., y + h - 8.);
@@ -51,7 +52,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let rows = wrap(d, text, room);
         let tall = rows.len() as f32 * LINE;
         if at + tall > end && i > 0 {
-            let more = format!("{} more below", lines.len() - i);
+            let more = told!("{lines} more below", lines = lines.len() - i);
             d.right(x + w - 14., y + 13., 11., &more, MID);
             break;
         }

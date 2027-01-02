@@ -308,7 +308,7 @@ impl Session {
     /// holds one or the other, so it takes the place of a clip there.
     pub fn put_sweep(&mut self, rail: Rail, slot: usize, sweep: Option<Sweep>) -> Result<()> {
         let count = self.scene_count();
-        ensure!(slot < count, "Choose a slot from 1 to {count}");
+        ensure!(slot < count, "Choose a slot from 1 to {count}", count);
         ensure!(
             sweep.as_ref().is_none_or(Sweep::valid),
             "Invalid automation clip"
@@ -378,7 +378,7 @@ impl Session {
         kind: Option<auto::Layer>,
     ) -> Result<Param> {
         let to = param.kind(kind);
-        let label = auto::info(self, rail.owner(), &to).map(|i| i.label());
+        let label = auto::label(self, rail.owner(), &to);
         let label = label.context("This parameter no longer exists")?;
         self.edit_sweep(rail, slot, |x| {
             if let Some(c) = x.curves.iter_mut().find(|c| c.param == *param) {

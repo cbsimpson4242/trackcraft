@@ -20,6 +20,7 @@ use crate::{
     },
 };
 use envelope::Hold;
+use panels::tool;
 use session::notefx::nest::layer;
 
 /// What a control of the page does.
@@ -68,15 +69,6 @@ pub enum Knob {
     Solo,
 }
 
-fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
-    Tool {
-        group,
-        label: label.into(),
-        value: value.to_string(),
-        active,
-        level: 0.,
-    }
-}
 fn on(x: bool, off: bool) -> &'static str {
     match x {
         _ if off => "Deactivated",
@@ -139,7 +131,7 @@ impl Studio {
         self.action(Action::Tab(Tab::Tools(3)))?;
         self.midi.expression = false;
         self.midi.inst.show_rack();
-        self.status = "Container   •   Layer chooses a chain   •   F4 closes".into();
+        self.status = say("Container   •   Layer chooses a chain   •   F4 closes").into();
         Ok(())
     }
     fn container_rows(&self) -> Vec<(Tool, Do)> {
@@ -148,17 +140,17 @@ impl Studio {
         };
         let l = self.lane_at(way).ok();
         let owner = Owner::Track(self.now.track);
-        let set = |group, name: &str, p: Param| {
+        let set = |group, name: &'static str, p: Param| {
             let p = p.under(way);
             let v = self.nest_value(&p);
             let text = auto::info(&self.now.session, owner, &p).map(|i| i.scale.show(v));
-            let mut t = tool(group, name, text.unwrap_or("-".into()), false);
+            let mut t = tool(group, name, text.unwrap_or_else(|| "-".into()), false);
             t.level = v;
             (t, Do::Set(p))
         };
         let every = self.containers();
         let place = every.iter().position(|w| *w == way).unwrap_or(0);
-        let which = format!("{} of {}", place + 1, every.len());
+        let which = told!("{place} of {every}", place = place + 1, every = every.len());
         const HEAD: &str = "Container";
         let mut out = vec![
             (tool(HEAD, "Container", which, false), Do::Which),
@@ -192,7 +184,7 @@ impl Studio {
         let name = l.map_or(String::new(), |l| cell_name(l, r, at));
         let place = match layers {
             1 => name,
-            _ => format!("{} of {layers}, {name}", at + 1),
+            _ => told!("{at} of {layers}, {name}", at = at + 1, layers, name),
         };
         out.extend([
             (tool(LAYER, "Layer", place, false), Do::Layer),
@@ -287,7 +279,7 @@ impl Studio {
                 );
                 let now = all.iter().position(|k| *k == kind).unwrap_or(0) as i64;
                 let next = all[(now + d as i64).rem_euclid(all.len() as i64) as usize];
-                self.nest_change(&format!("Change to {}", next.name()), |t, _| {
+                self.nest_change(&told!("Change to {next}", next = next.name()), |t, _| {
                     t.retype_rig(way, next)?;
                     Ok(None)
                 })
@@ -296,7 +288,7 @@ impl Studio {
             Do::On => {
                 let on = !r.on;
                 let word = if on { "on" } else { "off" };
-                self.nest_change(&format!("Container {word}"), |t, _| {
+                self.nest_change(&told!("Container {word}", word), |t, _| {
                     let l = t.lane.within_mut(way.path()).context(gone)?;
                     l.rig.as_mut().context(gone)?.on = on;
                     Ok(None)
@@ -676,7 +668,7 @@ impl Studio {
                 }
             }
         }
-        self.status = format!("{} chosen", s.name);
+        self.status = said!("{name} chosen", name = s.name);
         Ok(())
     }
     /// Both settings of the pad go where the pointer is.

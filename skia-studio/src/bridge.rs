@@ -11,6 +11,7 @@ use crate::{
         rows, sampler, start, templates, tools, touch, windows,
     },
 };
+use std::borrow::Cow;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Devices,
@@ -131,7 +132,10 @@ pub struct Hit {
 }
 pub struct Tool {
     pub group: &'static str,
-    pub label: String,
+    /// The page's own word for it in English, by which the program knows it, or
+    /// a name that somebody gave.
+    pub label: Cow<'static, str>,
+    /// As it is shown.
     pub value: String,
     pub active: bool,
     /// Drawn as a bar along the control, from 0 to 1.

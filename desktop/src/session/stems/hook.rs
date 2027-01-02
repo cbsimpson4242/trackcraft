@@ -8,7 +8,8 @@
 //! its own with a limit of time, and nothing it leaves is taken unchecked.
 use super::{job::Out, Ways};
 use crate::session::{stretch::Progress, Media, RATE};
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::{own, Context};
+use anyhow::Result;
 use std::{
     fs,
     io::BufWriter,
@@ -60,11 +61,11 @@ pub fn check(program: &Path) -> Result<()> {
         "Give the whole path of the program that splits sound"
     );
     let meta = fs::metadata(program)
-        .with_context(|| format!("There is no program at {}", program.display()))?;
+        .with_context(|| told!("There is no program at {program}", program = program.display()))?;
     ensure!(
         meta.is_file() && meta.permissions().mode() & 0o111 != 0,
-        "{} is not a program that can be run",
-        program.display()
+        "{program} is not a program that can be run",
+        program = program.display()
     );
     Ok(())
 }
@@ -129,8 +130,8 @@ pub fn separate(
         progress.step(0)?;
         ensure!(
             began.elapsed() < limit,
-            "The program that splits sound was not done after {} s, and was stopped",
-            limit.as_secs()
+            "The program that splits sound was not done after {as_secs} s, and was stopped",
+            as_secs = limit.as_secs()
         );
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -143,7 +144,7 @@ pub fn separate(
             .chars()
             .take(200)
             .collect();
-        bail!("The program that splits sound failed. {last}");
+        bail!("The program that splits sound failed. {last}", last);
     }
     drop(child);
     let mut files = vec![];
@@ -193,25 +194,30 @@ fn open(path: &Path, name: &str, frames: u64) -> Result<Wav> {
     let meta = fs::symlink_metadata(path).ok().filter(|m| m.is_file());
     ensure!(
         meta.is_some(),
-        "The program that splits sound left no file {name}.wav"
-    );
+        "The program that splits sound left no file {name}.wav",
+        name = own(name));
     let wav = hound::WavReader::open(path)
-        .with_context(|| format!("{name}.wav of the program that splits sound cannot be read"))?;
+        .with_context(|| told!("{name}.wav of the program that splits sound cannot be read", name = own(name)))?;
     let spec = wav.spec();
     ensure!(
         spec.sample_rate == RATE,
-        "{name}.wav of the program that splits sound has {} Hz instead of {RATE} Hz",
-        spec.sample_rate
+        "{name}.wav of the program that splits sound has {sample_rate} Hz instead of {RATE} Hz",
+        name = own(name),
+        sample_rate = spec.sample_rate,
+        RATE
     );
     ensure!(
         matches!(spec.channels, 1 | 2),
-        "{name}.wav of the program that splits sound has {} channels instead of one or two",
-        spec.channels
+        "{name}.wav of the program that splits sound has {channels} channels instead of one or two",
+        name = own(name),
+        channels = spec.channels
     );
     ensure!(
         u64::from(wav.duration()) == frames,
-        "{name}.wav of the program that splits sound has {} frames instead of {frames}",
-        wav.duration()
+        "{name}.wav of the program that splits sound has {duration} frames instead of {frames}",
+        name = own(name),
+        duration = wav.duration(),
+        frames
     );
     Ok(wav)
 }

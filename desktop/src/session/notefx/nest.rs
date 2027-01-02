@@ -173,16 +173,13 @@ impl Device {
         inner + usize::from(self.kind.holds() && self.kind != Kind::Layer)
     }
     /// Its own name, or that of its kind.
-    pub fn title(&self) -> &str {
-        match self.name.as_str() {
-            "" => self.kind.name(),
-            name => name,
-        }
+    pub fn title(&self) -> crate::lang::Name<'_> {
+        crate::lang::Name::or(&self.name, self.kind.name())
     }
     /// What layer `i` is called.
     pub fn numbered(&self, i: usize) -> String {
         match self.name.as_str() {
-            "" => format!("{} {}", self.kind.name(), i + 1),
+            "" => told!("{kind} {number}", kind = self.kind.name(), number = i + 1),
             name => name.into(),
         }
     }
@@ -200,7 +197,7 @@ impl Device {
 impl Chain {
     /// What to say when no more fit.
     pub fn full() -> String {
-        format!("There is room for {MAX_DEVICES} note effects on a track")
+        told!("There is room for {MAX_DEVICES} note effects on a track", MAX_DEVICES)
     }
     /// Every device, those in others behind the one that holds them.
     pub fn all(&self) -> Vec<&Device> {

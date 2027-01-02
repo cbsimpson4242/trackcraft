@@ -7,7 +7,7 @@ use crate::audio::{
     modulation::{self, kinds, Modulator, LEAST},
     sound::{self, contour, Module},
 };
-use anyhow::{ensure, Result};
+use anyhow::Result;
 
 /// What a place can do with a curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -252,8 +252,9 @@ pub fn to_modulator(m: &mut Modulator, d: &Drawing) -> Result<()> {
     let most = limits.map_or(MOST, |l| l.most);
     ensure!(
         d.points.len() <= most || m.kind == modulation::Kind::Steps,
-        "This curve has {} points, and {most} fit here",
-        d.points.len()
+        "This curve has {points} points, and {most} fit here",
+        points = d.points.len(),
+        most
     );
     let bends = Bends::Modulator;
     let d = d.upward();

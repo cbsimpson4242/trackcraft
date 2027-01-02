@@ -3,6 +3,7 @@
 use crate::{
     audio::automation as auto,
     bridge::{Action, Tab, Tool, View},
+    lang::{self, known, own, say, Show},
     paint::Draw,
     session::{
         folders::{Row, HUES},
@@ -193,6 +194,10 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     fingers::glass(d, v, |d| window(d, v, w, h));
 }
 fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    crate::paint::fitting::begin();
+    crate::paint::fitting::within(d, |d| layers(d, v, w, h));
+}
+fn layers(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     wear(v.look);
     room::set(v.studio.touch_mode());
     d.rect(0., 0., w, h, 0., INK);
@@ -276,7 +281,7 @@ fn below(d: &mut Draw<'_>, by: f32, draw: impl FnOnce(&mut Draw<'_>)) {
     let first = d.hits.len();
     d.canvas.save();
     d.canvas.translate((0., by));
-    draw(d);
+    crate::paint::fitting::apart(d, draw);
     d.canvas.restore();
     d.hits[first..].iter_mut().for_each(|h| h.y += by);
 }
@@ -369,6 +374,11 @@ fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
     if measure(label) <= max {
         return label.into();
     }
+    // Another language may have a shorter wording for it.
+    if let Some(short) = lang::shorter(label).filter(|s| measure(s) <= max) {
+        crate::paint::fitting::cut(label, short);
+        return short.into();
+    }
     let mut chars: Vec<char> = label.chars().collect();
     let mut short = String::new();
     while chars.pop().is_some() {
@@ -378,29 +388,61 @@ fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
         }
         short.clear();
     }
+    crate::paint::fitting::cut(label, &short);
     #[cfg(test)]
     crate::paint::marks::short(label, &short);
     short
 }
-#[cfg_attr(test, track_caller)]
-fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
-    trim(label, max, |s| d.measure(s, size))
+/// The width that each of some things may have at most, so that all of them have
+/// room together.
+fn even(widths: impl Iterator<Item = f32>, room: f32) -> f32 {
+    let mut all: Vec<f32> = widths.collect();
+    all.sort_by(f32::total_cmp);
+    let mut left = room;
+    for (n, w) in all.iter().enumerate() {
+        let each = left / (all.len() - n) as f32;
+        if *w > each {
+            return each;
+        }
+        left -= w;
+    }
+    f32::MAX
+}
+/// The room that a label may take of a line with a value at its end. In English
+/// that is all of it. In another language, where both are longer, the shorter one
+/// is left whole and the other one gives way.
+fn share(d: &Draw<'_>, label: impl Show, value: &str, sizes: (f32, f32), room: f32, gap: f32) -> f32 {
+    if lang::now().is_none() || value.is_empty() {
+        return room;
+    }
+    let (l, v) = (d.measure(label, sizes.0), d.measure(own(value), sizes.1));
+    let room = room - gap;
+    match (l + v <= room, v <= room / 2.) {
+        (true, _) | (_, true) => room - v,
+        _ => l.min(room / 2.),
+    }
 }
 #[cfg_attr(test, track_caller)]
-fn fit_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
-    trim(label, max, |s| d.measure_bold(s, size))
+fn fit(d: &Draw<'_>, label: impl Show, size: f32, max: f32) -> String {
+    trim(&label.said(), max, |s| d.measure(own(s), size))
+}
+#[cfg_attr(test, track_caller)]
+fn fit_bold(d: &Draw<'_>, label: impl Show, size: f32, max: f32) -> String {
+    trim(&label.said(), max, |s| d.measure_bold(own(s), size))
 }
 /// Sizes for a text that has little room, down to the smallest in use.
 const SIZES: [f32; 5] = [11., 10.5, 10., 9.5, 9.];
 /// A text as large as there is room for, up to `size`. It is cut only if the
 /// smallest is too large as well.
 #[cfg_attr(test, track_caller)]
-fn snug(d: &Draw<'_>, label: &str, size: f32, max: f32) -> (String, f32) {
+fn snug(d: &Draw<'_>, label: impl Show, size: f32, max: f32) -> (String, f32) {
+    let label = &label.said();
     let size = largest(size, |s| d.measure(label, s) <= max);
     (fit(d, label, size, max), size)
 }
 #[cfg_attr(test, track_caller)]
-fn snug_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> (String, f32) {
+fn snug_bold(d: &Draw<'_>, label: impl Show, size: f32, max: f32) -> (String, f32) {
+    let label = &label.said();
     let size = largest(size, |s| d.measure_bold(label, s) <= max);
     (fit_bold(d, label, size, max), size)
 }
@@ -412,10 +454,13 @@ fn largest(size: f32, fits: impl Fn(f32) -> bool) -> f32 {
 }
 /// The first of several ways to say something that there is room for, or
 /// nothing.
-fn told<'a>(d: &Draw<'_>, ways: &[&'a str], size: f32, max: f32) -> (&'a str, f32) {
+fn told<T: Show + Copy>(d: &Draw<'_>, ways: &[T], size: f32, max: f32) -> (T, f32) {
     let all = ways.iter().flat_map(|w| [size, size - 1.].map(|s| (*w, s)));
     let mut all = all.filter(|(w, s)| d.measure(w, *s) <= max);
-    all.next().unwrap_or(("", size))
+    // Without room there is nothing. Of the longer words of another language the
+    // beginning is left, and a note says the rest.
+    let least = if lang::now().is_some() && max >= 40. { size - 1. } else { 0. };
+    all.next().unwrap_or((ways[ways.len() - 1], least))
 }
 /// Frames in one beat of the meter, where it goes fastest.
 fn beat(s: &Section) -> f64 {
@@ -428,22 +473,22 @@ fn bars(v: &View<'_>, frame: u64) -> String {
 }
 fn clock(frame: u64) -> String {
     let ms = frame * 1000 / RATE as u64;
-    format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+    lang::decimal(format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000))
 }
 fn db(x: f64) -> String {
     if x < 0.001 {
-        "-inf dB".into()
+        say("-inf dB").into()
     } else {
         // Avoid printing negative zero at unity.
-        format!("{:.1} dB", (200. * x.log10()).round() / 10. + 0.)
+        told!("{what:.1} dB", what = (200. * x.log10()).round() / 10. + 0.)
     }
 }
 fn pan_text(p: f64) -> String {
     let n = (p * 100.).round() as i32;
     match n {
         0 => "C".into(),
-        n if n < 0 => format!("{} L", -n),
-        n => format!("{n} R"),
+        n if n < 0 => told!("{what} L", what = -n),
+        n => told!("{n} R", n),
     }
 }
 /// Meter position over -54..+6 dB.
@@ -461,7 +506,7 @@ fn current<'a>(v: &View<'a>) -> Option<(usize, &'a Track)> {
     Some((i, &tracks[i]))
 }
 pub fn key_name(key: u8) -> String {
-    format!("{}{}", NAMES[key as usize % 12], key as i32 / 12 - 1)
+    told!("{what}{with}", what = NAMES[key as usize % 12], with = key as i32 / 12 - 1)
 }
 /// General MIDI percussion name, where the drum kit has one.
 fn drum_name(key: u8) -> Option<&'static str> {
@@ -502,7 +547,7 @@ pub fn hit_name(t: &Track, key: u8) -> Option<String> {
 /// The instrument from the collection that this track plays.
 fn collected(t: &Track) -> Option<&str> {
     if let Some(r) = t.lane.rigged() {
-        return Some(r.title());
+        return Some(r.title().text());
     }
     let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
     Some(patch.kind.name())
@@ -553,10 +598,11 @@ fn button(
     y: f32,
     w: f32,
     h: f32,
-    label: &str,
+    label: impl Show,
     lit: bool,
     enabled: bool,
 ) {
+    let label = &label.said();
     let hot = if enabled { heat(v, a) } else { 0. };
     // Running transport is solid. Mode toggles stay quieter.
     let solid = matches!(a, Action::Play | Action::Record);
@@ -824,12 +870,14 @@ fn control(
     cx: f32,
     cy: f32,
     r: f32,
-    title: &str,
+    title: impl Show,
     value: f32,
-    readout: &str,
+    readout: impl Show,
     ends: (&str, &str),
     accent: u32,
 ) {
+    let title = &title.said();
+    let readout = &readout.said();
     let hot = heat(v, a);
     d.center(
         cx,
@@ -840,8 +888,8 @@ fn control(
     );
     dial(d, cx, cy, r, value, 0., accent, 20, hot);
     modulation::dial_marks(d, v, a, cx, cy, r);
-    d.center(cx - r * 0.98, cy + r * 1.2, 10., ends.0, DIM);
-    d.center(cx + r * 0.98, cy + r * 1.2, 10., ends.1, DIM);
+    d.center(cx - r * 0.98, cy + r * 1.2, 10., known(ends.0), DIM);
+    d.center(cx + r * 0.98, cy + r * 1.2, 10., known(ends.1), DIM);
     let y = cy + r * 1.28 + 11.;
     let rim = if hot > 0. { FAINT } else { RULE };
     d.bezel(cx - 36., y, 72., 20., 4., rim, WELL);
@@ -1065,13 +1113,13 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         let a = Action::Piano(Keys::Letters);
         d.rect(ix - 1., 7., 70., 17., 4., INK);
         d.rect(ix, 8., 68., 15., 3., mix(HOT, LIFT, heat(v, a) * 0.3));
-        let label = format!("Keys {}", v.piano.octave_name());
+        let label = told!("Keys {octave_name}", octave_name = v.piano.octave_name());
         d.center(ix + 34., 15.5, 10., &label, ink_on(HOT));
         d.hit(a, ix - 1., 4., 70., 21.);
     } else {
         d.text(ix, 17., 10., "In", if v.recording { TEXT } else { MID });
         let c = if v.input_peak > 1. { HOT } else { TEXT };
-        d.right(ix + 68., 17., 10., &db(v.input_peak as f64), c);
+        d.right(ix + 68., 17., 10., db(v.input_peak as f64), c);
     }
     level(d, ix, 26., 16, v.input_peak, v.studio.law().gain(v.input_peak));
     let left = x;
@@ -1101,7 +1149,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     );
     d.text(x + 12., 36., 10., "Bar", DIM);
     d.rect(x + 96., 13., 1., 24., 0., RULE);
-    d.text(x + 106., 20., 13., &clock(v.cursor), TEXT);
+    d.text(x + 106., 20., 13., clock(v.cursor), TEXT);
     d.text(x + 106., 36., 10., "Time", DIM);
     sync_mark::draw(d, v, x + 184., 36.);
     d.rect(x + 188., 13., 1., 24., 0., RULE);
@@ -1115,7 +1163,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         return;
     }
     d.bold(46., 19., 13., "TrackCraft", TEXT);
-    let title = fit(d, v.title, 11., room - 14.);
+    let title = fit(d, own(v.title), 11., room - 14.);
     d.text(46., 35., 11., &title, MID);
     if v.dirty {
         let end = 46. + d.measure(&title, 11.);
@@ -1146,7 +1194,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32) {
     );
     let peak = v.master_peak;
     let c = if peak > 1. { HOT } else { TEXT };
-    d.right(x + 148., 13., 10., &db(peak as f64), c);
+    d.right(x + 148., 13., 10., db(peak as f64), c);
     let law = v.studio.law();
     level(d, x + 33., 20., 28, peak, law.gain(peak));
     for (g, label) in law.few() {
@@ -1203,18 +1251,18 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
     d.bold(x + 18., y + 24., 14., "Add your first track", TEXT);
     let midi = Action::Tab(Tab::Tools(MIDI));
     let notes = match key_of(v, Action::Tab(Tab::Notes)) {
-        k if k.is_empty() => "Open MIDI tools, then Notes".into(),
-        k => format!("Open MIDI tools, then {k} for the note grid"),
+        k if k.is_empty() => say("Open MIDI tools, then Notes").into(),
+        k => told!("Open MIDI tools, then {k} for the note grid", k),
     };
     for (n, (a, label, action)) in [
         (
             Action::Browse,
-            "Import audio, or drop a file here".into(),
+            say("Import audio, or drop a file here").into(),
             None,
         ),
         (
             Action::Record,
-            "Record from your input".to_string(),
+            say("Record from your input").to_string(),
             Some(Action::Record),
         ),
         (midi, notes, Some(midi)),
@@ -1233,7 +1281,8 @@ fn welcome(d: &mut Draw<'_>, v: &View<'_>, cx: f32, cy: f32) {
         d.bezel(x + 18., ry + 6., 52., 20., 3., FAINT, WELL);
         let keys = fit(d, &keys, 11., 48.);
         d.center(x + 44., ry + 16., 11., &keys, TEXT);
-        d.text(x + 84., ry + 16., 12., &label, TEXT);
+        let (label, size) = snug(d, &label, 12., w - 84. - if action.is_some() { 36. } else { 18. });
+        d.text(x + 84., ry + 16., size, &label, TEXT);
     }
 }
 
@@ -1264,7 +1313,7 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     // Names have to give way to the tools in a narrow window.
     let named = w > room::or(1180., 1340.);
     let own = [
-        (Action::Split, "Split", 62., inside),
+        (Action::Split, lang::twice::arm::SPLIT_CLIP, 62., inside),
         (Action::Duplicate, "Duplicate", 92., has),
         (Action::Delete, "Delete", 72., has),
     ];
@@ -1286,13 +1335,13 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     window::button(d, v, x + w - 34., y + 5.);
     at += rows::key_button(d, v, at + 8., cy, h, rx - at - 24.);
     let info = match (range, clip) {
-        (Some((a, b)), _) => format!("Marked  {} to {}", bars(v, a), bars(v, b)),
-        (None, Some(_)) if several > 1 => format!("{several} clips selected"),
-        (None, Some(c)) => format!(
-            "Clip {}  {} to {}",
-            v.clip + 1,
-            bars(v, c.start),
-            bars(v, c.end())
+        (Some((a, b)), _) => told!("Marked  {bars} to {bars2}", bars = bars(v, a), bars2 = bars(v, b)),
+        (None, Some(_)) if several > 1 => told!("{several} clips selected", several),
+        (None, Some(c)) => told!(
+            "Clip {clip}  {bars} to {bars2}",
+            clip = v.clip + 1,
+            bars = bars(v, c.start),
+            bars2 = bars(v, c.end())
         ),
         _ => String::new(),
     };
@@ -1403,8 +1452,8 @@ fn change(sections: &[Section], i: usize) -> String {
         (b.meter, b.under) != (s.meter, s.under)
     });
     match (tempo, meter) {
-        (true, true) => format!("{} BPM  {}", s.bpm, s.signature()),
-        (true, false) => format!("{} BPM", s.bpm),
+        (true, true) => told!("{bpm} BPM  {signature}", bpm = s.bpm, signature = s.signature()),
+        (true, false) => told!("{bpm} BPM", bpm = s.bpm),
         (false, true) => s.signature(),
         _ => String::new(),
     }
@@ -1518,9 +1567,9 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
         d.rect(x, y + 20., 1., 5., 0., FAINT);
         let (m, r) = ((s / 60.) as u64, s % 60.);
         let label = if step < 1. {
-            format!("{m}:{r:05.2}")
+            told!("{m}:{r:05.2}", m, r)
         } else {
-            format!("{m}:{r:02.0}")
+            told!("{m}:{r:02.0}", m, r)
         };
         d.text(x + 5., y + 27., 10., &label, DIM);
     });
@@ -1747,9 +1796,9 @@ fn clip(
             name => name,
         };
         let name = if c.off {
-            format!("{own} (deactivated)")
+            told!("{name} (deactivated)", name = known(own))
         } else if c.silent {
-            format!("{own} (muted)")
+            told!("{name} (muted)", name = known(own))
         } else {
             own.to_string()
         };
@@ -1786,9 +1835,9 @@ fn clip(
         let name = fit(d, &name, size, max - sign - keep);
         d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
         let mut used = d.measure(&name, size) + sign + 12.;
-        if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {
-            d.right(vr - 8., mid, 10., tag, ink_on(cap));
-            used += d.measure(tag, 10.) + 8.;
+        if !tag.is_empty() && used + d.measure(lang::own(tag), 10.) + 4. < max {
+            d.right(vr - 8., mid, 10., lang::own(tag), ink_on(cap));
+            used += d.measure(lang::own(tag), 10.) + 8.;
         }
         // Behind the name, or in a line of its own over the wave.
         let ink = mix(cap, ink_on(cap), 0.7);
@@ -1934,7 +1983,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 116.) {
         let mut label = t.lane.name.clone();
         if let Some(range) = device::range(v, w).filter(|_| v.tab == Tab::Devices) {
-            label = format!("{range}, {label}");
+            label = told!("{range}, {label}", range, label);
         }
         let name = fit(d, &label, 11., (w - end - 76.).min(320.));
         let x = w - 42. - d.measure(&name, 11.);
@@ -1990,10 +2039,18 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     for (i, page) in v.pages.iter().enumerate() {
         all.push((Tab::Tools(i), short(Tab::Tools(i)), page));
     }
+    // Words of another language may need the room of the keys.
+    let long = |all: &[(Tab, String, &str)]| {
+        let one = |(_, k, l): &(Tab, String, &str)| d.measure(own(k), 9.) + 17. + d.measure(known(l), 11.);
+        all.iter().map(one).sum::<f32>() > w - 166.
+    };
+    if lang::now().is_some() && long(&all) {
+        all.iter_mut().for_each(|a| a.1.clear());
+    }
     // Key, gap and label.
     let widths: Vec<f32> = all
         .iter()
-        .map(|(_, k, l)| d.measure(k, 9.) + 6. + d.measure(l, 11.))
+        .map(|(_, k, l)| d.measure(k, 9.) + 6. + d.measure(known(l), 11.))
         .collect();
     let count = all.len() as f32;
     let gaps = count * 3. + 14.;
@@ -2002,13 +2059,19 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     let sum = widths.iter().sum::<f32>();
     let pad = ((room - sum) / count).clamp(8., 24.);
     let scale = (room / (sum + pad * count)).min(1.);
+    // Of long words in another language the longest give way first.
+    let most = match lang::now().is_some() && scale < 1. {
+        true => even(widths.iter().map(|w| w + pad), room),
+        false => f32::MAX,
+    };
     let mut x = 12.;
     for (n, ((tab, key, label), natural)) in all.iter().zip(widths).enumerate() {
         if n == 3 {
             d.rect(x + 5., y + 9., 1., 14., 0., EDGE);
             x += 14.;
         }
-        let (tab, tw) = (*tab, (natural + pad) * scale);
+        let tw = if most < f32::MAX { (natural + pad).min(most) } else { (natural + pad) * scale };
+        let tab = *tab;
         let (on, hot) = (v.tab == tab, heat(v, Action::Tab(tab)));
         let (high, mid) = (room::or(28., 34.), y + room::or(17., 20.));
         if on {
@@ -2020,7 +2083,7 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
             d.rect(x, y + 5., tw, 23., 4., TAB_HOVER);
         }
         let kw = d.measure(key, 9.) + 6.;
-        let label = fit(d, label, 11., tw - kw - 7.);
+        let label = fit(d, known(label), 11., tw - kw - 7.);
         let at = x + (tw - kw - d.measure(&label, 11.)) / 2.;
         let lit = on || hot > 0.;
         d.text(at, mid, 9., key, if lit { MID } else { DIM });
@@ -2031,14 +2094,15 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     x
 }
 /// Titled group panel of a tool page.
-fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
+fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: impl Show) {
+    let title = &title.said();
     d.bezel(x, y, w, h, 5., EDGE, PANEL);
     let least = SIZES[SIZES.len() - 1];
     let long = d.measure_bold(title, least) > w - 20.;
     match title.rsplit_once(' ').filter(|_| long) {
         Some((a, b)) => {
             for (part, down) in [(a, 9.), (b, 20.)] {
-                let part = fit_bold(d, part, least, w - 20.);
+                let part = fit_bold(d, own(part), least, w - 20.);
                 d.bold(x + 10., y + down, least, &part, TEXT);
             }
         }
@@ -2084,7 +2148,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         } else {
             "Select another track or clip to change what this page offers."
         };
-        empty(d, w, y, h, &format!("{name} has no controls here"), body);
+        empty(d, w, y, h, &told!("{name} has no controls here", name = known(name)), body);
         return;
     }
     if page == 0 && v.tools[0].group == "Display system" {
@@ -2231,6 +2295,16 @@ pub const SETTINGS: f32 = 84.;
 /// pages that ask for more than the usual height get half of it.
 const LENT: f32 = 45.;
 #[allow(clippy::too_many_arguments)]
+/// The label and the value of a control in shorter words, and the size at which
+/// both have room.
+fn shorter(d: &Draw<'_>, t: &Tool, room: f32) -> Option<(String, String, f32)> {
+    lang::now()?;
+    let short = |text: &str| lang::shorter(text).unwrap_or(text).to_string();
+    let (label, value) = (short(&t.label.said()), short(&t.value));
+    let wide = |s: f32| d.measure(own(&label), s) + d.measure(own(&value), s);
+    let size = SIZES.into_iter().find(|s| !value.is_empty() && wide(*s) <= room)?;
+    Some((label, value, size))
+}
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
     let a = Action::Tool(i);
     if v.focus == Some(i) {
@@ -2251,22 +2325,28 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
     let gap = 8.;
     let ink = if t.active { HOT } else { MID };
     // Half the name of a key helps nobody. It gives way to the label.
-    let keys = ["Ctrl ", "Alt ", "Shift "];
-    let key = keys.iter().any(|k| t.value.starts_with(k));
+    let keys = ["Ctrl+", "Alt+", "Shift+"].map(|k| say(k).trim_end_matches('+'));
+    let key = keys.iter().any(|k| t.value.strip_prefix(k).is_some_and(|rest| rest.starts_with(' ')));
     let both = |d: &Draw<'_>, size: f32| {
         let used = d.measure(&t.value, size);
         d.measure(&t.label, size) + if used > 0. { used + gap } else { 0. }
     };
     let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
+    // "On" says nothing by itself, and the colour of a switch says as much.
+    let switch = lang::now().is_some() && [say("On"), say("Off")].contains(&&*t.value);
+    // Two lines need more height where letters have signs above them.
+    let signs = lang::now().is_some() && !(t.label.said().is_ascii() && t.value.is_ascii());
+    let least = if signs { 22. } else { 20. };
     if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
         d.text(left, cy, size, &t.label, TEXT);
         d.right(left + inner, cy, size, &t.value, ink);
-    } else if !key && h >= 20. {
+    } else if !key && h >= least {
         // One below the other, and a long one in two lines where they fit.
         let least = SIZES[SIZES.len() - 1];
         let mut lines = vec![];
-        for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
-            let long = d.measure(text, least) > inner;
+        let label = t.label.said();
+        for (text, ink) in [(&*label, TEXT), (&*t.value, ink)] {
+            let long = d.measure(own(text), least) > inner;
             match text.rsplit_once(' ').filter(|_| long && h >= 34.) {
                 Some((a, b)) => lines.extend([(a, ink), (b, ink)]),
                 None => lines.push((text, ink)),
@@ -2278,11 +2358,16 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         let step = (h * 0.46).min(14.).min((h - 2.) / lines.len() as f32);
         let mut at = cy - step * (lines.len() as f32 - 1.) / 2.;
         for (text, ink) in lines {
-            let (text, size) = snug(d, text, 10f32.min(step - 1.).max(least), inner);
+            let (text, size) = snug(d, own(text), 10f32.min(step - 1.).max(least), inner);
             d.text(left, at, size, &text, ink);
             at += step;
         }
+    } else if let Some((label, value, size)) = shorter(d, t, inner - gap).filter(|_| !key) {
+        // Longer words have a shorter wording for where there is so little room.
+        d.text(left, cy, size, &label, TEXT);
+        d.right(left + inner, cy, size, &value, ink);
     } else if !key
+        && !switch
         && t.value.starts_with(char::is_alphabetic)
         && d.measure(&t.value, SIZES[SIZES.len() - 1]) <= inner
     {
@@ -2290,7 +2375,13 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         let (value, size) = snug(d, &t.value, 11., inner);
         d.text(left, cy, size, &value, ink);
     } else {
-        let (label, size) = snug(d, &t.label, 11., inner);
+        // Where a label and its value are both too long, they share the room. A
+        // label that fits alone and leaves no room for more stays whole.
+        let (alone, size) = snug(d, &t.label, 11., inner);
+        let cut = *alone != *t.label.said();
+        let some = inner - d.measure(own(&alone), size) - gap > 24.;
+        let part = if key || !cut && !some { inner } else { share(d, &t.label, &t.value, (9., 9.), inner, gap) };
+        let (label, size) = snug(d, &t.label, 11., part);
         d.text(left, cy, size, &label, TEXT);
         let spare = inner - d.measure(&label, size) - gap;
         if !key && spare > 24. {
@@ -2301,7 +2392,9 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
     modulation::tool_marks(d, v, i, x, y, w, h);
     d.hit(a, x, y, w, h);
 }
-fn empty(d: &mut Draw<'_>, w: f32, y: f32, h: f32, title: &str, body: &str) {
+fn empty(d: &mut Draw<'_>, w: f32, y: f32, h: f32, title: impl Show, body: impl Show) {
+    let title = &title.said();
+    let body = &body.said();
     d.center(w / 2., y + h / 2. - 9., 14., title, TEXT);
     d.center(w / 2., y + h / 2. + 12., 11., body, MID);
 }
@@ -2320,13 +2413,13 @@ fn amount(dev: &Device) -> (f32, String) {
         Fx::Filter => (
             ((a.max(30.) / 30.).ln() / (20000f64 / 30.).ln()) as f32,
             if a >= 1000. {
-                format!("{:.2} kHz", a / 1000.)
+                told!("{number:.2} kHz", number = a / 1000.)
             } else {
-                format!("{a:.0} Hz")
+                told!("{a:.0} Hz", a)
             },
         ),
-        Fx::Drive => ((a / 24.) as f32, format!("{a:.1} dB")),
-        Fx::Delay => (((a - 0.0625) / 1.9375) as f32, format!("{a:.2} beats")),
+        Fx::Drive => ((a / 24.) as f32, told!("{a:.1} dB", a)),
+        Fx::Delay => (((a - 0.0625) / 1.9375) as f32, told!("{a:.2} beats", a)),
         Fx::Dry => (0., String::new()),
     }
 }
@@ -2435,7 +2528,7 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
                 ("1/16", "2"),
                 accent,
             );
-            let fb = format!("{:.0} %", dev.feedback);
+            let fb = told!("{feedback:.0} %", feedback = dev.feedback);
             let f = Action::Feedback(k);
             control(
                 d,
@@ -2450,7 +2543,7 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
                 ("0", "85"),
                 accent,
             );
-            let m = format!("{:.0} %", dev.mix);
+            let m = told!("{mix:.0} %", mix = dev.mix);
             let a = Action::Mix(k);
             control(
                 d,
@@ -2522,7 +2615,7 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
             if g == 0 { ZERO_LINE } else { SCREEN_LINE },
         );
         let label = if g > 0 {
-            format!("+{g}")
+            told!("+{g}", g)
         } else {
             g.to_string()
         };
@@ -2601,7 +2694,7 @@ fn echoes(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, accent
         let xx = d.px(at(k as f32));
         d.rect(xx, t, 1., b - t, 0., LINE_LOW);
         if beats < 5. || k % 2 == 0 {
-            d.center(xx, b + 9., 10., &k.to_string(), DIM);
+            d.center(xx, b + 9., 10., k.to_string(), DIM);
         }
     }
     d.rect(l, b, r - l, 1., 0., ZERO_LINE);
@@ -2710,8 +2803,8 @@ pub fn said(v: &View<'_>, a: Action) -> String {
 fn spoken(v: &View<'_>, a: Action) -> String {
     match a {
         Action::Tool(i) => match v.tools.get(i) {
-            Some(t) if t.value.is_empty() => format!("{}, {}", t.group, t.label),
-            Some(t) => format!("{}, {}: {}", t.group, t.label, t.value),
+            Some(t) if t.value.is_empty() => told!("{group}, {label}", group = t.group, label = t.label),
+            Some(t) => told!("{group}, {label}: {value}", group = t.group, label = t.label, value = t.value),
             None => String::new(),
         },
         Action::Roll(part) => roll::describe(v, part),
@@ -2741,8 +2834,8 @@ fn load(d: &mut Draw<'_>, v: &View<'_>, right: f32, y: f32) -> f32 {
     let Some(r) = v.load else { return right };
     let open = Action::Command(commands::index("go.engine") as u16);
     let label = match r.late {
-        0 => format!("Load {:.0}%", r.now * 100.),
-        n => format!("Load {:.0}%, {n} late", r.now * 100.),
+        0 => told!("Load {now:.0}%", now = r.now * 100.),
+        n => told!("Load {now:.0}%, {n} late", now = r.now * 100., n),
     };
     // Room for three digits, so that nothing beside it moves with the load.
     let room = d.measure(&label, 11.).max(d.measure("Load 100%", 11.));
@@ -2774,8 +2867,8 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     // The way to every action, for the pointer and as a reminder of its key.
     let open = Action::Command(commands::index("help.palette") as u16);
     let label = match key_of(v, open) {
-        k if k.is_empty() => "Commands".into(),
-        k => format!("Commands  {k}"),
+        k if k.is_empty() => say("Commands").into(),
+        k => told!("Commands  {k}", k),
     };
     let bw = d.measure(&label, 11.) + 20.;
     let bx = w - bw - 6.;
@@ -2784,11 +2877,11 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.hit(open, bx, y + 1., bw, FOOT - 1.);
     // What fader moves do, while they are written.
     let (state, color) = match v.auto.mode {
-        _ if v.piano.on => ("Letters play notes, Esc ends".to_string(), HOT),
-        0 => ("48 kHz stereo".to_string(), DIM),
+        _ if v.piano.on => (say("Letters play notes, Esc ends").to_string(), HOT),
+        0 => (say("48 kHz stereo").to_string(), DIM),
         n => {
             let what = if v.auto.writing { "writing" } else { "armed" };
-            (format!("{} {what}", curve::MODES[n]), HOT)
+            (told!("{with} {what}", with = curve::MODES[n], what), HOT)
         }
     };
     d.right(bx - 12., cy, 11., &state, color);
@@ -2811,10 +2904,10 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             if text.is_empty() {
                 text = help.about;
             } else if tool && !help.about.is_empty() {
-                text += &format!("   •   {}", help.about);
+                text += &told!("   •   {about}", about = help.about);
             }
             if !help.keys.is_empty() {
-                text += &format!(" ({})", help.keys);
+                text += &told!(" ({keys})", keys = help.keys);
             }
         }
         text
@@ -2822,7 +2915,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let about = about.filter(|t| !t.is_empty());
     // What was said last has the whole line unless something else is told.
     let room = if about.is_some() { w * 0.45 } else { right - 38. };
-    let status = fit(d, v.status, 11., room);
+    let status = fit(d, own(v.status), 11., room);
     d.text(26., cy, 11., &status, TEXT);
     if let Some(text) = about {
         let text = fit(d, &text, 11., right - 26. - d.measure(&status, 11.) - 30.);

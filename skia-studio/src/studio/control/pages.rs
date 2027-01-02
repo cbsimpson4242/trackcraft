@@ -188,12 +188,12 @@ impl Studio {
         let at = self.control.page.port.min(list.len().saturating_sub(1)) + 1;
         let trouble = self.control.ports.trouble(&id).is_some();
         let state = match (chosen.is_some(), here, trouble) {
-            (false, ..) => "None found".into(),
-            (_, false, _) => "Not here".into(),
-            (_, _, true) => "Busy".into(),
+            (false, ..) => say("None found").into(),
+            (_, false, _) => say("Not here").into(),
+            (_, _, true) => say("Busy").into(),
             _ => format!("{at}/{}", list.len()),
         };
-        let name = if name.is_empty() { "-" } else { &name };
+        let name = if name.is_empty() { "-".into() } else { name };
         all.push(tool(g, "Port", name, here));
         all.push(tool(g, "State", state, here && !trouble));
         all.push(tool(g, "All notes off", self.key_text("midi.panic"), false));
@@ -212,7 +212,7 @@ impl Studio {
         let z = self.control.ports.zones(&id);
         all.push(tool("Channels", "Zones", zone_name(&z), !z.plain()));
         let each = |f: fn(&Zone) -> u8| match (z.lower, z.upper) {
-            (Some(a), Some(b)) => format!("{} / {}", f(&a), f(&b)),
+            (Some(a), Some(b)) => told!("{what} / {with}", what = f(&a), with = f(&b)),
             (Some(a), None) | (None, Some(a)) => f(&a).to_string(),
             _ => "-".into(),
         };
@@ -228,16 +228,16 @@ impl Studio {
         };
         all.push(tool("Channels", "Note bend", bend, false));
         all.push(tool("Channels", "Master bend", each(|z| z.master), false));
-        let profile = setup.profile.as_deref().unwrap_or("None");
+        let profile = setup.profile.clone().unwrap_or(told!("None"));
         all.push(tool("Device", "Profile", profile, setup.profile.is_some()));
         let left =
             self.control.trouble.len() + self.profile_of(&id).map_or(0, |p| p.left_out.len());
         let left = match left {
-            0 => "Read again".into(),
-            n => format!("{n} left out"),
+            0 => say("Read again").into(),
+            n => told!("{n} left out", n),
         };
         all.push(tool("Device", "Reload profiles", left, false));
-        let late = format!("{:+.0} ms", setup.latency);
+        let late = told!("{latency:+.0} ms", latency = setup.latency);
         all.push(tool("Device", "Late by", late, setup.latency != 0.));
         all.push(tool("Device", "Forget port", "Remove", false));
         let files = ["As they say", "Always", "Never"][self.midi.reading % 3];
@@ -258,14 +258,14 @@ impl Studio {
             let own = self.chosen_port().and_then(|p| self.profile_of(&p.0));
             left.extend(own.iter().flat_map(|p| p.left_out.clone()));
             self.status = match left.first() {
-                None => format!("{} controller profiles", self.control.profiles.len()),
-                Some(first) => first.clone(),
+                None => said!("{profiles} controller profiles", profiles = self.control.profiles.len()),
+                Some(first) => first.clone().into(),
             };
             return Ok(());
         }
         if k == 17 {
             self.midi.reading = around(self.midi.reading, d, 3);
-            self.status = "How the channels of the next MIDI file are read".into();
+            self.status = say("How the channels of the next MIDI file are read").into();
             return Ok(());
         }
         if k == 1 || k == 2 {
@@ -276,9 +276,9 @@ impl Studio {
             self.control.page.port = around(at, if k == 1 { d } else { 0 }, n);
             let (id, name, here) = self.chosen_port().context("No MIDI port found")?;
             self.status = match self.control.ports.trouble(&id) {
-                Some(why) => format!("{name}   •   {why}"),
-                None if here => name,
-                None => format!("{name} is not connected"),
+                Some(why) => said!("{name}   •   {why}", name, why = own(why)),
+                None if here => name.into(),
+                None => said!("{name} is not connected", name),
             };
             return Ok(());
         }
@@ -338,17 +338,17 @@ impl Studio {
                 if s.profile.is_some() {
                     s.roles.surface = true;
                 }
-                let profile = s.profile.clone().unwrap_or_else(|| "No profile".into());
-                self.status = format!("{name}   •   {profile}");
+                let profile = s.profile.clone().unwrap_or_else(|| say("No profile").into());
+                self.status = said!("{name}   •   {profile}", name, profile);
             }
             15 => {
                 let s = self.control.ports.setup_mut(&id);
                 s.latency = (s.latency + d as f32).clamp(-ports::LATENCY, ports::LATENCY);
-                self.status = "Notes are sent this much earlier to an instrument there".into();
+                self.status = say("Notes are sent this much earlier to an instrument there").into();
             }
             16 => {
                 self.control.ports.setups.remove(&id);
-                self.status = format!("{name} is no longer used");
+                self.status = said!("{name} is no longer used", name);
             }
             _ => {}
         }
@@ -377,7 +377,7 @@ impl Studio {
         let fits = all.find(|p| p.fits(name)).map(|p| p.name.clone());
         let s = self.control.ports.setup_mut(id);
         if let (None, Some(p)) = (&s.profile, fits) {
-            self.status = format!("{name}   •   {p}");
+            self.status = said!("{name}   •   {p}", name = known(name), p);
             s.profile = Some(p);
         }
     }
@@ -388,7 +388,7 @@ impl Studio {
         let m = chosen.as_ref().and_then(|c| self.mapping(&c.0)).cloned();
         let count = chosen
             .as_ref()
-            .map_or("None yet".into(), |c| format!("{}/{}", c.1 + 1, c.2));
+            .map_or(say("None yet").into(), |c| format!("{}/{}", c.1 + 1, c.2));
         all.push(tool(g, "Mapping", count, false));
         let place = chosen.as_ref().map_or("-", |c| c.0.scope.name());
         all.push(tool(g, "Kept in", place, false));
@@ -397,25 +397,25 @@ impl Studio {
         let control = m.as_ref().map(|m| m.from.signal.name());
         all.push(tool("Control", "Message", or(control), false));
         let port = m.as_ref().map(|m| match m.from.port.as_str() {
-            "" => "Any".into(),
+            "" => say("Any").into(),
             id => self.port_name(id),
         });
         all.push(tool("Control", "Port", or(port), false));
         let channel = m
             .as_ref()
-            .map(|m| m.from.channel.map_or("Any".into(), |c| (c + 1).to_string()));
+            .map(|m| m.from.channel.map_or(say("Any").into(), |c| (c + 1).to_string()));
         all.push(tool("Control", "Channel", or(channel), false));
-        let reading = m.as_ref().map(|m| m.reading.name().to_string());
+        let reading = m.as_ref().map(|m| say(m.reading.name()).to_string());
         all.push(tool("Control", "Kind", or(reading), false));
         let goal = m.as_ref().map(|m| self.goal_name(m));
         all.push(tool("Moves", "Parameter", or(goal), false));
         let follows = m.as_ref().map(|m| {
-            match &m.to {
+            say(match &m.to {
                 Goal::Selected(_) => "Selected track",
                 Goal::Track(..) => "One track",
                 Goal::Bus(..) => "One bus",
                 _ => "-",
-            }
+            })
             .to_string()
         });
         all.push(tool("Moves", "On", or(follows), false));
@@ -424,7 +424,7 @@ impl Studio {
         all.push(tool("Moves", "Highest", end(|m| m.high), false));
         let turned = m.as_ref().is_some_and(|m| m.invert);
         all.push(tool("Moves", "Invert", yes(turned), turned));
-        let takeover = m.as_ref().map(|m| m.takeover.name().to_string());
+        let takeover = m.as_ref().map(|m| say(m.takeover.name()).to_string());
         all.push(tool("Moves", "Takeover", or(takeover), false));
         let target = TARGETS[self.control.page.target % TARGETS.len()].0;
         all.push(tool("New mapping", "Target", target, false));
@@ -438,8 +438,8 @@ impl Studio {
         let first = at / ROWS * ROWS;
         for (i, spot) in spots.iter().enumerate().skip(first).take(ROWS) {
             if let Some(m) = self.mapping(spot) {
-                let label = format!("{} {}", i + 1, m.from.signal.name());
-                all.push(tool("All mappings", &label, self.goal_name(m), i == at));
+                let label = told!("{number} {name}", number = i + 1, name = m.from.signal.name());
+                all.push(tool("All mappings", label, self.goal_name(m), i == at));
             }
         }
     }
@@ -456,7 +456,7 @@ impl Studio {
             Goal::Bus(id, p) => info(Owner::Bus(*id), p),
             _ => None,
         };
-        info.map_or_else(|| format!("{:.0}%", v * 100.), |i| i.scale.show(v))
+        info.map_or_else(|| told!("{number:.0}%", number = v * 100.), |i| i.scale.show(v))
     }
     fn mapping_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
@@ -466,7 +466,7 @@ impl Studio {
             }
             15 if self.control_learning().is_some() => {
                 self.control_cancel_learn();
-                self.status = "Controller learning cancelled".into();
+                self.status = say("Controller learning cancelled").into();
                 return Ok(());
             }
             15 => {
@@ -514,11 +514,11 @@ impl Studio {
                 let all = self.mapping_spots();
                 let same = |s: &Spot| (s.scope, &s.profile) == (moved.scope, &moved.profile);
                 self.control.page.mapping = all.iter().rposition(same).unwrap_or(0);
-                self.status = format!("Kept in: {}", to.name());
+                self.status = said!("Kept in: {to}", to = to.name());
             }
             3 => {
                 self.mapping_remove(&spot)?;
-                self.status = "Mapping removed   •   Ctrl+Z brings back a project's".into();
+                self.status = say("Mapping removed   •   Ctrl+Z brings back a project's").into();
             }
             4 => {
                 let name = self.goal_name(&m);
@@ -549,7 +549,7 @@ impl Studio {
             }
             8 => {
                 let name = self.goal_name(&m);
-                self.status = format!("{} moves {name}", m.from.signal.name());
+                self.status = said!("{signal} moves {name}", signal = m.from.signal.name(), name);
             }
             9 => {
                 let track = self.now.track;
@@ -559,7 +559,7 @@ impl Studio {
                         Goal::Track(id, p.clone())
                     }
                     Goal::Track(_, p) => Goal::Selected(p.clone()),
-                    _ => anyhow::bail!("Only parameters of a track can follow the selection"),
+                    _ => bail!("Only parameters of a track can follow the selection"),
                 };
                 self.mapping_change(&spot, |m| m.to = goal);
             }
@@ -606,21 +606,21 @@ impl Studio {
         let g = "Track MIDI";
         let port = |id: &str| self.port_name(id);
         let from = match (&m.input.port, m.input.off) {
-            (_, true) => "Nothing".into(),
-            (None, _) => "All inputs".into(),
+            (_, true) => say("Nothing").into(),
+            (None, _) => say("All inputs").into(),
             (Some(id), _) => port(id),
         };
         all.push(tool(g, "Notes from", from, m.input != none.input));
         let channel = m
             .input
             .channel
-            .map_or("All".into(), |c| (c + 1).to_string());
+            .map_or(say("All").into(), |c| (c + 1).to_string());
         all.push(tool(g, "From channel", channel, m.input.channel.is_some()));
         all.push(tool(g, "All notes off", self.key_text("midi.panic"), false));
         let o = m.output.as_ref();
         let or = |s: Option<String>| s.unwrap_or_else(|| "-".into());
         let s = "Send notes to";
-        let to = o.map_or("Built-in".into(), |o| port(&o.port));
+        let to = o.map_or(say("Built-in").into(), |o| port(&o.port));
         all.push(tool(s, "Port", to, o.is_some()));
         all.push(tool(
             s,
@@ -629,8 +629,8 @@ impl Studio {
             false,
         ));
         let spread = o.map(|o| match o.members {
-            0 => "One channel".into(),
-            n => format!("MPE {n}"),
+            0 => say("One channel").into(),
+            n => told!("MPE {n}", n),
         });
         all.push(tool(
             s,
@@ -644,7 +644,7 @@ impl Studio {
             or(o.map(|o| o.bend.to_string())),
             false,
         ));
-        let program = o.map(|o| o.program.map_or("Off".into(), |p| (p + 1).to_string()));
+        let program = o.map(|o| o.program.map_or(say("Off").into(), |p| (p + 1).to_string()));
         let s = "Its sound";
         all.push(tool(
             s,
@@ -652,7 +652,7 @@ impl Studio {
             or(program),
             o.is_some_and(|o| o.program.is_some()),
         ));
-        let bank = o.map(|o| o.bank.map_or("Off".into(), |b| b.to_string()));
+        let bank = o.map(|o| o.bank.map_or(say("Off").into(), |b| b.to_string()));
         all.push(tool(
             s,
             "Bank",
@@ -663,15 +663,15 @@ impl Studio {
             o.controls
                 .get(self.control.page.cc.min(o.controls.len().max(1) - 1))
         });
-        let number = o.map(|_| cc.map_or("None".into(), |c| format!("CC {}", c.0)));
+        let number = o.map(|_| cc.map_or(say("None").into(), |c| told!("CC {what}", what = c.0)));
         all.push(tool(s, "Controller", or(number), cc.is_some()));
         all.push(tool(s, "Its value", or(cc.map(|c| c.1.to_string())), false));
         all.push(tool(s, "Add or remove", "Controller", false));
         let s = "Audio return";
         let input = o.map(|o| match o.audio {
-            None => "Off".into(),
-            Some(0) => "Stereo".to_string(),
-            Some(n) => format!("Input {n}"),
+            None => say("Off").into(),
+            Some(0) => say("Stereo").to_string(),
+            Some(n) => told!("Input {n}", n),
         });
         let on = o.is_some_and(|o| o.audio.is_some());
         all.push(tool(s, "Input", or(input), on));
@@ -686,13 +686,13 @@ impl Studio {
         ));
         let late = o.map(|o| {
             let setup = self.control.ports.setups.get(&o.port);
-            format!("{:+.0} ms", setup.map_or(0., |s| s.latency))
+            told!("{amount:+.0} ms", amount = setup.map_or(0., |s| s.latency))
         });
         all.push(tool(s, "Late by", or(late), false));
     }
     fn track_change(
         &mut self,
-        status: &str,
+        status: impl Show,
         edit: impl FnOnce(&mut session::control::Midi) -> Result<()>,
     ) -> Result<()> {
         let track = self.now.track;
@@ -721,14 +721,15 @@ impl Studio {
             self.rebuild()?;
             self.control_connect()?;
         }
+        let status = status.show();
         if !status.is_empty() {
-            self.status = status.into();
+            self.status = status.into_owned().into();
         }
         Ok(())
     }
     fn output_change(
         &mut self,
-        status: &str,
+        status: impl Show,
         edit: impl FnOnce(&mut Output) -> Result<()>,
     ) -> Result<()> {
         self.track_change(status, |m| {
@@ -774,8 +775,8 @@ impl Studio {
                     self.instrument_port(p);
                 }
                 let status = match &port {
-                    Some(p) => format!("Notes go to {}", self.port_name(p)),
-                    None => "The track plays its own instrument again".into(),
+                    Some(p) => told!("Notes go to {port_name}", port_name = self.port_name(p)),
+                    None => say("The track plays its own instrument again").into(),
                 };
                 let old = now.filter(|old| port.as_ref() != Some(old));
                 self.track_change(&status, |m| {
@@ -863,7 +864,7 @@ impl Studio {
                     Ok(())
                 })?;
                 self.control.page.cc = place;
-                self.status = "Controllers can be automated and learned like any parameter".into();
+                self.status = say("Controllers can be automated and learned like any parameter").into();
                 Ok(())
             }
             13 => self.output_change("", |o| {
@@ -902,7 +903,7 @@ impl Studio {
     /// Hear the instrument, without recording it.
     fn listen_return(&mut self) -> Result<()> {
         if self.control.listen.take().is_some() {
-            self.status = "No longer listening to the input".into();
+            self.status = say("No longer listening to the input").into();
             return Ok(());
         }
         ensure!(!self.recording(), commands::TAKING);
@@ -921,7 +922,7 @@ impl Studio {
         let thru = audio::takes::thru::Thru::through(&rig, &mut line, &s, vec![voice])?;
         thru.gate(0, true);
         self.control.listen = Some((line, thru));
-        self.status = "Listening to the input   •   It plays beside the mix".into();
+        self.status = say("Listening to the input   •   It plays beside the mix").into();
         Ok(())
     }
     /// Record the instrument while the song plays, on a track of its own.
@@ -931,7 +932,7 @@ impl Studio {
         }
         let (_, only) = self.return_config()?;
         let name = &self.now.session.tracks[self.now.track].lane.name;
-        let name = format!("{name} audio").chars().take(80).collect();
+        let name = told!("{name} audio", name).chars().take(80).collect();
         self.control.listen = None;
         self.record_new(
             name,
@@ -940,7 +941,7 @@ impl Studio {
                 None => session::takes::Input::Pair(0),
             },
         )?;
-        self.status = "Recording the instrument   •   R or Space to finish".into();
+        self.status = say("Recording the instrument   •   R or Space to finish").into();
         Ok(())
     }
 

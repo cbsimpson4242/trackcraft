@@ -267,7 +267,7 @@ impl External {
         })
         .map_err(|e| {
             if e.to_string().contains("not found") {
-                anyhow::anyhow!(
+                anyhow!(
                     "FFmpeg is needed for this format and is not installed. \
                      WAV, AIFF and FLAC work without it"
                 )

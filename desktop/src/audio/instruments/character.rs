@@ -12,7 +12,7 @@ pub const CLEAN: usize = 0;
 pub const SOFT: usize = 1;
 const GRITTY: usize = 3;
 /// What closes a cycle where it begins again.
-pub const SEAMS: &[&str] = &["Crossfade", "Short fade", "Open", "Bell"];
+pub const SEAMS: &[&str] = &["Crossfade", "Short fade", crate::lang::twice::IS_OPEN, "Bell"];
 
 /// The filter for reading at a speed. A soft one leaves out the upper half of
 /// what a clean one lets through.

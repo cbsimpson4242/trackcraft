@@ -168,7 +168,7 @@ pub fn mark_text(p: &Patch, m: Mark) -> String {
     match m {
         Mark::Text(i) => p.remarks.get(i).map_or(String::new(), |r| {
             let start: String = r.text.replace('\n', " ").chars().take(40).collect();
-            format!("Text: {start}")
+            told!("Text: {start}", start)
         }),
         Mark::Frame(i) => p.regions.get(i).map_or(String::new(), |f| {
             let title = if f.title.is_empty() {
@@ -176,7 +176,7 @@ pub fn mark_text(p: &Patch, m: Mark) -> String {
             } else {
                 &f.title
             };
-            format!("Frame: {title}, {} modules", held(p, f).0.len())
+            told!("Frame: {title}, {held} modules", title = own(title), held = held(p, f).0.len())
         }),
     }
 }
@@ -346,8 +346,8 @@ impl Canvas {
         }
         all.sort_by_key(|k| -rank(*k));
         let row = |k: Kind| Row {
-            label: k.name().into(),
-            side: k.family().name().into(),
+            label: say(k.name()).into(),
+            side: say(k.family().name()).into(),
             pick: Pick::Kind(k),
         };
         all.into_iter().map(row).collect()
@@ -383,7 +383,7 @@ impl Canvas {
         settle(&mut next);
         let ends = |id| next.node(id).and_then(|n| Some((n.at?, shape(n.kind))));
         let (Some((a, s)), Some((b, _))) = (ends(c.from), ends(c.to)) else {
-            anyhow::bail!("The cable is gone");
+            bail!("The cable is gone");
         };
         let mine = shape(kind);
         let wide = (s.w / GRID) as i32;
@@ -422,8 +422,8 @@ impl Canvas {
 
     pub(super) fn ask_text(&mut self, p: &Patch, i: Option<usize>) {
         let row = Row {
-            label: "Keep this text".into(),
-            side: "Shift+Enter: new line".into(),
+            label: say("Keep this text").into(),
+            side: say("Shift+Enter: new line").into(),
             pick: Pick::Rename,
         };
         let at = match self.pointer.filter(|(x, y)| self.area.has(*x, *y)) {
@@ -444,7 +444,7 @@ impl Canvas {
     }
     pub(super) fn ask_title(&mut self, p: &Patch, i: usize) {
         let row = Row {
-            label: "Use this title".into(),
+            label: say("Use this title").into(),
             side: String::new(),
             pick: Pick::Rename,
         };
@@ -552,9 +552,9 @@ impl Canvas {
             Mark::Frame(i) => frame_area(&p.regions[i]),
         };
         self.show_area(a);
-        Ok(Outcome::Say(format!(
-            "{} • Enter edits, Ctrl+arrows move, Del removes",
-            mark_text(p, all[next])
+        Ok(Outcome::Say(told!(
+            "{mark_text} • Enter edits, Ctrl+arrows move, Del removes",
+            mark_text = mark_text(p, all[next])
         )))
     }
     /// What a key does to the text or frame that has the focus. None if it is
@@ -596,7 +596,7 @@ impl Canvas {
                 let (nodes, _) = held(p, &p.regions[i]);
                 self.chosen = nodes.iter().map(|k| p.nodes[*k].id).collect();
                 (self.mark, self.focus) = (None, self.chosen.first().copied());
-                return Ok(Some(Outcome::Say(format!("{} chosen", self.chosen.len()))));
+                return Ok(Some(Outcome::Say(told!("{chosen} chosen", chosen = self.chosen.len()))));
             }
             (Key::Delete, _) => {
                 match mark {
@@ -714,7 +714,7 @@ impl Canvas {
                 self.at = At::Param((from + 1 + k * POINT + 1) as u8);
                 edit("Point added", next)
             }
-            None => Outcome::Say(format!("A curve has up to {POINTS} points")),
+            None => Outcome::Say(told!("A curve has up to {POINTS} points", POINTS)),
         }
     }
     pub(super) fn drop_point(&mut self, p: &Patch, id: u16, k: u8) -> Outcome {
@@ -726,7 +726,7 @@ impl Canvas {
             self.at = At::Body;
             edit("Point removed", next)
         } else {
-            Outcome::Say("Both ends of a curve stay".into())
+            Outcome::Say(say("Both ends of a curve stay").into())
         }
     }
 }
@@ -770,8 +770,8 @@ impl Studio {
             None => {
                 ensure!(
                     all.len() < MAX_DEVICES,
-                    "A track holds up to {MAX_DEVICES} effects"
-                );
+                    "A track holds up to {MAX_DEVICES} effects",
+                    MAX_DEVICES);
                 self.midi_fx("Note patch added", |c| {
                     c.0.push(Device::new(notefx::Kind::Patch))
                 })?;
@@ -779,10 +779,10 @@ impl Studio {
             }
         }
         self.status = match self.patch_home() {
-            Home::Track => "The track's own patch".into(),
-            Home::Notes(k) => format!(
-                "Note patch, effect {} of the track • its notes go on to the instrument",
-                k + 1
+            Home::Track => say("The track's own patch").into(),
+            Home::Notes(k) => said!(
+                "Note patch, effect {number} of the track • its notes go on to the instrument",
+                number = k + 1
             ),
         };
         Ok(())

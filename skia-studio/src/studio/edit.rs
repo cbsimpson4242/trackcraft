@@ -61,7 +61,7 @@ impl Studio {
             Ok(())
         })?;
         let side = if rising { "in" } else { "out" };
-        self.status = format!("Fade {side}: {}   •   Ctrl+Z to undo", shape.name());
+        self.status = said!("Fade {side}: {shape}   •   Ctrl+Z to undo", side, shape = shape.name());
         Ok(())
     }
     /// A failed operation cannot leave a half-edited arrangement in memory.
@@ -98,7 +98,7 @@ impl Studio {
         let base = std::mem::replace(&mut self.now, draft);
         self.commit(base);
         self.rebuild()?;
-        self.status = "Updated • Ctrl+Z to undo".into();
+        self.status = say("Updated • Ctrl+Z to undo").into();
         Ok(())
     }
     pub(super) fn change(
@@ -128,13 +128,13 @@ impl Studio {
         let l = &t.lane;
         let c = &l.clips[self.now.clip];
         let ms = |rising| match fade_len(c, rising) {
-            0 => "Off".into(),
-            n => format!("{} ms", (n as f64 * 1000. / RATE as f64).round()),
+            0 => say("Off").into(),
+            n => told!("{what} ms", what = (n as f64 * 1000. / RATE as f64).round()),
         };
         let reversed = c.stretch().is_some_and(|w| w.reversed());
         vec![
             tool("Edit", "Split all", "At cursor", false),
-            tool("Edit", "Duplicate", "Ctrl D", false),
+            tool("Edit", "Duplicate", keymap::with_ctrl('D'), false),
             tool("Edit", "Slip source", "±10ms", false),
             tool(
                 "Edit",
@@ -281,7 +281,7 @@ impl Studio {
                     let pan = (c.level.pan * 100.).round() + d as f32 * 5.;
                     c.level.pan = (pan / 100.).clamp(-1., 1.);
                 }
-                _ => anyhow::bail!("Unknown clip operation"),
+                _ => bail!("Unknown clip operation"),
             }
             Ok(())
         })

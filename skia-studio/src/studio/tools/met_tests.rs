@@ -148,7 +148,7 @@ fn what_cannot_be_joined_says_why_and_stays() -> Result<()> {
             }
             a.key_up(None)
         })?;
-        Ok(if why.is_empty() { a.status.clone() } else { why })
+        Ok(if why.is_empty() { a.status.to_string() } else { why })
     };
     // Operators first have to be written out.
     for k in ["G", "Shift+G"] {
@@ -430,7 +430,7 @@ fn a_curve_cannot_have_what_is_stretched_ahead() -> Result<()> {
     nothing(&mut a, "learn", |a| {
         for id in ["stretch.mode-mix", "stretch.keep", "events.mode-next", "events.formant-up", "events.pitch-up"] {
             let e = a.perform(commands::index(id)).map_err(|e| e.to_string());
-            let why = e.err().unwrap_or_else(|| a.status.clone());
+            let why = e.err().unwrap_or_else(|| a.status.to_string());
             assert!(why.contains("before it plays"), "{id}: {why}");
         }
         Ok(())

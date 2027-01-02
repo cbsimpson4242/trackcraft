@@ -189,7 +189,7 @@ const TONE: &[Param] = &[
         ],
         0,
     ),
-    choice("clips", "Clips", &["Softly", "Hard", "One side"], 0),
+    choice("clips", crate::lang::twice::WAVE_CLIPS, &["Softly", "Hard", "One side"], 0),
     percent("warmth", "Warmth", 30.),
     choice("peaks", "Peaks from", &["Low-pass", "Band-pass"], 0),
     amount("bright", "Bright", 0.),

@@ -74,7 +74,7 @@ fn cycle<T: Copy + PartialEq>(list: &[T], now: T, d: i32) -> T {
     list[(i + d).rem_euclid(list.len() as i32) as usize]
 }
 fn khz(rate: u32) -> String {
-    format!("{} kHz", f64::from(rate) / 1000.)
+    told!("{what} kHz", what = f64::from(rate) / 1000.)
 }
 impl Settings {
     fn preset(&self) -> Option<usize> {
@@ -133,16 +133,17 @@ impl Settings {
         if self.rate() != self.rate {
             let only = self.format.rates().iter().map(|r| khz(*r));
             let only: Vec<_> = only.collect();
-            text += &format!(
-                " • {name} holds {} only, not {}",
-                only.join(" or "),
-                khz(self.rate)
+            text += &told!(
+                " • {name} holds {only} only, not {khz}",
+                name,
+                only = only.join(" or "),
+                khz = khz(self.rate)
             );
         }
         if !self.format.lossy() && self.bits() != self.bits {
             text += &match self.format {
-                Format::Aifc => format!(" • {name} is 32-bit float only, not {}-bit", self.bits),
-                _ => format!(" • {name} has no {}-bit float", self.bits),
+                Format::Aifc => told!(" • {name} is 32-bit float only, not {bits}-bit", name, bits = self.bits),
+                _ => told!(" • {name} has no {bits}-bit float", name, bits = self.bits),
             };
         }
         text
@@ -240,14 +241,14 @@ fn clock(frame: u64) -> String {
 }
 fn clock_at(frame: u64, rate: u32) -> String {
     let tenths = frame * 10 / u64::from(rate);
-    format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
+    lang::decimal(format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10))
 }
 /// Silence has no finite loudness or peak.
 fn level(v: f64, unit: &str) -> String {
     if v.is_finite() {
-        format!("{v:.1} {unit}")
+        told!("{v:.1} {unit}", v, unit = known(unit))
     } else {
-        "Silent".into()
+        say("Silent").into()
     }
 }
 /// What was written, before the figures: a narrow footer cuts the end off.
@@ -255,20 +256,20 @@ fn exported(what: &str, spec: Spec, clipped: u64, name: &str) -> String {
     let over = match clipped {
         0 => String::new(),
         // Floating point and lossy files keep these for a later gain change.
-        n if spec.float() => format!(" • {n} samples over 0 dBFS"),
-        n => format!(" • {n} samples clipped"),
+        n if spec.float() => told!(" • {n} samples over 0 dBFS", n),
+        n => told!(" • {n} samples clipped", n),
     };
-    format!("Exported {what}{spec}{over} • ~/Music/TrackCraft/Skia/{name}")
+    told!("Exported {what}{spec}{over} • ~/Music/TrackCraft/Skia/{name}", what = known(what), spec, over, name = own(name))
 }
 fn summary(r: &Report) -> String {
-    format!(
-        "{} • {} • {:.1} LU range • {:+.1} dB gain • {} clipped • {}",
-        level(r.integrated, "LUFS"),
-        level(r.peak, "dBTP"),
-        r.range,
-        r.gain,
-        r.clipped,
-        clock_at(r.frames, r.rate)
+    told!(
+        "{level} • {level2} • {range:.1} LU range • {gain:+.1} dB gain • {clipped} clipped • {clock_at}",
+        level = level(r.integrated, "LUFS"),
+        level2 = level(r.peak, "dBTP"),
+        range = r.range,
+        gain = r.gain,
+        clipped = r.clipped,
+        clock_at = clock_at(r.frames, r.rate)
     )
 }
 
@@ -290,10 +291,10 @@ impl Studio {
         let s = &m.settings;
         let len = self.now.session.end();
         let progress = m.worker.as_ref().map(|w| w.progress.to_string());
-        let run = |label: &str, work: Work, idle: &str| {
+        let run = |label: &'static str, work: Work, idle: String| {
             let on = m.worker.as_ref().is_some_and(|w| w.work == work);
             let value = progress.clone().filter(|_| on);
-            tool("Export", label, value.unwrap_or(idle.into()), on)
+            tool("Export", label, value.unwrap_or(idle), on)
         };
         let fresh = m.last.as_ref().is_some_and(|l| self.mastering_fresh(l));
         let results = if m.last.is_some() && !fresh {
@@ -301,13 +302,13 @@ impl Studio {
         } else {
             "Results"
         };
-        let result = |label: &str, value: fn(&Report) -> String| {
+        let result = |label: &'static str, value: fn(&Report) -> String| {
             tool(
                 results,
                 label,
                 m.last
                     .as_ref()
-                    .map_or("Analyze".into(), |l| value(&l.report)),
+                    .map_or(told!("Analyze"), |l| value(&l.report)),
                 fresh,
             )
         };
@@ -317,9 +318,9 @@ impl Studio {
         let rings_out = self.export_rings_out();
         let name = s.format.name();
         vec![
-            run("Export master", Work::Master, "Ctrl E"),
-            run("Export stems", Work::Stems, "New folder"),
-            run("Analyze only", Work::Analyze, "No file"),
+            run("Export master", Work::Master, keymap::with_ctrl('E')),
+            run("Export stems", Work::Stems, say("New folder").into()),
+            run("Analyze only", Work::Analyze, say("No file").into()),
             tool(
                 "Export",
                 "Cancel",
@@ -330,7 +331,7 @@ impl Studio {
                 "Format",
                 "Format",
                 if m.missing().is_some() {
-                    format!("{name}, no encoder")
+                    told!("{name}, no encoder", name)
                 } else {
                     name.into()
                 },
@@ -340,7 +341,7 @@ impl Studio {
                 "Format",
                 "Sample rate",
                 if s.format.rates().len() == 1 {
-                    format!("{} only", khz(s.rate()))
+                    told!("{khz} only", khz = khz(s.rate()))
                 } else {
                     khz(s.rate())
                 },
@@ -380,13 +381,13 @@ impl Studio {
             tool(
                 "Loudness",
                 "Target",
-                format!("{} LUFS", s.target),
+                told!("{target} LUFS", target = s.target),
                 s.normalize,
             ),
             tool(
                 "Loudness",
                 "Peak ceiling",
-                format!("{} dBTP", s.ceiling),
+                told!("{ceiling} dBTP", ceiling = s.ceiling),
                 s.normalize,
             ),
             tool(
@@ -412,24 +413,24 @@ impl Studio {
                 "Range",
                 "Effect tail",
                 if rings_out {
-                    format!("{} s", s.tail)
+                    told!("{tail} s", tail = s.tail)
                 } else {
-                    "Song end only".into()
+                    say("Song end only").into()
                 },
                 s.tail > 0 && rings_out,
             ),
             result("Integrated", |r| level(r.integrated, "LUFS")),
             result("True peak", |r| level(r.peak, "dBTP")),
-            result("Loudness range", |r| format!("{:.1} LU", r.range)),
+            result("Loudness range", |r| told!("{range:.1} LU", range = r.range)),
             result("Gain / clipped", |r| {
-                format!("{:+.1} dB / {}", r.gain, r.clipped)
+                told!("{gain:+.1} dB / {clipped}", gain = r.gain, clipped = r.clipped)
             }),
             {
                 let on = m.worker.as_ref().is_some_and(|w| w.work == Work::Types);
                 let value = progress.clone().filter(|_| on);
                 let idle = match typed::files(&self.now.session).len() {
-                    1 => "1 file".into(),
-                    n => format!("{n} files"),
+                    1 => say("1 file").into(),
+                    n => told!("{n} files", n),
                 };
                 tool(TYPES, "One file per type", value.unwrap_or(idle), on)
             },
@@ -456,7 +457,7 @@ impl Studio {
                     .as_ref()
                     .context("No export is running")?;
                 w.progress.cancel();
-                self.status = "Cancelling…".into();
+                self.status = say("Cancelling…").into();
                 return Ok(());
             }
             17..=20 => {
@@ -466,16 +467,16 @@ impl Studio {
                     .as_ref()
                     .context("Choose Analyze only or Export master first")?;
                 let old = !self.mastering_fresh(l);
-                self.status = format!(
-                    "{}{}",
-                    if old { "Outdated • " } else { "" },
-                    summary(&l.report)
+                self.status = said!(
+                    "{what}{summary}",
+                    what = if old { "Outdated • " } else { "" },
+                    summary = summary(&l.report)
                 );
                 return Ok(());
             }
             21 => return self.mastering_start(Work::Types),
             22 => {
-                self.status = self.types_told();
+                self.status = self.types_told().into();
                 return Ok(());
             }
             23.. => return self.export_tool(k - 23, d),
@@ -491,8 +492,9 @@ impl Studio {
                 let rates = s.format.rates();
                 ensure!(
                     rates.len() > 1,
-                    "{name} runs at {} only. Other formats offer more rates",
-                    khz(rates[0])
+                    "{name} runs at {khz} only. Other formats offer more rates",
+                    name,
+                    khz = khz(rates[0])
                 );
                 s.rate = cycle(rates, s.rate(), d);
             }
@@ -560,17 +562,17 @@ impl Studio {
                 );
                 s.tail = (s.tail as i32 + d).clamp(0, 30) as u32;
             }
-            _ => anyhow::bail!("Unknown mastering control"),
+            _ => bail!("Unknown mastering control"),
         }
         if matches!(k, 12..=15) {
             // Choosing a range here is choosing to export it.
             s.which = Which::Chosen;
             let (start, end) = s.range(len)?;
-            self.status = format!("Master range {} to {}", clock(start), clock(end));
+            self.status = said!("Master range {clock} to {clock2}", clock = clock(start), clock2 = clock(end));
         }
         self.mastering.settings = s;
         if matches!(k, 4..=7) {
-            self.status = self.mastering.missing().unwrap_or_else(|| s.describe());
+            self.status = self.mastering.missing().unwrap_or_else(|| s.describe()).into();
         }
         Ok(())
     }
@@ -579,15 +581,17 @@ impl Studio {
     fn types_told(&self) -> String {
         let files = typed::files(&self.now.session).join(", ");
         match typed::uneven(&self.now.session).as_slice() {
-            [] => format!("Files: {files}   •   Together they are the mix"),
+            [] => told!("Files: {files}   •   Together they are the mix", files),
             [(bus, device), more @ ..] => {
                 let more = match more.len() {
                     0 => String::new(),
-                    n => format!(", and {n} more like it"),
+                    n => told!(", and {n} more like it", n),
                 };
-                format!(
-                    "Not exactly the mix: {device} on {bus} works on each type alone{more}   •   Switch it off if that matters"
-                )
+                told!(
+                    "Not exactly the mix: {device} on {bus} works on each type alone{more}   •   Switch it off if that matters",
+                    device,
+                    bus,
+                    more)
             }
         }
     }
@@ -660,8 +664,8 @@ impl Studio {
         };
         ensure!(
             print.is_none() || options.tail <= self.printed_tail(),
-            "The hardware was not heard for so long behind the end   •   {} plays the song again",
-            self.key_text("file.export-live")
+            "The hardware was not heard for so long behind the end   •   {key_text} plays the song again",
+            key_text = self.key_text("file.export-live")
         );
         let session = self.now.session.clone();
         let style = self.phones.style;
@@ -707,7 +711,7 @@ impl Studio {
             range,
             status: String::new(),
         });
-        self.status = String::new();
+        self.status = String::new().into();
         self.mastering_progress();
         Ok(())
     }
@@ -717,19 +721,19 @@ impl Studio {
             return;
         };
         if self.status == w.status {
-            w.status = format!(
-                "{} {} • {}",
-                match w.work {
+            w.status = told!(
+                "{what} {spec} • {progress}",
+                what = match w.work {
                     Work::Master => "Master",
                     Work::Stems => "Stems",
                     Work::Types => "Stem types",
                     Work::Analyze => "Analysis",
                     Work::Click => "Click track",
                 },
-                w.settings.spec(),
-                w.progress
+                spec = w.settings.spec(),
+                progress = w.progress
             );
-            self.status.clone_from(&w.status);
+            self.status = w.status.clone().into();
         }
     }
     /// Find the encoders once each time the page opens, away from the UI.
@@ -745,7 +749,7 @@ impl Studio {
             m.codecs = found.join().ok();
             if m.active {
                 if let Some(why) = m.missing() {
-                    self.status = why;
+                    self.status = why.into();
                 }
             }
         }
@@ -759,9 +763,9 @@ impl Studio {
         let done = w
             .handle
             .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("Mastering worker stopped")));
+            .unwrap_or_else(|_| Err(anyhow!("Mastering worker stopped")));
         if done.is_err() && w.progress.cancelled() {
-            self.status = "Cancelled. No file was written".into();
+            self.status = say("Cancelled. No file was written").into();
             return Ok(());
         }
         let done = done.context(match w.work {
@@ -775,44 +779,44 @@ impl Studio {
         let name = name.unwrap_or_default().to_string_lossy();
         let spec = w.settings.spec();
         self.status = match &done {
-            Done::Report(r) if w.work == Work::Analyze => format!("Analyzed • {}", summary(r)),
-            Done::Report(r) if w.work == Work::Click => exported("click track • ", spec, r.clipped, &name),
+            Done::Report(r) if w.work == Work::Analyze => said!("Analyzed • {summary}", summary = summary(r)),
+            Done::Report(r) if w.work == Work::Click => exported("click track • ", spec, r.clipped, &name).into(),
             Done::Report(r) => {
-                format!("{} • {}", exported("", spec, r.clipped, &name), summary(r))
+                said!("{exported} • {summary}", exported = exported("", spec, r.clipped, &name), summary = summary(r))
             }
             Done::Parts(all) => {
                 let clipped = all.iter().map(|r| r.clipped).sum();
                 let loudest = all.iter().map(|r| r.integrated).fold(f64::MIN, f64::max);
-                format!(
-                    "{} and {} more • Loudest {}",
-                    exported(&format!("{} files • ", all.len()), spec, clipped, &name),
-                    all.len() - 1,
-                    level(loudest, "LUFS")
+                said!(
+                    "{what} and {all} more • Loudest {level}",
+                    what = exported(&told!("{all} files • ", all = all.len()), spec, clipped, &name),
+                    all = all.len() - 1,
+                    level = level(loudest, "LUFS")
                 )
             }
-            Done::Stems(s) => format!(
-                "{} • {} • Loudest {} at {}{}",
-                exported(&format!("{} stems • ", s.files), spec, s.clipped, &name),
-                clock_at(s.frames, s.rate),
-                s.loudest,
-                level(s.peak, "dBTP"),
-                if w.settings.normalize {
+            Done::Stems(s) => said!(
+                "{exported} • {clock_at} • Loudest {loudest} at {level}{what}",
+                exported = exported(&told!("{files} stems • ", files = s.files), spec, s.clipped, &name),
+                clock_at = clock_at(s.frames, s.rate),
+                loudest = s.loudest,
+                level = level(s.peak, "dBTP"),
+                what = if w.settings.normalize {
                     " • Normalize applies to the master only"
                 } else {
                     ""
                 }
             ),
-            Done::Types(s) => format!(
-                "{}{} • {}",
-                match s.adds_up() {
-                    true => "The files add up to the mix • ".to_string(),
-                    false => format!(
-                        "The files are up to {:.0} dBFS away from the mix, as effects on shared buses treat each type alone • ",
-                        s.apart
+            Done::Types(s) => said!(
+                "{what}{exported} • {clock_at}",
+                what = match s.adds_up() {
+                    true => say("The files add up to the mix • ").to_string(),
+                    false => told!(
+                        "The files are up to {apart:.0} dBFS away from the mix, as effects on shared buses treat each type alone • ",
+                        apart = s.apart
                     ),
                 },
-                exported(&format!("{} stem types • ", s.files), spec, s.clipped, &name),
-                clock_at(s.frames, s.rate),
+                exported = exported(&told!("{files} stem types • ", files = s.files), spec, s.clipped, &name),
+                clock_at = clock_at(s.frames, s.rate),
             ),
         };
         // The beats say nothing about the song.

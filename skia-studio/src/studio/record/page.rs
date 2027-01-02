@@ -7,7 +7,7 @@ impl Studio {
     pub fn open_recording(&mut self) -> Result<()> {
         self.action(Action::Tab(Tab::Tools(1)))?;
         self.tape.page = true;
-        self.status = "How takes are recorded   •   F2 returns to Takes".into();
+        self.status = say("How takes are recorded   •   F2 returns to Takes").into();
         Ok(())
     }
     pub fn punch_marked(&mut self) -> Result<()> {
@@ -15,17 +15,17 @@ impl Studio {
         let want = self.arrange.range.or(self.arrange.cycle);
         let (a, b) = want.context("Mark some time on the ruler, or a loop, first")?;
         (self.panel.punch_in, self.panel.punch_out) = (Some(a), Some(b));
-        self.status = format!(
-            "Records from {:.2} to {:.2} s only",
-            a as f64 / RATE as f64,
-            b as f64 / RATE as f64
+        self.status = said!(
+            "Records from {what:.2} to {with:.2} s only",
+            what = a as f64 / RATE as f64,
+            with = b as f64 / RATE as f64
         );
         Ok(())
     }
     pub fn punch_clear(&mut self) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
         (self.panel.punch_in, self.panel.punch_out) = (None, None);
-        self.status = "No punch points. Recording begins at the playhead".into();
+        self.status = say("No punch points. Recording begins at the playhead").into();
         Ok(())
     }
     pub(in crate::studio) fn punch_refusal(&self) -> Option<&'static str> {
@@ -73,7 +73,7 @@ impl Studio {
         all.push(tool(g, "Kind", self.kinds_name(i), kinds));
         if of(Holds::Notes) {
             let c = t.and_then(|t| t.lane.midi.input.channel);
-            let text = c.map_or("All".into(), |c| (c + 1).to_string());
+            let text = c.map_or(say("All").into(), |c| (c + 1).to_string());
             all.push(tool(g, "Channel", text, c.is_some()));
         }
         if !of(Holds::Notes) || of(Holds::Audio) {
@@ -98,9 +98,9 @@ impl Studio {
     pub(in crate::studio) fn recording_tools(&self) -> Vec<Tool> {
         let set = self.recorder();
         let bars = |n: u8| match n {
-            0 => "Off".into(),
-            1 => "1 bar".into(),
-            n => format!("{n} bars"),
+            0 => say("Off").into(),
+            1 => say("1 bar").into(),
+            n => told!("{n} bars", n),
         };
         let left: usize = self.tape.left.iter().map(|l| l.1.lanes.len()).sum();
         let punch = self.panel.punch_in.zip(self.panel.punch_out).is_some();

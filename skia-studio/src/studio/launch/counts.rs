@@ -260,10 +260,10 @@ impl Live {
             return Some(match beats {
                 n if n >= 4 * bar => {
                     let bars = n.div_ceil(bar);
-                    [format!("in {bars} bars"), format!("{bars} bars")]
+                    [told!("in {bars} bars", bars), told!("{bars} bars", bars)]
                 }
-                1 => ["in 1 beat".into(), "1".into()],
-                n => [format!("in {n} beats"), n.to_string()],
+                1 => [say("in 1 beat").into(), "1".into()],
+                n => [told!("in {n} beats", n), n.to_string()],
             });
         }
         let c = match self.taken(track, slot) {
@@ -275,10 +275,10 @@ impl Live {
         };
         Some(match c.of {
             Some(of) => [
-                format!("{} of {of}", c.round),
+                told!("{round} of {of}", round = c.round, of),
                 format!("{}/{of}", c.round),
             ],
-            None => [format!("Round {}", c.round), c.round.to_string()],
+            None => [told!("Round {round}", round = c.round), c.round.to_string()],
         })
     }
     /// The same for a screen reader. What changes with every beat would be
@@ -286,8 +286,8 @@ impl Live {
     pub fn read_out(&self, track: usize, slot: usize) -> Option<String> {
         if let Some((c, _)) = self.taken(track, slot) {
             return Some(match c.of {
-                Some(of) => format!("Records round {} of {of}", c.round),
-                None => format!("Records round {}", c.round),
+                Some(of) => told!("Records round {round} of {of}", round = c.round, of),
+                None => told!("Records round {round}", round = c.round),
             });
         }
         let track = self.seat(track, slot);
@@ -300,8 +300,8 @@ impl Live {
             Now::Playing | Now::Stopping => {
                 let c = self.count(track)?;
                 return Some(match c.of {
-                    Some(of) => format!("Round {} of {of}", c.round),
-                    None => format!("Round {}", c.round),
+                    Some(of) => told!("Round {round} of {of}", round = c.round, of),
+                    None => told!("Round {round}", round = c.round),
                 });
             }
             _ => return None,
@@ -313,8 +313,8 @@ impl Live {
         let at = g.lap.map_or(at, |lap| lap.timeline(at));
         let (bar, beat, _) = session::tempo::at(&g.map, at).spell(at);
         Some(match beat {
-            1 => format!("{word} bar {bar}"),
-            _ => format!("{word} bar {bar}, beat {beat}"),
+            1 => told!("{word} bar {bar}", word, bar),
+            _ => told!("{word} bar {bar}, beat {beat}", word, bar, beat),
         })
     }
     /// The first of these rows that has something to say about a scene.
@@ -329,17 +329,17 @@ impl Live {
     pub fn told_fully(&self, track: usize, slot: usize) -> Option<String> {
         let [text, _] = self.told(track, slot)?;
         Some(match self.state(track, slot) {
-            _ if self.counted_out(track, slot) => format!("round {text}"),
-            Now::Queued => format!("starts {text}"),
-            Now::Armed => format!("records {text}"),
+            _ if self.counted_out(track, slot) => told!("round {text}", text),
+            Now::Queued => told!("starts {text}", text),
+            Now::Armed => told!("records {text}", text),
             Now::Recording => match text.strip_prefix("Round ") {
-                Some(n) => format!("records round {n}"),
-                None => format!("records round {text}"),
+                Some(n) => told!("records round {n}", n = own(n)),
+                None => told!("records round {text}", text),
             },
-            Now::Stopping => format!("ends {text}"),
+            Now::Stopping => told!("ends {text}", text),
             _ => match text.strip_prefix("Round ") {
-                Some(n) => format!("round {n}"),
-                None => format!("round {text}"),
+                Some(n) => told!("round {n}", n = own(n)),
+                None => told!("round {text}", text),
             },
         })
     }

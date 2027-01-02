@@ -351,21 +351,20 @@ impl Studio {
     fn stock_say(&mut self) {
         let s = &self.stock;
         self.status = match s.at {
-            At::Card(0) => "An empty project   •   Enter starts one".into(),
+            At::Card(0) => say("An empty project   •   Enter starts one").into(),
             At::Card(_) => match s.card() {
-                Some(t) if t.sketch.is_none() => format!("{}: {}", t.name, t.trouble),
-                Some(t) if t.about.text.is_empty() => t.path.display().to_string(),
-                Some(t) => t.about.text.clone(),
+                Some(t) if t.sketch.is_none() => said!("{name}: {trouble}", name = t.name, trouble = t.trouble),
+                Some(t) if t.about.text.is_empty() => t.path.display().to_string().into(),
+                Some(t) => t.about.text.clone().into(),
                 None => return,
             },
             At::Usual(k) => match s.usual(k) {
-                Some(t) if t.sketch.is_none() => format!("{}: {}", t.name, t.trouble),
-                Some(_) => "New ones begin like this   •   Enter adds one to the project".into(),
-                None => "New ones are plain. <Use as default for new tracks> on one of yours changes that"
-                    .replace(['<', '>'], "\""),
+                Some(t) if t.sketch.is_none() => said!("{name}: {trouble}", name = t.name, trouble = t.trouble),
+                Some(_) => say("New ones begin like this   •   Enter adds one to the project").into(),
+                None => say("New ones are plain. \"Use as default for new tracks\" on one of yours changes that").into(),
             },
             At::Gone(n) => match s.gone.get(n) {
-                Some(t) => format!("{} was deleted   •   Enter brings it back", t.name),
+                Some(t) => said!("{name} was deleted   •   Enter brings it back", name = t.name),
                 None => return,
             },
         };
@@ -427,7 +426,7 @@ impl Studio {
                 }
                 let back = self.stock.back.take().unwrap_or(Tab::Devices);
                 self.action(Action::Tab(back))?;
-                self.status = format!("{}   •   Space to play", self.title);
+                self.status = said!("{title}   •   Space to play", title = self.title);
                 return Ok(());
             }
             Key::Move(d) => {
@@ -474,7 +473,7 @@ impl Studio {
             Key::Edit => return self.stock_edit(),
             Key::Copy => {
                 let to = shelf::duplicate(&self.stock_file()?)?;
-                self.status = format!("{} was made", stem(&to));
+                self.status = said!("{stem} was made", stem = stem(&to));
                 self.stock_changed(Some(to));
                 return Ok(());
             }
@@ -487,7 +486,7 @@ impl Studio {
                 };
                 let t = at.context("Choose a deleted template first")?;
                 let to = shelf::restore(&t.path)?;
-                self.status = format!("{} is back", stem(&to));
+                self.status = said!("{stem} is back", stem = stem(&to));
                 self.stock_changed(Some(to));
                 return Ok(());
             }
@@ -496,10 +495,10 @@ impl Studio {
                 ensure!(n > 0, "No template was deleted");
                 self.ask(Ask {
                     matter: Matter::EmptyTrash,
-                    title: format!("Delete {} for good?", arrange::count(n, "template")),
+                    title: told!("Delete {what} for good?", what = arrange::count(n, "template")),
                     lines: vec![
-                        "Their files are removed from the trash folder of the templates.".into(),
-                        "This cannot be undone.".into(),
+                        say("Their files are removed from the trash folder of the templates.").into(),
+                        say("This cannot be undone.").into(),
                     ],
                     choices: vec!["Delete for good", "Cancel"],
                     at: 1,
@@ -556,7 +555,7 @@ impl Studio {
                 400,
             ),
         ];
-        let title = format!("About {}", t.name);
+        let title = told!("About {name}", name = t.name);
         self.dialog(Dialog::new(
             Purpose::About(t.path.clone()),
             &title,
@@ -584,7 +583,7 @@ impl Studio {
         };
         about.write(&to)?;
         self.template_follow(&was, Some(&name));
-        self.status = format!("{name} saved");
+        self.status = said!("{name} saved", name);
         self.stock_changed(Some(to));
         Ok(true)
     }
@@ -605,13 +604,13 @@ impl Studio {
             At::Card(0) => None,
             _ => {
                 let t = self.stock.card().context("Choose a template first")?;
-                ensure!(t.sketch.is_some(), "{} cannot be opened", t.name);
+                ensure!(t.sketch.is_some(), "{name} cannot be opened", name = t.name);
                 Some(t.name.clone())
             }
         };
         self.status = match &own {
-            Some(n) => format!("New projects start from {n}"),
-            None => "New projects start empty".into(),
+            Some(n) => said!("New projects start from {n}", n),
+            None => say("New projects start empty").into(),
         };
         self.shelf.settings.template = own;
         self.keep_settings();
@@ -620,12 +619,12 @@ impl Studio {
     fn stock_discard(&mut self) -> Result<()> {
         if let At::Usual(k) = self.stock.at {
             ensure!(self.stock.usual(k).is_some(), "New ones are plain already");
-            let what = Kind::ALL[k].name().to_lowercase();
+            let what = lang::lower(Kind::ALL[k].name());
             self.ask(Ask {
                 matter: Matter::Plain(k),
-                title: format!("Let every new {what} be plain?"),
+                title: told!("Let every new {what} be plain?", what),
                 lines: vec![
-                    "The default goes to the trash on this page, and can be brought back.".into(),
+                    say("The default goes to the trash on this page, and can be brought back.").into(),
                 ],
                 choices: vec!["Make them plain", "Cancel"],
                 at: 0,
@@ -633,12 +632,12 @@ impl Studio {
             return Ok(());
         }
         let t = self.stock.card().context("Choose a template first")?;
-        let mut lines = vec!["It goes to the trash on this page, and can be brought back.".into()];
+        let mut lines = vec![say("It goes to the trash on this page, and can be brought back.").into()];
         if self.shelf.settings.template.as_ref() == Some(&t.name) {
-            lines.push("New projects start from it now. They will be empty again.".into());
+            lines.push(say("New projects start from it now. They will be empty again.").into());
         }
         let ask = Ask {
-            title: format!("Delete {}?", t.name),
+            title: told!("Delete {name}?", name = t.name),
             matter: Matter::Discard(t.path.clone()),
             lines,
             choices: vec!["Delete", "Cancel"],
@@ -649,34 +648,34 @@ impl Studio {
     }
     pub(super) fn discard_answer(&mut self, path: &Path, n: usize) -> Result<()> {
         if n != 0 {
-            self.status = "Cancelled".into();
+            self.status = say("Cancelled").into();
             return Ok(());
         }
         shelf::discard(path)?;
         let name = stem(path);
         self.template_follow(&name, None);
-        self.status = format!("{name} is in the trash");
+        self.status = said!("{name} is in the trash", name);
         self.stock_changed(None);
         Ok(())
     }
     pub(super) fn plain_answer(&mut self, k: usize, n: usize) -> Result<()> {
         let kind = *Kind::ALL.get(k).context("Choose a kind first")?;
         if n != 0 {
-            self.status = "Cancelled".into();
+            self.status = say("Cancelled").into();
             return Ok(());
         }
         shelf::discard_usual(&self.place("Templates")?, kind)?;
-        self.status = format!("Every new {} is plain now", kind.name().to_lowercase());
+        self.status = said!("Every new {kind} is plain now", kind = lang::lower(kind.name()));
         self.stock_changed(None);
         Ok(())
     }
     pub(super) fn trash_answer(&mut self, n: usize) -> Result<()> {
         if n != 0 {
-            self.status = "Cancelled".into();
+            self.status = say("Cancelled").into();
             return Ok(());
         }
         let n = shelf::empty(&self.place("Templates")?)?;
-        self.status = format!("{} deleted for good", arrange::count(n, "template"));
+        self.status = said!("{what} deleted for good", what = arrange::count(n, "template"));
         self.stock_changed(None);
         Ok(())
     }
@@ -711,7 +710,7 @@ impl Studio {
         let name = plain(f.said(0));
         let path = self.place("Templates")?.join(format!("{name}.tcs"));
         if path.symlink_metadata().is_ok() && !f.sure {
-            f.note = format!("There is a template {name}. Enter again puts this in its place, and the old one in the trash.");
+            f.note = told!("There is a template {name}. Enter again puts this in its place, and the old one in the trash.", name);
             f.sure = true;
             return Ok(false);
         }
@@ -746,7 +745,7 @@ impl Studio {
         }
         s.save(path, false)?;
         about.write(path)?;
-        self.status = format!("Template {} saved", stem(path));
+        self.status = said!("Template {stem} saved", stem = stem(path));
         self.stock_changed(Some(path.into()));
         Ok(())
     }
@@ -756,17 +755,17 @@ impl Studio {
         let (_, path) = all
             .iter()
             .find(|t| t.0 == name)
-            .with_context(|| format!("There is no template {name}"))?;
+            .with_context(|| told!("There is no template {name}", name = own(name)))?;
         self.template_start(&path.clone())
     }
     fn template_start(&mut self, path: &Path) -> Result<()> {
         let mut s = Session::open(path)?;
         let lost = self.replant(&mut s, &About::read(path).ports);
-        self.tab_open(Self::from_session(s, "Untitled".into()))?;
-        self.status = format!("New project from {}", stem(path));
+        self.tab_open(Self::from_session(s, say("Untitled").into()))?;
+        self.status = said!("New project from {stem}", stem = stem(path));
         if !lost.is_empty() {
             let lost = lost.join(", ");
-            self.status += &format!("   •   Not connected, as this machine has no {lost}");
+            self.status += &told!("   •   Not connected, as this machine has no {lost}", lost);
         }
         Ok(())
     }

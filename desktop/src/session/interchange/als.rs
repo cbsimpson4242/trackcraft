@@ -6,6 +6,7 @@
 //!
 //! Sets only name their audio. It is looked for below the folder of the set,
 //! and nowhere else.
+use crate::lang::own;
 use super::{
     super::{elastic, level, *},
     inflate::gunzip,
@@ -160,7 +161,7 @@ fn find(
     match index.get(last).map(Vec::as_slice) {
         Some([one]) => below(one).context(missing),
         Some(_) => bail!("there are several files of this name below the folder of the set"),
-        None => bail!("{missing}"),
+        None => bail!("{missing}", missing),
     }
 }
 
@@ -173,7 +174,7 @@ impl<'a> Read<'a> {
                 "GroupTrack" => Role::Folder { bus: true },
                 "ReturnTrack" => Role::Return,
                 other => {
-                    self.report.lost(format!("A track of the kind {other:?}"));
+                    self.report.lost(told!("A track of the kind {other:?}", other = own(other)));
                     continue;
                 }
             };
@@ -219,7 +220,7 @@ impl<'a> Read<'a> {
                 });
             } else {
                 self.report
-                    .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
+                    .lost(told!("Scenes after the first {what}", what = launcher::MAX_SCENES));
             }
         }
         let locators = set.at("Locators/Locators");
@@ -452,7 +453,7 @@ impl<'a> Read<'a> {
                         self.song.strips[at].slots.push((i, p));
                     } else {
                         self.report
-                            .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
+                            .lost(told!("Scenes after the first {what}", what = launcher::MAX_SCENES));
                     }
                 }
             }
@@ -492,7 +493,7 @@ impl<'a> Read<'a> {
         };
         if !(len > 0. && len.is_finite() && b > a) || !slot && start < 0. {
             self.report
-                .lost(format!("Clip {name:?}, which has no length"));
+                .lost(told!("Clip {name:?}, which has no length", name));
             return Ok(None);
         }
         let mut p = Piece::new(if slot { 0. } else { start }, len, body);
@@ -534,9 +535,10 @@ impl<'a> Read<'a> {
                     continue;
                 }
                 if out.len() >= MAX_NOTES * 4 {
-                    self.report.lost(format!(
-                        "Notes of clip {name:?} after the first {}",
-                        MAX_NOTES * 4
+                    self.report.lost(told!(
+                        "Notes of clip {name:?} after the first {what}",
+                        name = own(name),
+                        what = MAX_NOTES * 4
                     ));
                     return out;
                 }
@@ -564,7 +566,7 @@ impl<'a> Read<'a> {
         let bends = c.at("Notes/PerNoteEventStore/EventLists");
         if bends.is_some_and(|e| e.children().next().is_some()) {
             self.report
-                .lost(format!("Expression curves of notes in {name:?}"));
+                .lost(told!("Expression curves of notes in {name:?}", name = own(name)));
         }
         out.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.key.cmp(&b.key)));
         out
@@ -573,7 +575,7 @@ impl<'a> Read<'a> {
     fn sound(&mut self, c: Element<'a>, name: &str) -> Option<(Sound, bool)> {
         let Some(file) = reference(c.at("SampleRef/FileRef")) else {
             self.report
-                .lost(format!("Clip {name:?}, which names no audio"));
+                .lost(told!("Clip {name:?}, which names no audio", name = own(name)));
             return None;
         };
         let warped = flag(c, "IsWarped").unwrap_or(false);
@@ -600,17 +602,18 @@ impl<'a> Read<'a> {
             .collect();
         if a.warp.len() > elastic::MAX_ANCHORS {
             a.warp.pop();
-            self.report.lost(format!(
-                "Warp markers of {name:?} after the first {}",
-                elastic::MAX_ANCHORS
+            self.report.lost(told!(
+                "Warp markers of {name:?} after the first {what}",
+                name = own(name),
+                what = elastic::MAX_ANCHORS
             ));
         }
         a.warp.sort_by(|x, y| x.0.total_cmp(&y.0));
         a.warp.dedup_by(|x, y| x.0 == y.0);
         if a.warp.len() < 2 {
-            self.report.rough(format!(
-                "{name:?} has no usable warp markers and plays at its own speed"
-            ));
+            self.report.rough(told!(
+                "{name:?} has no usable warp markers and plays at its own speed",
+                name = own(name)));
             a.warp.clear();
             return Some((a, true));
         }

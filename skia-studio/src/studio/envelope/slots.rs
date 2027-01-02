@@ -36,7 +36,7 @@ impl Studio {
         match first {
             Some(p) => {
                 self.curve_select(p);
-                self.status = "Curves of this automation clip   •   Click adds a point".into();
+                self.status = say("Curves of this automation clip   •   Click adds a point").into();
             }
             None => self.finder_open(),
         }

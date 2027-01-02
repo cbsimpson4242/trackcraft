@@ -22,7 +22,6 @@ use crate::{
         templates,
     },
 };
-use anyhow::bail;
 
 const GONE: &str = "This is no longer there";
 
@@ -66,7 +65,7 @@ impl Studio {
         let rooms = vec![self.page_room()];
         let of = |n: u16| self.start_project(self.front.top + n as usize);
         let button = |what: &str, n: u16| {
-            let name = format!("{what} {}", of(n)?.name());
+            let name = told!("{what} {with}", what = known(what), with = of(n)?.name());
             Some(Card::new(Role::Button, name, rooms.clone()))
         };
         match part {
@@ -103,11 +102,11 @@ impl Studio {
         let list = room("begin", Role::List, "New project");
         s.list(page, &list, count, here(At::New, count), |n| {
             let own = n.checked_sub(1).and_then(|i| f.cards.get(i));
-            let name = own.map_or("Empty project", String::as_str);
-            let mut r = Row::new(start_mark(At::New(n)), name.to_string(), Way::Start(At::New(n)));
+            let name = own.map_or_else(|| say("Empty project").to_string(), String::clone);
+            let mut r = Row::new(start_mark(At::New(n)), name, Way::Start(At::New(n)));
             let known = own.and_then(|name| self.stock.named(name));
             r.about = match own {
-                None => "A new project without tracks".into(),
+                None => say("A new project without tracks").into(),
                 Some(_) => known.map_or(String::new(), |t| t.about.text.clone()),
             };
             r
@@ -117,9 +116,9 @@ impl Studio {
             let list = room("copies", Role::List, "Recovery copies");
             s.list(page, &list, count, here(At::Copy, count), |n| {
                 let c = &f.copies[n];
-                let name = format!("{}, kept {}", c.title, projects::ago(c.time));
+                let name = told!("{title}, kept {what}", title = c.title, what = projects::ago(c.time));
                 let mut r = Row::new(start_mark(At::Copy(n)), name, Way::Start(At::Copy(n)));
-                r.about = "Work that was not saved. Opening it leaves your files alone".into();
+                r.about = say("Work that was not saved. Opening it leaves your files alone").into();
                 r
             });
         }
@@ -127,25 +126,25 @@ impl Studio {
         let list = room("projects list", Role::List, "Projects");
         s.list(page, &list, count, here(At::Row, count), |n| {
             let p = &f.rows[n];
-            let word = |on: bool, word: &'static str| if on { word } else { "" };
+            let word = |on: bool, word: &'static str| if on { say(word) } else { "" };
             let mut parts = vec![
                 p.name(),
                 word(self.start_is_open(p), "open").into(),
                 word(self.start_pinned(p), "kept on top").into(),
             ];
             match (&p.seen, p.gone) {
-                (_, true) => parts.push("moved, renamed or deleted".into()),
+                (_, true) => parts.push(say("moved, renamed or deleted").into()),
                 (None, _) => parts.push(p.trouble.clone()),
                 (Some(g), _) => {
-                    parts.push(format!("changed {}", day(p.stamp.0 / 1_000_000_000)));
-                    parts.push(format!("length {}", length(g.frames)));
-                    parts.push(say::value(&format!("{:.2} BPM", g.bpm().f64())));
+                    parts.push(told!("changed {day}", day = day(p.stamp.0 / 1_000_000_000)));
+                    parts.push(told!("length {length}", length = length(g.frames)));
+                    parts.push(say::value(&told!("{tempo:.2} BPM", tempo = g.bpm().f64())));
                     parts.push(say::count(g.tracks, "track"));
                 }
             }
             let name = say::list(parts.iter().map(String::as_str));
             let mut r = Row::new(start_mark(At::Row(n)), name, Way::Start(At::Row(n)));
-            let folder = p.path.parent().map(|d| format!("In {}", d.display()));
+            let folder = p.path.parent().map(|d| told!("In {what}", what = d.display()));
             let said = p.seen.as_ref().map_or("", |g| &g.comment);
             r.about = say::list([said, &folder.unwrap_or_default()]);
             r
@@ -169,10 +168,10 @@ impl Studio {
         let rooms = vec![self.page_room()];
         let name = match part {
             P::Do(_) => name?,
-            P::Plain(k) => format!("Make plain again: {}", Kind::ALL.get(k as usize)?.name()),
+            P::Plain(k) => told!("Make plain again: {what}", what = Kind::ALL.get(k as usize)?.name()),
             P::Restore(n) => {
                 let t = self.stock.gone.get(self.stock.under + n as usize)?;
-                format!("Bring back {}", t.name)
+                told!("Bring back {name}", name = t.name)
             }
             P::Panel | P::Field | P::Card(_) | P::Usual(_) | P::Gone(_) => return None,
         };
@@ -208,7 +207,7 @@ impl Studio {
                 false => "",
             };
             let (name, much) = match own {
-                None => ("Empty project", "no tracks".to_string()),
+                None => ("Empty project", say("no tracks").to_string()),
                 Some(t) => (
                     &*t.name,
                     match &t.sketch {
@@ -232,13 +231,13 @@ impl Studio {
                 None => "plain".to_string(),
                 Some(t) => match &t.sketch {
                     Some(k) => {
-                        let first = k.lines.first().map_or("", |l| &l.name);
-                        format!("like {first}")
+                        let first = k.lines.first().map_or(String::new(), |l| l.name.clone());
+                        told!("like {first}", first)
                     }
                     None => t.trouble.clone(),
                 },
             };
-            let name = format!("{}, {like}", Kind::ALL[k].name());
+            let name = told!("{what}, {like}", what = Kind::ALL[k].name(), like);
             Row::new(stock_mark(At::Usual(k)), name, Way::Stock(At::Usual(k)))
         });
         if !t.gone.is_empty() {
@@ -268,7 +267,7 @@ impl Studio {
             .filter(|n| i.entry_at(*n).is_some())
             .collect();
         let here = parts.iter().position(|n| *n == i.at);
-        let list = room("inside", Role::List, format!("In {}", i.name));
+        let list = room("inside", Role::List, told!("In {name}", name = i.name));
         let all = s.list(at, &list, parts.len(), here, |k| {
             let n = parts[k];
             let e = i.entry_at(n).expect("a part");
@@ -281,7 +280,7 @@ impl Studio {
         });
         s.tree.nodes[all].about = match &i.trouble {
             Some(why) => why.clone(),
-            None if i.reading() => "It is being read".into(),
+            None if i.reading() => say("It is being read").into(),
             None => String::new(),
         };
         self.searched("inside", &i.text, i.at, parts.len())
@@ -313,12 +312,12 @@ impl Studio {
                     }
                 }
                 Field::Switch(on) => {
-                    let c = Card::new(Role::Toggle, &*i.label, rooms).on(*on);
+                    let c = Card::new(Role::Toggle, &i.label, rooms).on(*on);
                     s.control(key, c, i.about.into(), Way::Item(n), None);
                 }
                 Field::Pick { choices, at } => {
                     let text = choices.get(*at).map_or("", |c| c);
-                    let mut c = Card::new(Role::Spin, &*i.label, rooms).value(text);
+                    let mut c = Card::new(Role::Spin, &i.label, rooms).value(text);
                     c.steps = true;
                     s.control(key, c, i.about.into(), Way::Item(n), None);
                 }
@@ -327,14 +326,14 @@ impl Studio {
         for (n, name) in [f.action, "Cancel"].into_iter().enumerate() {
             let mut b = s.node(&format!("choice {n}"), Role::Button, name);
             b.about = match n {
-                0 => format!("Does what this form is for: {}", say::name(&f.title)),
-                _ => "Closes the form and changes nothing".into(),
+                0 => told!("Does what this form is for: {what}", what = say::name(&f.title)),
+                _ => say("Closes the form and changes nothing").into(),
             };
             s.put(at, b, Way::Choice(n));
         }
         Focus::Key(match f.at.checked_sub(f.items.len()) {
-            Some(n) => format!("choice {}", n.min(1)),
-            None => format!("item {}", f.at),
+            Some(n) => format!("choice {n}", n = n.min(1)),
+            None => format!("item {at}", at = f.at),
         })
     }
 

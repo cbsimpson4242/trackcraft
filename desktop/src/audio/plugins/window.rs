@@ -280,7 +280,7 @@ fn wayland() -> bool {
 fn own(title: &str, effect: &dyn Effect) -> Result<()> {
     effect.room().requests().closed = false;
     let done = effect.prepare_wayland().and_then(|_| {
-        let title = CString::new(format!("{} - TrackCraft", cleaned(title)))?;
+        let title = CString::new(told!("{cleaned} - TrackCraft", cleaned = cleaned(title)))?;
         effect.float(&title, None)
     });
     if done.is_err() {

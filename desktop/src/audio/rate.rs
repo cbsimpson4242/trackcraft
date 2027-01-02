@@ -7,7 +7,7 @@
 //! Everything the output rate cannot hold is gone by its Nyquist frequency.
 //! Only a filter length of input stays in memory.
 use crate::audio::exact::Exact;
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use std::{f64::consts::PI, sync::Arc};
 
 /// Design attenuation. The tests hold the 32-bit float output to 120 dB.

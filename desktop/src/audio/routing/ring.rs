@@ -16,7 +16,7 @@ pub struct Ring {
 }
 impl std::fmt::Display for Ring {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(self.told.as_deref().unwrap_or(WORDS))
+        f.write_str(self.told.as_deref().unwrap_or(crate::lang::say(WORDS)))
     }
 }
 impl std::error::Error for Ring {}

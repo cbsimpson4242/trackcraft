@@ -351,14 +351,14 @@ fn waves(d: &mut Draw<'_>, v: &View<'_>, g: &Stage, s: &Scene, t: &Track, hue: u
 fn words(k: usize, e: &Clip) -> String {
     let tag = e.tag.as_ref();
     let mut all = match tag.map_or("", |t| t.name.as_str()) {
-        "" => vec![format!("{}", k + 1)],
+        "" => vec![told!("{number}", number = k + 1)],
         name => vec![name.to_string()],
     };
     if let Some(take) = tag.and_then(|t| t.take) {
-        all.push(format!("Take {}", take + 1));
+        all.push(told!("Take {take}", take = take + 1));
     }
     if e.silent {
-        all.push("muted".into());
+        all.push(say("muted").into());
     }
     let acts = e.acts();
     if !acts.is_default() {
@@ -371,16 +371,16 @@ fn words(k: usize, e: &Clip) -> String {
         all.push(pan_name(e.level.pan));
     }
     if let Some(w) = &e.elastic {
-        all.push(w.style().mode.name().into());
+        all.push(say(w.style().mode.name()).into());
         if w.cents() != 0 {
-            all.push(format!("{:+.2} st", f64::from(w.cents()) / 100.));
+            all.push(told!("{what:+.2} st", what = f64::from(w.cents()) / 100.));
         }
         if w.reversed() {
-            all.push("reversed".into());
+            all.push(say("reversed").into());
         }
         if w.source_len() != w.len() {
             let speed = w.source_len() as f64 * 100. / w.len().max(1) as f64;
-            all.push(format!("{speed:.0}%"));
+            all.push(told!("{speed:.0}%", speed));
         }
     }
     all.join("  ")
@@ -406,7 +406,7 @@ fn tops(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
         }
         let (vl, vr) = (l.max(a.x), r.min(a.x + a.w));
         if vr - vl > 18. {
-            let label = fit(d, &words(k, e), 10., vr - vl - 10.);
+            let label = fit(d, words(k, e), 10., vr - vl - 10.);
             let w = d.measure(&label, 10.);
             if w > 0. {
                 let y = a.y + a.h - 9.;
@@ -738,7 +738,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
         own.or(style.map(|s| s.sense))
     });
     let found: usize = own.onsets().map(|o| o.1.len()).sum();
-    let semitones = |c: i32| format!("{:+.2}", f64::from(c) / 100.);
+    let semitones = |c: i32| told!("{what:+.2}", what = f64::from(c) / 100.);
     let gain = e.map_or(1., |e| e.level.gain);
     let pan = e.map_or(0., |e| e.level.pan);
     let (cents, formant) = map.map_or((0, 0), |w| (w.cents(), w.formant()));
@@ -747,27 +747,27 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
     let run = |k: Key, name: &'static str, on: bool| (go(k), name, at(k), on);
     let knob = |k: Dial, name: &'static str, value: String, on: bool| (Part::Knob(k), name, value, on);
     let cross = match own.cross.len {
-        0 => "Overlap".into(),
-        n => format!("{} ms", n as f64 * 1000. / f64::from(RATE)),
+        0 => say("Overlap").into(),
+        n => told!("{what} ms", what = n as f64 * 1000. / f64::from(RATE)),
     };
     let rows: [(Part, &str, String, bool); 27] = [
-        (go(Key::Lane(1)), "Edit", own.lane.name().into(), own.lane != Lane::Events),
-        (go(Key::Mode(1)), "Mode", style.map_or("-", |s| s.mode.name()).into(), map.is_some()),
+        (go(Key::Lane(1)), "Edit", say(own.lane.name()).into(), own.lane != Lane::Events),
+        (go(Key::Mode(1)), "Mode", say(style.map_or("-", |s| s.mode.name())).into(), map.is_some()),
         (go(Key::Option(1)), option, filled, lit),
         knob(Dial::Gain, "Gain", decibels(gain), gain != 1.),
         knob(Dial::Pan, "Pan", pan_name(pan), pan != 0.),
         knob(Dial::Pitch, "Pitch", semitones(cents), cents != 0),
         knob(Dial::Formant, "Formant", semitones(formant), formant != 0),
-        knob(Dial::Sense, "Onsets", format!("{}%  {found}", sense.unwrap_or(50)), false),
+        knob(Dial::Sense, "Onsets", told!("{amount}%  {found}", amount = sense.unwrap_or(50), found), false),
         (go(Key::Grid(1)), "Grid", v.wave.grid_name(), false),
-        knob(Dial::Strength, "Strength", format!("{}%", v.wave.strength), false),
+        knob(Dial::Strength, "Strength", told!("{strength}%", strength = v.wave.strength), false),
         run(Key::Quantize, "Quantize", false),
         run(Key::Even, "One length", false),
         knob(Dial::Cross, "Cross", cross, false),
-        (go(Key::Shape(1)), "Shape", own.cross.shape.name().into(), false),
-        (go(Key::Auto), "On split", if own.auto { "On" } else { "Off" }.into(), own.auto),
+        (go(Key::Shape(1)), "Shape", say(own.cross.shape.name()).into(), false),
+        (go(Key::Auto), "On split", lang::say(if own.auto { "On" } else { "Off" }).into(), own.auto),
         run(Key::Cross, "Crossfade", false),
-        run(Key::Split, "Split", false),
+        run(Key::Split, crate::lang::twice::arm::SPLIT_CLIP, false),
         run(Key::Slice(Slices::Onsets), "Slice", false),
         run(Key::Join, "Join", false),
         run(Key::Duplicate, "Duplicate", false),
@@ -808,9 +808,11 @@ fn cells<const N: usize>(
             key(d, cx, cy, cw, ch, on, LIT, hot);
         }
         let mid = cy + ch / 2.;
-        let value = fit(d, &value, 10., cw * 0.55);
+        let label_room = share(d, known(label), &value, (11., 10.), cw - 16., 6.);
+        let most = if crate::lang::now().is_some() { cw - 22. - label_room } else { cw * 0.55 };
+        let value = fit(d, &value, 10., most);
         let room = cw - 18. - d.measure(&value, 10.);
-        let label = fit(d, label, 11., room);
+        let label = fit(d, known(label), 11., room);
         d.text(cx + 7., mid, 11., &label, TEXT);
         d.right(cx + cw - 7., mid, 10., &value, if on { HOT } else { MID });
         d.hit(Action::Event(part), cx, cy, cw, ch);
@@ -904,7 +906,7 @@ pub(super) fn strip(
             handles(d, &g, p.event, e, on, hover);
         }
         if r - l > 40. && b.h >= 44. {
-            let label = fit(d, &words(p.event, e), 9., r - l - 10.);
+            let label = fit(d, words(p.event, e), 9., r - l - 10.);
             d.text(l + 5., b.y + b.h - 7., 9., &label, if on { TEXT } else { MID });
         }
         let held = on && own.lane == Lane::Events;
@@ -964,7 +966,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             _ => "Drag marks events, click chooses none",
         },
     };
-    text.into()
+    say(text).into()
 }
 
 #[cfg(test)]

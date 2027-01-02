@@ -380,11 +380,11 @@ fn four_armed_tracks_keep_their_takes_when_the_device_goes() -> Result<()> {
         if let Err(e) = a.app.tick() {
             told.push(e.to_string());
         }
-        told.push(a.status.clone());
+        told.push(a.status.to_string());
         std::thread::sleep(Duration::from_millis(5));
     }
     a.app.tick()?;
-    told.push(a.status.clone());
+    told.push(a.status.to_string());
     assert!(
         told.iter()
             .any(|t| t.contains("takes kept") && t.contains("device is gone")),
@@ -693,7 +693,7 @@ fn a_preset_of_hardware_takes_the_names_of_ports_along() -> Result<()> {
         search(&mut a.app, "Old plate")?;
         crate::studio::shell_tests::key(&mut a.app, "Enter")?;
         settle(&mut a.app)?;
-        let told = a.app.status.clone();
+        let told = a.app.status.to_string();
         a.app.browser_close()?;
         Ok((a.now.session.tracks[1].lane.sound.modules.len(), told))
     };

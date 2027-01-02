@@ -40,9 +40,9 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     d.bold(12., y + 14., 11., "Devices", TEXT);
     let count = match rows.len() {
-        0 => "None yet".into(),
-        1 => "1 row".into(),
-        n => format!("{n} rows"),
+        0 => say("None yet").into(),
+        1 => say("1 row").into(),
+        n => told!("{n} rows", n),
     };
     d.right(w - 12., y + 14., 10., &count, DIM);
     let (top, room) = (y + TITLE, h - TITLE - FOOT - 2.);
@@ -156,8 +156,8 @@ fn line(
     let ink = if live { TEXT } else { DIM };
     let container = matches!(r.item, Item::Rig | Item::Cell(_)) || r.folded.is_some();
     let wide = |d: &Draw<'_>, s: &str| match container {
-        true => d.measure_bold(s, 11.),
-        false => d.measure(s, 11.),
+        true => d.measure_bold(own(s), 11.),
+        false => d.measure(own(s), 11.),
     };
     let name = trim(&r.name, end - tx, |s| wide(d, s));
     match container {
@@ -169,9 +169,9 @@ fn line(
     if r.off {
         rows::struck(d, tx, mid, long);
     }
-    let note = if r.off { "Deactivated" } else { &r.note };
+    let note = if r.off { say("Deactivated") } else { &r.note };
     if !note.is_empty() && end - used > 28. {
-        let note = fit(d, note, 9., end - used);
+        let note = fit(d, own(note), 9., end - used);
         d.right(end, mid, 9., &note, DIM);
     }
 }
@@ -181,7 +181,7 @@ pub(super) fn pad(d: &mut Draw<'_>, v: &View<'_>, pad: usize, area: Area, accent
     let rows = v.studio.pad_rows(pad);
     let chained = v.studio.pad_cell(pad).is_some();
     let note = if chained { "Chain" } else { "Own sound" };
-    let (x, y, w, h) = frame(d, area, &format!("Pad {}", pad + 1), note);
+    let (x, y, w, h) = frame(d, area, &told!("Pad {pad}", pad = pad + 1), note);
     let room = h - 26.;
     let fits = ((room / LINE).floor() as usize).max(1);
     let hidden = rows.len().saturating_sub(fits);
@@ -190,7 +190,7 @@ pub(super) fn pad(d: &mut Draw<'_>, v: &View<'_>, pad: usize, area: Area, accent
         line(d, v, *i, r, area, (false, false, false), accent);
     }
     if hidden > 0 {
-        let text = format!("and {} more on the Devices tab", hidden + 1);
+        let text = told!("and {hidden} more on the Devices tab", hidden = hidden + 1);
         d.text(x + 8., y + room - LINE / 2., 9., &text, DIM);
     }
     if rows.is_empty() {
@@ -238,7 +238,7 @@ pub(super) fn corners(d: &mut Draw<'_>, v: &View<'_>, area: Area, accent: u32) {
         return;
     };
     let (px, py) = (v.studio.nest_value(&across), v.studio.nest_value(&up));
-    let note = format!("{:.0} / {:.0}", px * 100., py * 100.);
+    let note = told!("{px:.0} / {py:.0}", px = px * 100., py = py * 100.);
     let (x, y, w, h) = frame(d, area, "Pad", &note);
     for i in 0..=4 {
         let t = i as f32 / 4.;
@@ -260,7 +260,7 @@ pub(super) fn corners(d: &mut Draw<'_>, v: &View<'_>, area: Area, accent: u32) {
             None => vec![(&*s.name, ty)],
         };
         for (name, ty) in parts {
-            let (name, size) = snug(d, name, 10., most);
+            let (name, size) = snug(d, own(name), 10., most);
             match i % 2 {
                 0 => d.text(x + 4., ty, size, &name, ink),
                 _ => d.right(x + w - 4., ty, size, &name, ink),
@@ -297,7 +297,7 @@ pub(super) fn mixer(d: &mut Draw<'_>, v: &View<'_>, area: Area, accent: u32) {
     }
     d.restore();
     if all.len() > fits {
-        let text = format!("{} to {} of {}", first + 1, first + fits, all.len());
+        let text = told!("{first} to {first2} of {all}", first = first + 1, first2 = first + fits, all = all.len());
         d.right(x + w - 8., y + h + 7., 9., &text, DIM);
     }
 }
@@ -311,11 +311,13 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, i: usize, s: &Strip, (x, y, w, h): Area
     // A narrow strip has the two halves of a name below each other.
     let whole = d.measure(&s.name, 9.) <= w - 6.;
     let lines = match s.name.split_once(' ').filter(|_| !whole) {
+        // Signs above and below letters need some more between them.
+        Some((a, b)) if !s.name.is_ascii() => vec![(a, 8., 4.5), (b, 8., 14.)],
         Some((a, b)) => vec![(a, 8., 5.5), (b, 8., 13.5)],
         None => vec![(&*s.name, 9., 9.)],
     };
     for (name, size, down) in lines {
-        let name = fit(d, name, size, w - 6.);
+        let name = fit(d, own(name), size, w - 6.);
         d.center(x + w / 2., y + down, size, &name, ink);
         if s.off {
             let long = d.measure(&name, size);

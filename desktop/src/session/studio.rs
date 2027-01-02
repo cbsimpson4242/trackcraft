@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use crate::lang::say;
 use super::*;
 use std::borrow::Cow;
 
@@ -161,7 +162,7 @@ pub fn synth(
     let bpm = bpm.into();
     ensure!(bpm.valid(), "Tempo outside range");
     let mut t = render_bar(Sequence::new(bpm, 1).frames() as usize, notes, voice, swing)?;
-    t.lane.name = format!("Synth • {bpm} BPM");
+    t.lane.name = told!("Synth • {bpm} BPM", bpm);
     Ok(t)
 }
 
@@ -203,7 +204,7 @@ fn render_bar(frames: usize, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) 
             *x += value * env * velocity as f32 / 400.;
         }
     }
-    let mut t = create("Synth".into(), |out| {
+    let mut t = create(say("Synth").into(), |out| {
         for x in bar {
             let y = x.xtanh();
             out.write_sample(y)?;

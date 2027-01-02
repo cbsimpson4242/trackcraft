@@ -94,7 +94,7 @@ fn heading(layout: &'static crate::audio::instruments::Layout, i: usize) -> &'st
 }
 /// The name of a table for one line of a card.
 pub(in crate::studio) fn named(own: Option<&Own>) -> String {
-    own.map_or_else(|| "Built in".into(), |w| short(&w.name))
+    own.map_or_else(|| say("Built in").into(), |w| short(&w.name))
 }
 
 impl Studio {
@@ -108,10 +108,10 @@ impl Studio {
         let own = s.patch.waves[s.osc].as_ref();
         let clips = self.waves_clips();
         let clip = clips.get(e.clip % clips.len().max(1));
-        let clip = clip.map_or_else(|| "None".into(), |(_, _, name)| short(name));
+        let clip = clip.map_or_else(|| say("None").into(), |(_, _, name)| short(name));
         let which = match s.patch.kind {
-            Kind::Wavetable => format!("{} of 2", s.osc + 1),
-            _ => "1 of 1".into(),
+            Kind::Wavetable => told!("{osc} of 2", osc = s.osc + 1),
+            _ => say("1 of 1").into(),
         };
         let mut out = vec![
             tool("Instrument", "Oscillator", which, false),
@@ -166,7 +166,7 @@ impl Studio {
         let e = &mut self.midi.inst.waves;
         match i {
             0 if kind == Kind::Wavetable => e.osc = cycle(osc, 2, d),
-            0 => self.status = "This instrument has one oscillator".into(),
+            0 => self.status = say("This instrument has one oscillator").into(),
             1 => self.inst_listen(),
             2 => return self.waves_step(goal, own.as_ref(), d),
             3 => {
@@ -187,7 +187,7 @@ impl Studio {
                 ensure!(!clips.is_empty(), "This project has no audio yet");
                 let e = &mut self.midi.inst.waves;
                 e.clip = cycle(e.clip % clips.len(), clips.len(), d);
-                self.status = clips[e.clip].2.clone();
+                self.status = clips[e.clip].2.clone().into();
             }
             10 => {
                 let next = if d > 0 { e.cycles * 2 } else { e.cycles / 2 };
@@ -210,7 +210,7 @@ impl Studio {
             for (i, t) in tracks.iter().enumerate() {
                 let heard = t.lane.clips.iter().enumerate();
                 let heard = heard.filter(|(_, c)| !c.silent && t.keys(c) == notes);
-                out.extend(heard.map(|(k, _)| (i, k, format!("{} {}", t.lane.name, k + 1))));
+                out.extend(heard.map(|(k, _)| (i, k, told!("{name} {number}", name = t.lane.name, number = k + 1))));
             }
         }
         out
@@ -230,7 +230,7 @@ impl Studio {
         d: i32,
     ) -> Result<()> {
         if self.now.session.waves().is_empty() {
-            self.status = "This project has no table yet. Load one, or cut one from audio".into();
+            self.status = say("This project has no table yet. Load one, or cut one from audio").into();
             return Ok(());
         }
         let next = self.waves_next(now, d);
@@ -248,7 +248,7 @@ impl Studio {
         self.browse(start)?;
         self.midi.inst.page = page;
         self.midi.inst.waves.wants = Some(goal);
-        self.status = "Choose a file of single cycles, one after the other".into();
+        self.status = say("Choose a file of single cycles, one after the other").into();
         Ok(())
     }
     /// Take a file as a table, if one was asked for or the page is in front.
@@ -292,7 +292,7 @@ impl Studio {
         self.waves_put(goal, Some(own))?;
         let cents = ((key - key.round()) * 100.).round();
         let near = key_name(key.round().clamp(0., 127.) as u8);
-        self.status += &format!("   •   Cut at {near} {cents:+.0} cents");
+        self.status += &told!("   •   Cut at {near} {cents:+.0} cents", near, cents);
         Ok(())
     }
     /// Why the clip in the audio editor cannot become a table.
@@ -308,7 +308,7 @@ impl Studio {
     /// A new track with a synth on a table from the clip in the audio editor.
     pub(in crate::studio) fn wave_table(&mut self) -> Result<()> {
         if let Some(why) = self.wave_table_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let (track, clip, most) = (self.now.track, self.now.clip, CYCLES);
         self.wave_new_track("Making a wavetable", move |s| {
@@ -327,12 +327,12 @@ impl Studio {
     /// Give a table to who asked for it, and show them. None takes it away.
     pub(in crate::studio) fn waves_put(&mut self, goal: Goal, own: Option<Own>) -> Result<()> {
         let said = match &own {
-            None => "The built-in tables play again".to_string(),
-            Some(w) => format!(
-                "{}   •   {} of {} samples",
-                w.name,
-                plural(w.cycles(), "cycle"),
-                w.size()
+            None => say("The built-in tables play again").to_string(),
+            Some(w) => told!(
+                "{name}   •   {plural} of {size} samples",
+                name = w.name,
+                plural = plural(w.cycles(), "cycle"),
+                size = w.size()
             ),
         };
         match goal {
@@ -364,7 +364,7 @@ impl Studio {
         }
         // The same cycles from another file, or from a preset, are kept once.
         self.now.session.share_waves();
-        self.status = said;
+        self.status = said.into();
         Ok(())
     }
 }

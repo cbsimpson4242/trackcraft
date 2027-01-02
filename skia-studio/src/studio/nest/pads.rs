@@ -66,20 +66,20 @@ impl Studio {
         let (pad, way) = (self.midi.inst.pad, self.way());
         let n = pad + 1;
         let Some(id) = self.pad_cell(pad) else {
-            ensure!(d > 0, "Pad {n} has no chain");
-            self.nest_change(&format!("Chain on pad {n}"), |t, _| {
+            ensure!(d > 0, "Pad {n} has no chain", n);
+            self.nest_change(&told!("Chain on pad {n}", n), |t, _| {
                 t.add_pad(way, pad)?;
                 Ok(None)
             })?;
             self.status =
-                format!("Pad {n} plays a chain now   •   Add device puts something into it");
+                said!("Pad {n} plays a chain now   •   Add device puts something into it", n);
             return Ok(());
         };
         if d > 0 {
             self.tree_go(way, Item::Cell(id));
             return self.action(Action::Tab(Tab::Devices));
         }
-        self.nest_change(&format!("Chain off pad {n}"), |t, _| {
+        self.nest_change(&told!("Chain off pad {n}", n), |t, _| {
             // The container goes with its last chain.
             let l = t.lane.within(way.path()).context("This chain is gone")?;
             if l.rig.as_ref().is_some_and(|r| r.cells.len() == 1) {
@@ -89,7 +89,7 @@ impl Studio {
             }
             Ok(None)
         })?;
-        self.status = format!("Pad {n} plays its own sound again   •   Ctrl+Z to undo");
+        self.status = said!("Pad {n} plays its own sound again   •   Ctrl+Z to undo", n);
         Ok(())
     }
     /// Put devices behind the sound that the pad has: its chain begins with a
@@ -102,8 +102,8 @@ impl Studio {
             let s = self.inst().context(NO_KIT)?;
             ensure!(s.patch.kind == instruments::Kind::Drums, NO_KIT);
             let own = s.patch.lone_pad(pad);
-            let own = own.with_context(|| format!("Pad {n} has no sound yet"))?;
-            self.nest_change(&format!("Effects on pad {n}"), |t, _| {
+            let own = own.with_context(|| told!("Pad {n} has no sound yet", n))?;
+            self.nest_change(&told!("Effects on pad {n}", n), |t, _| {
                 t.pad_with(way, pad, own)?;
                 Ok(None)
             })?;

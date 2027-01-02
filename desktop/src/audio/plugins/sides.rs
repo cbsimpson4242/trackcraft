@@ -5,6 +5,7 @@
 //! kept with the name that the plug-in gives it, and is found again by it if
 //! the plug-in puts its inputs into another order. The list of inputs itself is
 //! known only while the program runs, and comes from the plug-in every time.
+use crate::lang::say;
 use super::{wire::Known, *};
 
 /// Most side inputs of one plug-in that are used.
@@ -92,8 +93,8 @@ impl Plugin {
         let name = self.sides().get(at).map(|b| b.name.trim().to_string());
         match name.filter(|n| !n.is_empty()) {
             Some(name) => name,
-            None if self.sides().len() < 2 => "Side input".into(),
-            None => format!("Side input {}", at + 1),
+            None if self.sides().len() < 2 => say("Side input").into(),
+            None => told!("Side input {at}", at = at + 1),
         }
     }
     /// The source of a side input, whether or not there is such an input.

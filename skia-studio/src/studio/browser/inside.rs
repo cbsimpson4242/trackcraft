@@ -145,7 +145,7 @@ impl Inside {
         let mut rows = vec![];
         for (g, name) in names.into_iter().enumerate() {
             let fits = |e: &Entry| {
-                let text = format!("{} {}", e.name, e.about).to_lowercase();
+                let text = told!("{name} {about}", name = e.name, about = e.about).to_lowercase();
                 group(e.part) == g && words.iter().all(|w| text.contains(w))
             };
             let found = all.iter().enumerate().filter(|(_, e)| fits(e));
@@ -194,7 +194,7 @@ impl Inside {
             [one] => all
                 .clone()
                 .find(|e| e.part == *one)
-                .map_or("It".into(), |e| e.name.clone()),
+                .map_or(say("It").into(), |e| e.name.clone()),
             parts => arrange::count(parts.len(), "part"),
         }
     }
@@ -276,7 +276,7 @@ impl Studio {
         self.browser.settled = None;
         let mut inside = Inside::new(path);
         inside.begin();
-        self.status = format!("Reading what is in {}", inside.name);
+        self.status = said!("Reading what is in {name}", name = inside.name);
         self.browser.inside = Some(inside);
         self.browser.keys = true;
         Ok(())
@@ -284,7 +284,7 @@ impl Studio {
     pub(super) fn inside_close(&mut self) {
         if self.browser.inside.take().is_some() {
             self.hear_stop();
-            self.status = "Back to the results".into();
+            self.status = say("Back to the results").into();
         }
     }
     /// Another project is on show, so nothing goes there that was meant for
@@ -372,7 +372,7 @@ impl Studio {
                     None => i.marked.push(part),
                 }
                 i.shift(moved(at, 1, count), 1);
-                self.status = format!("{} marked   •   Enter brings them in", i.marked.len());
+                self.status = said!("{marked} marked   •   Enter brings them in", marked = i.marked.len());
             }
             Key::Hear if self.browser.hear.active() => self.hear_toggle()?,
             Key::Hear => {
@@ -392,7 +392,7 @@ impl Studio {
                 self.inside_want(Want::Send(parts, beside.then_some(new)))?;
             }
             Key::Close | Key::Inside => self.inside_close(),
-            _ => anyhow::bail!("Esc goes back to the results first"),
+            _ => bail!("Esc goes back to the results first"),
         }
         self.inside_follow();
         Ok(true)
@@ -543,7 +543,7 @@ impl Studio {
             "This project is too large to be read for a preview. Enter brings the part in"
         );
         let path = i.path.clone();
-        self.status = format!("Reading {}", i.name);
+        self.status = said!("Reading {name}", name = i.name);
         i.load = Some(std::thread::spawn(move || {
             let s = Session::open(&path)?;
             // It may have been saved while it was read.
@@ -561,17 +561,17 @@ impl Studio {
             let done = i
                 .look
                 .take()
-                .map(|w| w.join().unwrap_or_else(|_| Err(anyhow::anyhow!(GONE))));
+                .map(|w| w.join().unwrap_or_else(|_| Err(anyhow!(GONE))));
             match done {
                 Some(Ok(c)) => {
                     // Places in another version of the file mean something else.
                     i.marked.clear();
                     (i.trouble, i.contents) = (None, Some(c));
-                    self.status = format!("{}   •   Enter brings a part in, Esc goes back", i.name);
+                    self.status = said!("{name}   •   Enter brings a part in, Esc goes back", name = i.name);
                 }
                 Some(Err(e)) => {
-                    let why = format!("{e:#}");
-                    self.status = format!("{} cannot be read: {why}", i.name);
+                    let why = told!("{e:#}", e);
+                    self.status = said!("{name} cannot be read: {why}", name = i.name, why);
                     (i.trouble, i.contents) = (Some(why), None);
                 }
                 None => {}
@@ -585,8 +585,8 @@ impl Studio {
         if i.load.as_ref().is_some_and(|w| w.is_finished()) {
             if let Some(w) = i.load.take() {
                 let name = i.name.clone();
-                let done = w.join().unwrap_or_else(|_| Err(anyhow::anyhow!(GONE)));
-                i.whole = Some(done.with_context(|| format!("{name} cannot be read"))?);
+                let done = w.join().unwrap_or_else(|_| Err(anyhow!(GONE)));
+                i.whole = Some(done.with_context(|| told!("{name} cannot be read", name))?);
                 return self.inside_act();
             }
         }
@@ -636,16 +636,16 @@ impl Studio {
                 "Bring them with their devices",
             )],
         };
-        let mut lines = vec![format!(
-            "What you bring in from {} is connected to {} that this project does not have.",
-            i.name,
-            arrange::count(n, "bus")
+        let mut lines = vec![told!(
+            "What you bring in from {name} is connected to {what} that this project does not have.",
+            name = i.name,
+            what = arrange::count(n, "bus")
         )];
         if n > SWITCHES {
             let names: Vec<&str> = i.gaps.iter().map(|g| &*g.1).collect();
             lines.push(names.join(", "));
         }
-        lines.push("Without a bus, the sends to it are left out.".into());
+        lines.push(say("Without a bus, the sends to it are left out.").into());
         let title = "Bring buses along?";
         self.dialog(Dialog::new(Purpose::Bring, title, items, "Bring in").told(lines));
     }
@@ -709,12 +709,12 @@ impl Studio {
             .as_mut()
             .context("Choose a project first")?;
         let (Some(Want::Send(parts, target)), Some((_, from))) = (i.want.take(), &i.whole) else {
-            anyhow::bail!("Choose what to bring in once more");
+            bail!("Choose what to bring in once more");
         };
         let (from, name) = (from.clone(), i.called(&parts));
         i.marked.clear();
         let aim = self.inside_aim(target);
-        let label = format!("Bring in {name}");
+        let label = told!("Bring in {name}", name);
         let new = self.arrange_change(&label, |s| s.bring(&from, &parts, along, aim))?;
         self.browser_done()?;
         if let Some((track, clip)) = new.clips.first() {
@@ -728,8 +728,8 @@ impl Studio {
             self.reveal_row(Track::Track(last));
         }
         self.status = match new.lost.is_empty() {
-            true => format!("{name} is here   •   Ctrl+Z to undo"),
-            false => format!("{name} is here   •   Left out: {}", new.lost.join(", ")),
+            true => said!("{name} is here   •   Ctrl+Z to undo", name),
+            false => said!("{name} is here   •   Left out: {lost}", name, lost = new.lost.join(", ")),
         };
         Ok(())
     }

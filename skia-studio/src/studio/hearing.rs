@@ -52,7 +52,7 @@ fn show_root(p: Pitch) -> String {
     let (root, cents) = p.root();
     match cents {
         0 => key_name(root),
-        n => format!("{} {n:+} ct", key_name(root)),
+        n => told!("{key_name} {n:+} ct", key_name = key_name(root), n),
     }
 }
 /// Listen to zones, several at once.
@@ -90,7 +90,7 @@ fn listen(jobs: Vec<(usize, Zone, Arc<Media>)>, ask: Ask, home: (usize, Way)) ->
         let of = mark_of(z);
         let pitch = match heard.iter().find(|h| h.0 == of) {
             Some((_, Ok(p))) => *p,
-            Some((_, Err(e))) => anyhow::bail!("{e:#}"),
+            Some((_, Err(e))) => bail!("{e:#}", e),
             None => None,
         };
         let zone = *zone;
@@ -140,10 +140,10 @@ impl Studio {
             Err(i) => all.insert(i, zone),
         }
         self.status = match all.len() {
-            0 => "No zones chosen together".into(),
-            n => format!(
-                "{} chosen   •   The card Together works on them",
-                plural(n, "zone")
+            0 => say("No zones chosen together").into(),
+            n => said!(
+                "{plural} chosen   •   The card Together works on them",
+                plural = plural(n, "zone")
             ),
         };
         self.zones_choose(all);
@@ -156,16 +156,16 @@ impl Studio {
             _ => (0..count).collect(),
         };
         self.status = match next.len() {
-            0 => "Only the zone on show".into(),
-            n => format!("All {n} zones are chosen   •   The card Together works on them"),
+            0 => say("Only the zone on show").into(),
+            n => said!("All {n} zones are chosen   •   The card Together works on them", n),
         };
         self.zones_choose(next);
     }
     pub(super) fn show_chosen(&self, count: usize) -> String {
         match self.zones_chosen().len() {
-            0 => "This one".into(),
-            n if n == count => format!("All {n}"),
-            n => format!("{n} chosen"),
+            0 => say("This one").into(),
+            n if n == count => told!("All {n}", n),
+            n => told!("{n} chosen", n),
         }
     }
 
@@ -200,7 +200,7 @@ impl Studio {
             track,
             way,
         });
-        self.status = format!("Listening to {count}…");
+        self.status = said!("Listening to {count}…", count);
         Ok(())
     }
     /// The pitches on offer for a question, while the zones are as they were.
@@ -216,17 +216,17 @@ impl Studio {
     pub(super) fn show_offer(&self, ask: Ask) -> Option<String> {
         let o = self.offered(ask)?;
         Some(match (o.notes.len(), o.found().next()) {
-            _ if ask == Ask::Lay => "Again to set".into(),
-            (1, Some((_, p))) => format!("Set {}", show_root(p)),
-            (n, _) => format!("Set {} of {n}", o.found().count()),
+            _ if ask == Ask::Lay => say("Again to set").into(),
+            (1, Some((_, p))) => told!("Set {show_root}", show_root = show_root(p)),
+            (n, _) => told!("Set {count} of {n}", count = o.found().count(), n),
         })
     }
     pub(in crate::studio) fn pitches_heard(&mut self, o: Offer) -> Result<()> {
         let (count, found) = (o.notes.len(), o.found().count());
         ensure!(
             found > 0,
-            "No clear pitch in {}. Set the root key by hand",
-            match count {
+            "No clear pitch in {what}. Set the root key by hand",
+            what = match count {
                 1 => "this sample",
                 _ => "any of these samples",
             }
@@ -236,12 +236,13 @@ impl Studio {
             _ => "Find pitch again sets it, a right click forgets it",
         };
         self.status = match (count, o.found().next()) {
-            (1, Some((_, p))) => format!(
-                "Root {}   •   {:.0}% sure   •   {again}",
-                show_root(p),
-                p.certainty * 100.
+            (1, Some((_, p))) => said!(
+                "Root {show_root}   •   {certainty:.0}% sure   •   {again}",
+                show_root = show_root(p),
+                certainty = p.certainty * 100.,
+                again
             ),
-            _ => format!("Pitch found in {found} of {count}   •   {again}"),
+            _ => said!("Pitch found in {found} of {count}   •   {again}", found, count, again),
         };
         self.midi.inst.more.offer = Some(o);
         Ok(())
@@ -264,10 +265,10 @@ impl Studio {
         let (count, found) = (o.notes.len(), o.found().count());
         self.status = match (lay, count, o.found().next()) {
             (false, 1, Some((_, p))) => {
-                format!("Root {}   •   Ctrl+Z to undo", show_root(p))
+                said!("Root {show_root}   •   Ctrl+Z to undo", show_root = show_root(p))
             }
-            (false, ..) => format!("{} set   •   Ctrl+Z to undo", plural(found, "root key")),
-            (true, ..) => format!("Laid out by pitch   •   {found} of {count} clear"),
+            (false, ..) => said!("{plural} set   •   Ctrl+Z to undo", plural = plural(found, "root key")),
+            (true, ..) => said!("Laid out by pitch   •   {found} of {count} clear", found, count),
         };
         Ok(())
     }
@@ -277,7 +278,7 @@ impl Studio {
         match self.offered(ask).cloned() {
             Some(_) if d < 0 => {
                 self.midi.inst.more.offer = None;
-                self.status = "The root keys stay as they are".into();
+                self.status = say("The root keys stay as they are").into();
                 Ok(())
             }
             Some(o) => self.pitch_set(o),
@@ -305,7 +306,7 @@ impl Studio {
             track: self.now.track,
             way: self.way(),
         });
-        self.status = about.into();
+        self.status = about.to_string().into();
         Ok(())
     }
     /// What that came to, if the zone is still there.
@@ -335,7 +336,7 @@ impl Studio {
             *z = next;
             Ok(())
         })?;
-        self.status = said;
+        self.status = said.into();
         Ok(())
     }
     /// Cut the zone where its line goes to another note.
@@ -344,7 +345,7 @@ impl Studio {
         self.zone_beside("Following the pitch…", move |media, z| {
             pitches::cut(media, z, sense)?;
             let count = z.marks.len() + 1;
-            Ok(format!("{count} slices, one for each note"))
+            Ok(told!("{count} slices, one for each note", count))
         })
     }
     /// Find the pitch of every slice, however it was cut.
@@ -352,9 +353,10 @@ impl Studio {
         self.zone_beside("Listening to the slices…", |media, z| {
             let all = z.slices().len();
             let found = pitches::name(media, z)?;
-            Ok(format!(
-                "Pitch found in {found} of {}",
-                plural(all, "slice")
+            Ok(told!(
+                "Pitch found in {found} of {plural}",
+                found,
+                plural = plural(all, "slice")
             ))
         })
     }
@@ -367,14 +369,14 @@ impl Studio {
         })?;
         let (z, _) = self.zone_now()?;
         self.status = match z.pick {
-            Pick::Knob => "The knob Slice on the page Slices, tone chooses".into(),
+            Pick::Knob => say("The knob Slice on the page Slices, tone chooses").into(),
             Pick::Random => {
-                "Any slice   •   Seed on the page Slices, tone changes the order".into()
+                say("Any slice   •   Seed on the page Slices, tone changes the order").into()
             }
-            pick => format!("Plays   •   {}", pick.name()),
+            pick => said!("Plays   •   {pick}", pick = pick.name()),
         };
         if z.pick != Pick::Whole && z.marks.is_empty() {
-            self.status = "Find slices first. Without them all of the zone plays".into();
+            self.status = say("Find slices first. Without them all of the zone plays").into();
         }
         Ok(())
     }
@@ -396,8 +398,8 @@ impl Studio {
         let (z, _) = self.zone_now()?;
         let zones = plural(meant.len(), "zone");
         self.status = match z.group {
-            0 => format!("{zones} in no group"),
-            n => format!("{zones} in group {n}   •   Its settings are on the page of the groups"),
+            0 => said!("{zones} in no group", zones),
+            n => said!("{zones} in group {n}   •   Its settings are on the page of the groups", zones, n),
         };
         Ok(())
     }

@@ -12,7 +12,7 @@ pub(super) fn sign(d: &mut Draw<'_>, of: Option<&(Type, bool)>, x: f32, mid: f32
     let (edge, ink) = if *own { (MID, TEXT) } else { (FAINT, MID) };
     d.rect(x, y, w, h, 0., WELL);
     rows::frame(d, x, y, w, h, edge);
-    d.center(x + w / 2., y + h / 2., 9.5, &of.sign(), ink);
+    d.center(x + w / 2., y + h / 2., 9.5, of.sign(), ink);
 }
 
 /// A bar along the lower edge of the part of a clip in view, and what it is
@@ -34,8 +34,8 @@ pub(super) fn progress(
         d.rect(x, low, part, thick, 0., AMBER);
     }
     let says = match done {
-        Some(done) => format!("Splitting {done}%"),
-        None => "Waits to be split".into(),
+        Some(done) => told!("Splitting {done}%", done),
+        None => say("Waits to be split").into(),
     };
     // On a plate, so that it is read over any wave.
     let wide = d.measure_bold(&says, 10.) + 10.;

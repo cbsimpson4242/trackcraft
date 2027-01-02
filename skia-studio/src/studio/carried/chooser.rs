@@ -38,7 +38,7 @@ impl Studio {
         } else {
             self.carried.open = true;
         }
-        self.status = "Type to find a setting   •   Up and Down choose   •   Enter gives it a curve".into();
+        self.status = say("Type to find a setting   •   Up and Down choose   •   Enter gives it a curve").into();
         Ok(())
     }
     /// A press beside the list puts it away. True if that was all it did.
@@ -47,7 +47,7 @@ impl Studio {
         let inside = matches!(hit, Action::Carried(p) if own(p));
         let shut = self.carried_choosing() && !inside && self.carried.finder.take().is_some();
         if shut {
-            self.status = "No curve added".into();
+            self.status = say("No curve added").into();
         }
         shut
     }
@@ -78,7 +78,11 @@ impl Studio {
         }
         seen.into_iter()
             .filter_map(|to| Some((auto::info(s, owner, &to)?, to)))
-            .filter(|(i, _)| envelope::matches(&f.filter, &format!("{} {}", i.group, i.name)))
+            .filter(|(i, to)| {
+                // By its name in the language of the program, or the English one.
+                let own = told!("{group} {name}", group = i.group, name = i.name);
+                envelope::matches(&f.filter, &own) || auto::other_name(s, owner, to).is_some_and(|n| envelope::matches(&f.filter, &n))
+            })
             .map(|(i, to)| Item {
                 value: auto::read(s, owner, &to).map_or(String::new(), |v| i.scale.show(v)),
                 used: used.contains(&to),
@@ -109,7 +113,7 @@ impl Studio {
         match k {
             E::Escape => {
                 self.carried.finder = None;
-                self.status = "No curve added".into();
+                self.status = say("No curve added").into();
             }
             E::Adjust(_) => {
                 let to = list.into_iter().nth(at).context("Nothing fits the filter")?.to;

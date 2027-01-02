@@ -51,7 +51,7 @@ pub(super) fn head(
             let cy = top + LEAST * 1.5;
             let a = Action::Pan(i);
             pan(d, v, i, left + 6., cy, right - left - 62., hue(v, i));
-            d.right(right - 9., cy, 10., &pan_text(gain[1]), MID);
+            d.right(right - 9., cy, 10., pan_text(gain[1]), MID);
             d.hit(a, left, cy - LEAST / 2., right - left - 8., LEAST);
         }
     }

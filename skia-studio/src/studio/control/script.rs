@@ -9,6 +9,7 @@
 //!
 //! `tables` has every word of the language with what it does. The reader of
 //! scripts and the help both go by it.
+use crate::lang::own;
 use std::rc::Rc;
 
 #[path = "script/device.rs"]
@@ -123,7 +124,7 @@ impl Value {
             // Without the tail that halves and thirds leave behind.
             Self::Num(n) if n.fract() == 0. && n.abs() < 1e15 => write!(out, "{}", *n as i64),
             Self::Num(n) => {
-                let s = format!("{n:.6}");
+                let s = told!("{n:.6}", n);
                 write!(out, "{}", s.trim_end_matches('0').trim_end_matches('.'))
             }
             Self::Text(t) => write!(out, "{t}"),
@@ -207,20 +208,21 @@ pub struct Fault {
     pub runaway: bool,
 }
 impl Fault {
-    pub fn new(line: u32, text: impl Into<String>) -> Self {
+    pub fn new(line: u32, text: impl Into<crate::lang::Said>) -> Self {
         Self {
             line,
-            text: text.into(),
+            text: text.into().into(),
             runaway: false,
         }
     }
 }
 impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Line {}: {}", self.line, self.text)
+        f.write_str(&told!("Line {n}: {what}", n = self.line, what = self.text))
     }
 }
 impl std::error::Error for Fault {}
+shows!(Fault);
 
 /// Bytes from a text such as `f0 7e ?? 06`. Two question marks fit any byte.
 pub fn pattern(text: &str) -> Result<Vec<Option<u8>>, String> {
@@ -228,8 +230,8 @@ pub fn pattern(text: &str) -> Result<Vec<Option<u8>>, String> {
         "??" => Ok(None),
         w if w.len() <= 2 => u8::from_str_radix(w, 16)
             .map(Some)
-            .map_err(|_| format!("\"{w}\" is not a byte. Bytes are written 00 to ff")),
-        w => Err(format!("\"{w}\" is not a byte. Bytes are written 00 to ff")),
+            .map_err(|_| told!("\"{w}\" is not a byte. Bytes are written 00 to ff", w = own(w))),
+        w => Err(told!("\"{w}\" is not a byte. Bytes are written 00 to ff", w = own(w))),
     };
     text.split_whitespace().map(one).collect()
 }

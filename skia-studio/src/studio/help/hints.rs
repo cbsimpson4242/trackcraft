@@ -12,12 +12,25 @@ pub struct Hint {
     /// What the user is at, and since when.
     at: Option<(Action, Instant)>,
     pub shown: Option<Action>,
+    /// Where the pointer is in its window, and since when.
+    still: Option<((f32, f32), Instant)>,
+    /// It rests here on no control. A text that was cut says there what it is
+    /// as a whole.
+    pub bare: Option<(f32, f32)>,
 }
 impl Hint {
+    /// The pointer moves in its window.
+    pub(in crate::studio) fn moved(&mut self, x: f32, y: f32) {
+        if self.still.is_none_or(|s| s.0 != (x, y)) {
+            self.still = Some(((x, y), Instant::now()));
+            self.bare = None;
+        }
+    }
     /// The next input begins the wait again.
     pub(in crate::studio) fn rest(&mut self) {
         self.at = self.at.map(|(a, _)| (a, Instant::now()));
-        self.shown = None;
+        self.still = self.still.map(|(p, _)| (p, Instant::now()));
+        (self.shown, self.bare) = (None, None);
     }
 }
 fn wait(h: Hints) -> Option<Duration> {
@@ -29,8 +42,8 @@ fn wait(h: Hints) -> Option<Duration> {
     }))
 }
 impl Studio {
-    /// The control that a note would be about.
-    fn hint_target(&self) -> Option<Action> {
+    /// If a note may come at all.
+    fn hint_free(&self) -> bool {
         let g = &self.desk.help;
         let busy = self.overlay()
             || self.pins_held().is_some()
@@ -43,7 +56,12 @@ impl Studio {
             || g.grab.is_some()
             || g.manual.is_some()
             || self.midi.roll.mods.alt;
-        if !g.live || busy {
+        g.live && !busy
+    }
+    /// The control that a note would be about.
+    fn hint_target(&self) -> Option<Action> {
+        let g = &self.desk.help;
+        if !self.hint_free() {
             return None;
         }
         // A field full of other things is no control.
@@ -101,7 +119,11 @@ impl Studio {
     pub(in crate::studio) fn hint_tick(&mut self) {
         let target = self.hint_target();
         let delay = wait(self.prefs.set.hints);
+        // In English no text of the program is ever cut.
+        let bare = target.is_none() && !self.desk.help.keyed && crate::lang::now().is_some() && self.hint_free();
         let h = &mut self.desk.help.hint;
+        let rested = |(at, since): ((f32, f32), Instant)| delay.is_some_and(|d| since.elapsed() >= d).then_some(at);
+        h.bare = h.still.filter(|_| bare).and_then(rested);
         if h.at.map(|a| a.0) != target {
             h.at = target.map(|a| (a, Instant::now()));
             h.shown = None;
@@ -117,7 +139,8 @@ impl Studio {
     /// Frames are needed until the note is there.
     pub(in crate::studio) fn hint_due(&self) -> bool {
         let h = &self.desk.help.hint;
-        h.at.is_some() && h.shown.is_none() && self.prefs.set.hints != Hints::Off
+        let bare = h.at.is_none() && h.still.is_some() && h.bare.is_none() && crate::lang::now().is_some() && self.hint_free();
+        (h.at.is_some() && h.shown.is_none() || bare) && self.prefs.set.hints != Hints::Off
     }
     pub(in crate::studio) fn hints_toggle(&mut self) -> Result<()> {
         let next = match self.prefs.set.hints {
@@ -126,7 +149,7 @@ impl Studio {
         };
         self.prefer(|s| s.hints = next);
         self.desk.help.hint.shown = None;
-        self.status = format!("Hints: {}", next.name());
+        self.status = said!("Hints: {next}", next = next.name());
         Ok(())
     }
     /// The value of a control in words, with its unit.
@@ -149,6 +172,9 @@ impl Studio {
     pub(in crate::studio) fn hint_wait_over(&mut self) {
         let past = Instant::now().checked_sub(Duration::from_secs(10));
         if let (Some((_, at)), Some(past)) = (&mut self.desk.help.hint.at, past) {
+            *at = past;
+        }
+        if let (Some((_, at)), Some(past)) = (&mut self.desk.help.hint.still, past) {
             *at = past;
         }
     }

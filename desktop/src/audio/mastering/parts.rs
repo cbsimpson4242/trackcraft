@@ -50,8 +50,8 @@ pub fn render_parts(
         let name = p.path.file_name().unwrap_or_default().to_string_lossy();
         ensure!(
             once.insert(&p.path),
-            "Two files would be called {name}. Choose other names"
-        );
+            "Two files would be called {name}. Choose other names",
+            name = crate::lang::own(&name));
     }
     let kernel = converter(s.rate, opts.spec.rate)?;
     let plan = |p: &Part| {
@@ -122,7 +122,7 @@ pub fn render_parts(
             for path in made {
                 let _ = std::fs::remove_file(path);
             }
-            return Err(e.error).with_context(|| format!("Could not create {}", p.path.display()));
+            return Err(e.error).with_context(|| told!("Could not create {path}", path = p.path.display()));
         }
         made.push(&p.path);
     }

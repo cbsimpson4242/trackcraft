@@ -62,16 +62,16 @@ impl Studio {
                 let (well, ill) = (now.usable().count(), now.troubled().count());
                 let ill = match ill {
                     0 => String::new(),
-                    n => format!("{n} more do not work"),
+                    n => told!("{n} more do not work", n),
                 };
                 if asked {
-                    self.status = line(&[&format!("{} here", plugs(well)), &ill]);
+                    self.status = line(&[&told!("{plugs} here", plugs = plugs(well)), &ill]).into();
                 } else if well > before {
-                    self.status = format!("{} new here", plugs(well - before));
+                    self.status = said!("{plugs} new here", plugs = plugs(well - before));
                 }
                 self.hosted.census.list = now.into();
             }
-            Err(e) if asked => self.status = format!("{e:#}"),
+            Err(e) if asked => self.status = said!("{e:#}", e),
             Err(_) => {}
         }
     }
@@ -80,13 +80,13 @@ impl Studio {
         if let Some(look) = &self.hosted.census.look {
             let (done, all) = look.progress();
             self.hosted.census.asked = true;
-            self.status = format!("Looking for plug-ins   •   {done} of {all} files done");
+            self.status = said!("Looking for plug-ins   •   {done} of {all} files done", done, all);
             ensure!(again.is_none(), "Wait for the search to end first");
             return Ok(());
         }
         self.status = match &again {
-            Some(path) => format!("Trying {} again", path.display()),
-            None => "Looking for plug-ins   •   The list has them when this is done".into(),
+            Some(path) => said!("Trying {path} again", path = path.display()),
+            None => say("Looking for plug-ins   •   The list has them when this is done").into(),
         };
         self.hosted.census.look = Some(Look::start(again)?);
         self.hosted.census.asked = true;
@@ -107,7 +107,7 @@ impl Studio {
         if std::mem::replace(&mut self.hosted.census.warned, true) {
             return self.plugs_agree();
         }
-        self.status = format!("{WARNING}   •   Do this again if you trust them all");
+        self.status = said!("{WARNING}   •   Do this again if you trust them all", WARNING);
         Ok(())
     }
     pub(super) fn plugs_at_start(&mut self) -> Result<()> {
@@ -118,7 +118,7 @@ impl Studio {
         let now = match turned {
             Ok(now) => now,
             Err(e) => {
-                self.status = format!("This choice cannot be kept: {e:#}");
+                self.status = said!("This choice cannot be kept: {e:#}", e);
                 return Ok(());
             }
         };
@@ -141,17 +141,17 @@ impl Studio {
         let now = match turned {
             Ok(now) => now,
             Err(e) => {
-                self.status = format!("This choice cannot be kept: {e:#}");
+                self.status = said!("This choice cannot be kept: {e:#}", e);
                 return Ok(());
             }
         };
         let left = now.usable().count() - now.offered().count();
         self.status = match now.prefer {
-            Prefer::Both => "A plug-in in two formats is listed twice".into(),
-            p => format!(
-                "{} where a plug-in has two formats   •   {} left out of the list",
-                p.name(),
-                plugs(left)
+            Prefer::Both => say("A plug-in in two formats is listed twice").into(),
+            p => said!(
+                "{what} where a plug-in has two formats   •   {plugs} left out of the list",
+                what = p.name(),
+                plugs = plugs(left)
             ),
         };
         self.hosted.census.list = now.into();
@@ -184,8 +184,8 @@ impl Studio {
             self.plugs_look(None)?;
         }
         self.status = match agreed {
-            true => format!("Looking for plug-ins in {}", path.display()),
-            false => format!("Plug-ins in {} can be found now", path.display()),
+            true => said!("Looking for plug-ins in {path}", path = path.display()),
+            false => said!("Plug-ins in {path} can be found now", path = path.display()),
         };
         Ok(())
     }
@@ -206,7 +206,7 @@ impl Studio {
             Scope::Plugins => {
                 let notes = self.plays_notes(self.sound_owner());
                 for (n, (file, p)) in c.offered().enumerate() {
-                    let kind = format!("{} {}", file.format(), p.kind.name());
+                    let kind = told!("{format} {kind}", format = file.format(), kind = p.kind.name());
                     let window = if p.editor { "Own window" } else { "No window" };
                     let about = line(&[&p.maker, window, &place(file)]);
                     let mut e = entry(n, p.name.clone(), kind, about);
@@ -218,15 +218,15 @@ impl Studio {
                     out.push(entry(
                         out.len(),
                         name.into(),
-                        "Plug-ins".into(),
+                        say("Plug-ins").into(),
                         about.into(),
                     ));
                 };
                 more(LOOK, WARNING);
                 more(FOLDERS, "Where they are looked for");
                 let now = match (c.prefer, c.usable().count() - c.offered().count()) {
-                    (Prefer::Both, _) => format!("Show both   •   {} of them", c.doubled()),
-                    (p, n) => format!("{} where there is a choice   •   {n} left out", p.name()),
+                    (Prefer::Both, _) => told!("Show both   •   {doubled} of them", doubled = c.doubled()),
+                    (p, n) => told!("{what} where there is a choice   •   {n} left out", what = p.name(), n),
                 };
                 if c.prefer != Prefer::Both || c.doubled() > 0 {
                     more(FORMATS, &now);
@@ -234,13 +234,13 @@ impl Studio {
                 match c.troubled().count() {
                     0 => {}
                     1 => more(TROUBLES, "One, with the reason"),
-                    n => more(TROUBLES, &format!("{n}, with the reasons")),
+                    n => more(TROUBLES, &told!("{n}, with the reasons", n)),
                 }
             }
             Scope::PluginTroubles => {
                 for (n, (file, p)) in c.troubled().enumerate() {
                     let how = if p.blocked { "blocked" } else { "not usable" };
-                    let how = format!("{} {how}", file.format());
+                    let how = told!("{format} {how}", format = file.format(), how);
                     let about = line(&[&p.problem, &p.maker, &place(file)]);
                     let mut e = entry(n, p.name.clone(), how, about);
                     e.why = self.plugs_busy();
@@ -254,13 +254,13 @@ impl Studio {
                         true => "Its plug-ins leave the list with it, not the disk",
                         false => "It is not there now",
                     };
-                    out.push(entry(n, name, "Folder".into(), there.into()));
+                    out.push(entry(n, name, say("Folder").into(), there.into()));
                 }
                 let new = entry(
                     out.len(),
                     ADD.into(),
-                    "Plug-ins".into(),
-                    "The usual places for CLAP and VST3 are always looked at".into(),
+                    say("Plug-ins").into(),
+                    say("The usual places for CLAP and VST3 are always looked at").into(),
                 );
                 out.push(new);
             }
@@ -292,7 +292,7 @@ impl Studio {
             (Scope::Plugins, _) => {
                 let (path, p) = pick(Box::new(self.census().offered())).context(GONE)?;
                 self.plugin_add_found(path, p.id)?;
-                self.status = format!("Adding {name} to {}", self.sound_channel());
+                self.status = said!("Adding {name} to {sound_channel}", name = known(name), sound_channel = self.sound_channel());
                 Ok(())
             }
             (Scope::PluginTroubles, _) => {
@@ -306,7 +306,7 @@ impl Studio {
                 // Whatever is being looked at may be in it.
                 self.hosted.census.look = None;
                 self.hosted.census.list = Census::remove_folder(&folder)?.into();
-                self.status = format!("Plug-ins are no longer looked for in {name}");
+                self.status = said!("Plug-ins are no longer looked for in {name}", name = known(name));
                 Ok(())
             }
         }

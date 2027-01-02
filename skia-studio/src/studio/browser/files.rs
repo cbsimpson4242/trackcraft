@@ -37,11 +37,11 @@ fn notes(path: &Path) -> Result<Session> {
         part.resize(part.bars.min(BARS));
         if !part.notes.is_empty() {
             let voice = session::Voice::Saw;
-            let t = session::sequence_track("Preview".into(), part, voice, 0, &[])?;
+            let t = session::sequence_track(say("Preview").into(), part, voice, 0, &[])?;
             s.tracks.push(t);
         }
     }
-    ensure!(!s.tracks.is_empty(), "No notes in the first {BARS} bars");
+    ensure!(!s.tracks.is_empty(), "No notes in the first {BARS} bars", BARS);
     Ok(s)
 }
 fn project(path: &Path) -> Result<Session> {

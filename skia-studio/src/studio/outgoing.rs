@@ -290,8 +290,8 @@ impl Studio {
         let tracks = self.reached();
         let first = *tracks.first().context(commands::NO_TRACKS)?;
         let name = match tracks[..] {
-            [i] => format!("Loop of {}", s.tracks[i].lane.name),
-            _ => format!("Loop of {}", count(tracks.len(), "track")),
+            [i] => told!("Loop of {name}", name = s.tracks[i].lane.name),
+            _ => told!("Loop of {count}", count = count(tracks.len(), "track")),
         };
         let all = |i: usize| kinds(&s.tracks[i], span);
         let sort = sort_of(all(first)[0]);
@@ -510,7 +510,7 @@ impl Studio {
         self.out_rest();
         if let Err(e) = self.out_write(freight, Then::Drag(self.out.number)) {
             self.out.order(Order::Failed);
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     /// Clips lie where they were while the pointer is elsewhere.
@@ -553,7 +553,7 @@ impl Studio {
     }
     pub fn out_abandon(&mut self) {
         self.window_abandon();
-        self.status = "Not handed over. It was let go over another window of the program".into();
+        self.status = say("Not handed over. It was let go over another window of the program").into();
     }
     /// The button came up inside, and what was dragged is where it belongs.
     pub fn out_home(&mut self) {
@@ -589,7 +589,7 @@ impl Studio {
                     self.out.phase = Phase::Watched;
                 }
             }
-            News::Over(true) => self.status = "Let go to hand it over".into(),
+            News::Over(true) => self.status = say("Let go to hand it over").into(),
             News::Over(false) if self.out.away() => self.status = self.out.hint().into(),
             News::Over(false) | News::Press => {}
             News::End(end) => return self.out_ended(end),
@@ -620,17 +620,17 @@ impl Studio {
         }
         let n = count(self.out.lent[0].len(), "file");
         let say = match end {
-            End::Taken => format!("Handed over {n}"),
+            End::Taken => told!("Handed over {n}", n),
             End::Refused => {
-                "Not handed over. Nothing there takes files, or it was cancelled".into()
+                say("Not handed over. Nothing there takes files, or it was cancelled").into()
             }
-            End::Cancelled => "Cancelled. The project stays as it was".into(),
-            End::Vanished => "Not handed over. The other program went away".into(),
-            End::Silent => "Not handed over. The other program gives no answer".into(),
+            End::Cancelled => say("Cancelled. The project stays as it was").into(),
+            End::Vanished => say("Not handed over. The other program went away").into(),
+            End::Silent => say("Not handed over. The other program gives no answer").into(),
             End::Failed if failed => return false,
-            End::Failed | End::Home => "Not handed over. The display system ended the drag".into(),
+            End::Failed | End::Home => say("Not handed over. The display system ended the drag").into(),
         };
-        self.status = say;
+        self.status = say.into();
         false
     }
     /// Escape belongs to what is on its way out.
@@ -656,11 +656,11 @@ impl Studio {
     /// What became of the copy.
     pub fn out_copied(&mut self, done: bool, files: usize) {
         self.status = match done {
-            true => format!(
-                "{} on the clipboard. Paste in a file manager",
-                count(files, "file")
+            true => said!(
+                "{count} on the clipboard. Paste in a file manager",
+                count = count(files, "file")
             ),
-            false => "This display system took no files for the clipboard".into(),
+            false => say("This display system took no files for the clipboard").into(),
         };
         self.status += &std::mem::take(&mut self.out.missing);
     }
@@ -699,7 +699,7 @@ impl Studio {
     fn folders_out(&self) -> Vec<PathBuf> {
         let own = self.file.as_ref().and_then(|f| {
             let name = f.file_stem()?.to_string_lossy();
-            Some(f.with_file_name(format!("{name} dragged out")))
+            Some(f.with_file_name(told!("{name} dragged out", name = own(&name))))
         });
         own.into_iter().chain(self.out.cache.clone()).collect()
     }

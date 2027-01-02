@@ -668,7 +668,7 @@ impl Editor {
         self.desk = locked(&effect.room().desk).clone();
         (self.taken, self.opened) = (false, None);
         self.grabbed.clear();
-        let title = CString::new(format!("{} - TrackCraft", cleaned(title))).unwrap_or_default();
+        let title = CString::new(told!("{cleaned} - TrackCraft", cleaned = cleaned(title))).unwrap_or_default();
         let scale = place.scale.or_else(|| self.scale()).filter(|s| *s != 1.);
         let Some(mut size) = effect.prepare(scale)? else {
             effect.float(&title, self.desk.above.map(|w| w as Window))?;

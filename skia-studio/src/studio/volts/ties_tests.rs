@@ -9,7 +9,7 @@ use crate::{
 
 fn rows(a: &Studio, group: &str) -> Vec<(String, String)> {
     let all = a.wires_tools().into_iter().filter(|t| t.group == group);
-    all.map(|t| (t.label, t.value)).collect()
+    all.map(|t| (t.label.into(), t.value)).collect()
 }
 fn press(a: &mut Studio, group: &str, name: &str, d: i32) -> Result<()> {
     a.refresh_tools(900.);

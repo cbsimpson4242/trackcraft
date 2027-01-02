@@ -141,8 +141,8 @@ impl<'a> Shelf<'a> {
     fn add(&mut self, media: Arc<Media>) -> Result<u16> {
         ensure!(
             self.bank.len() < bank::MAX_SAMPLES,
-            "This sound has more than {} samples",
-            bank::MAX_SAMPLES
+            "This sound has more than {what} samples",
+            what = bank::MAX_SAMPLES
         );
         self.bank.push(media);
         Ok((self.bank.len() - 1) as u16)
@@ -160,7 +160,7 @@ impl Groups {
             return i as u8 + 1;
         }
         if self.0.len() == CHOKES as usize {
-            report.lost(format!("Choke groups after the first {CHOKES}"));
+            report.lost(told!("Choke groups after the first {CHOKES}", CHOKES));
             return 0;
         }
         self.0.push(number);

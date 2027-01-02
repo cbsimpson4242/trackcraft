@@ -186,8 +186,8 @@ impl Studio {
         let (sign, wants) = self.strip_sign(a)?;
         let wants = self.strand_value(owner, &param, wants);
         Some(match sign {
-            Sign::Reads | Sign::Writes => sign.about().into(),
-            _ => format!("{}, which is at {wants}", sign.about()),
+            Sign::Reads | Sign::Writes => say(sign.about()).into(),
+            _ => told!("{about}, which is at {wants}", about = sign.about(), wants),
         })
     }
 

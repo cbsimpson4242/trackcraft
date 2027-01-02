@@ -32,8 +32,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let by = y + ph - 38.;
     let left = crate::session::range::Info::LONGEST.saturating_sub(text.text.chars().count());
     let note = match left {
-        ..=200 => format!("Room for {left} more characters"),
-        _ => "Enter begins a new line, Ctrl+Enter keeps the comment".into(),
+        ..=200 => told!("Room for {left} more characters", left),
+        _ => say("Enter begins a new line, Ctrl+Enter keeps the comment").into(),
     };
     let note = fit(d, &note, 11., pw - 14. - 226. - 26.);
     d.text(x + 16., by + 13., 11., &note, MID);
@@ -46,7 +46,7 @@ fn field(d: &mut Draw<'_>, t: &Writing, x: f32, y: f32, w: f32, shown: usize) {
     // The lines are measured before anything is drawn with them.
     let lines = {
         let d: &Draw<'_> = d;
-        t.lines(room, &|s| d.measure(s, SIZE))
+        t.lines(room, &|s| d.measure(own(s), SIZE))
     };
     let here = Writing::line_of(&lines, t.at);
     let last = lines.len().saturating_sub(shown);
@@ -73,7 +73,7 @@ fn field(d: &mut Draw<'_>, t: &Writing, x: f32, y: f32, w: f32, shown: usize) {
             d.rect(sx, ly, ex - sx, LINE, 0., PICKED);
         }
         let text = &t.text[line.from..line.to];
-        d.text(tx, ly + LINE / 2., SIZE, text, TEXT);
+        d.text(tx, ly + LINE / 2., SIZE, own(text), TEXT);
         if n == here {
             let cx = d.px(tx + at(t.at));
             d.caret(cx, ly + 1., LINE - 2.);
@@ -140,7 +140,7 @@ fn tip(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let probe = Writing::plain(text);
     let lines = {
         let d: &Draw<'_> = d;
-        probe.lines(320., &|s| d.measure(s, 11.))
+        probe.lines(320., &|s| d.measure(own(s), 11.))
     };
     let count = lines.len().min(MOST);
     let ends = |l: &crate::studio::comment::Line| l.marks.last().map_or(0., |m| m.1);
@@ -160,7 +160,7 @@ fn tip(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         let more = n + 1 == count && lines.len() > count;
         let text = &probe.text[line.from..line.to];
         let text = if more { "…" } else { text };
-        d.text(x + 9., y + 13.5 + n as f32 * 15., 11., text, TEXT);
+        d.text(x + 9., y + 13.5 + n as f32 * 15., 11., own(text), TEXT);
     }
 }
 /// A comment beside a name, as far as there is room.
@@ -169,7 +169,7 @@ pub(super) fn beside(d: &mut Draw<'_>, text: &str, x: f32, cy: f32, room: f32, i
     if text.is_empty() || room < 40. {
         return;
     }
-    let text = fit(d, text, 10., room);
+    let text = fit(d, own(text), 10., room);
     d.text(x, cy, 10., &text, ink);
 }
 /// The mark of something that has a comment, in its upper right corner.

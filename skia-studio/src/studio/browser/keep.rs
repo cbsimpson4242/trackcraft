@@ -124,7 +124,7 @@ const TAGS: &str = "Tags";
 const CREATOR: &str = "Creator";
 const COMMENT: &str = "Comment";
 const RATING: &str = "Rating";
-const KEY: &str = "Key";
+const KEY: &str = crate::lang::twice::TONALITY;
 const TEMPO: &str = "Tempo";
 const COLLECTION: &str = "Collection";
 /// What a preset of a track keeps besides its devices and its routing.
@@ -134,7 +134,7 @@ const CHILDREN: &str = "Tracks in it";
 fn switch(name: &'static str, on: bool) -> Field {
     let answers = ["No", "Yes"];
     let all = answers.iter().map(|x| x.to_string()).collect();
-    Field::new(name, answers[usize::from(on)].into(), 3).of(all)
+    Field::new(name, crate::lang::say(answers[usize::from(on)]).into(), 3).of(all)
 }
 
 /// What a thread has written.
@@ -166,7 +166,7 @@ impl Keeping {
 const DEFAULTS: &str = "Defaults";
 /// The name of the file with the default settings of a device.
 fn default_name(kind: Kind, device: &str) -> String {
-    lib::plain(&format!("{} - {device}", kind.name()))
+    lib::plain(&told!("{kind} - {device}", kind = kind.name(), device = known(device)))
 }
 fn read_defaults(dir: &Path) -> Defaults {
     let list = std::fs::read_dir(dir).into_iter().flatten().flatten();
@@ -259,19 +259,19 @@ impl Studio {
         source: Option<Source>,
     ) -> Result<()> {
         if let Some(why) = self.no_library() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.browser_start();
         self.ports_name(&mut content);
         let kind = content.kind();
         let about = self.about_new(name, kind);
         let mut form = Form::new(
-            format!("Save as preset   •   {}", kind.name()),
+            told!("Save as preset   •   {kind}", kind = kind.name()),
             "Save",
             Job::Save(Box::new(content), source),
             self.about_fields(What::Preset(kind), &about),
         );
-        form.note = "It goes to your library, with everything it needs inside".into();
+        form.note = say("It goes to your library, with everything it needs inside").into();
         if let Some(source) = source {
             form.fields.push(switch(CLIPS, false));
             form.fields.push(switch(CURVES, false));
@@ -300,7 +300,7 @@ impl Studio {
         }
         let stars = (0..=5).map(|n| n.to_string()).collect();
         let tempo = match a.tempo > 0. {
-            true => format!("{}", (a.tempo * 100.).round() / 100.),
+            true => told!("{what}", what = (a.tempo * 100.).round() / 100.),
             false => String::new(),
         };
         let keys = [
@@ -409,7 +409,7 @@ impl Studio {
             Source::Track(_) if keep == Keep::NOTHING => return Ok(None),
             Source::Track(i) => Whole::of(s, &[i], &[], keep)?,
             Source::Folder(id) => Whole::of(s, &[], &[id], keep)?,
-            Source::Bus(_) => anyhow::bail!("Save the chain of a bus instead"),
+            Source::Bus(_) => bail!("Save the chain of a bus instead"),
         };
         if matches!(source, Source::Folder(_)) && !on(CHILDREN) {
             whole.alone()?;
@@ -445,7 +445,7 @@ impl Studio {
         let clip = self.clip_kept()?;
         let p = Pattern::of(&self.now.session, self.now.track, &clip)?;
         let name = match clip.cue().name.as_str() {
-            "" => format!("{} pattern", self.owner_name(Owner::Track(self.now.track))),
+            "" => told!("{owner_name} pattern", owner_name = self.owner_name(Owner::Track(self.now.track))),
             name => name.into(),
         };
         self.save_form(Content::Pattern(p), name)
@@ -453,13 +453,13 @@ impl Studio {
     pub(in crate::studio) fn curve_save(&mut self) -> Result<()> {
         self.settle_save()?;
         let drawn = self.curve_drawn()?;
-        self.save_form(Content::Curve(drawn), "Automation curve".into())
+        self.save_form(Content::Curve(drawn), say("Automation curve").into())
     }
 
     /// A curve of a modulator, a module or a device.
     pub(in crate::studio) fn shape_save(&mut self, content: Content) -> Result<()> {
         self.settle_save()?;
-        self.save_form(content, "Drawn curve".into())
+        self.save_form(content, say("Drawn curve").into())
     }
 
     // ------------------------------------------------------------- defaults
@@ -521,14 +521,14 @@ impl Studio {
         let path = folder
             .join(DEFAULTS)
             .join(format!("{stem}.{}", preset::SUFFIX));
-        let mut about = self.about_new(format!("{device} default"), content.kind());
-        about.tags = vec!["Default".into()];
+        let mut about = self.about_new(told!("{device} default", device), content.kind());
+        about.tags = vec![say("Default").into()];
         // It counts at once, not when it is written. All are read again then,
         // and what is being read now does not know this one.
         self.browser.keep.reading = None;
         let defaults = Arc::make_mut(&mut self.browser.keep.defaults);
         defaults.insert(stem, Arc::new(content.clone()));
-        self.status = format!("New {device} devices begin like this one");
+        self.status = said!("New {device} devices begin like this one", device);
         self.browser.keep.work.push(std::thread::spawn(move || {
             write(&path, about, &content, true)?;
             Ok(Written {
@@ -551,7 +551,7 @@ impl Studio {
             "The library is being written. Try again in a moment"
         );
         let known = Arc::make_mut(&mut self.browser.keep.defaults).remove(&stem);
-        ensure!(known.is_some(), "{device} has no default of yours");
+        ensure!(known.is_some(), "{device} has no default of yours", device);
         let folder = self.library_folder().context("No library folder")?;
         let path = folder
             .join(DEFAULTS)
@@ -559,7 +559,7 @@ impl Studio {
         std::fs::remove_file(&path)?;
         self.library_look(vec![path]);
         self.defaults_read();
-        self.status = format!("New {device} devices begin with the settings of the factory");
+        self.status = said!("New {device} devices begin with the settings of the factory", device);
         Ok(())
     }
     pub(in crate::studio) fn defaults_read(&mut self) {
@@ -667,22 +667,22 @@ impl Studio {
             for f in &mut fields {
                 f.text.clear();
                 f.fresh = false;
-                f.hint = "As each of them has it".into();
+                f.hint = say("As each of them has it").into();
             }
-            fields[1].hint = "Added to each. A minus takes a tag away, as in -old".into();
+            fields[1].hint = say("Added to each. A minus takes a tag away, as in -old").into();
         } else if !first.describes_itself() {
             // The name of a file is its name.
             fields.remove(0);
         }
         let title = match many {
-            true => format!("Describe {} results", all.len()),
-            false => format!("Describe {}", first.about.name),
+            true => told!("Describe {all} results", all = all.len()),
+            false => told!("Describe {name}", name = first.about.name),
         };
         let mut form = Form::new(title, "Change", Job::Describe(all), fields);
         form.note = match many {
-            true => "Only the fields that you change are changed".into(),
-            false if first.describes_itself() => "The description is written into the file".into(),
-            false => "The file stays as it is. Your library remembers this".into(),
+            true => say("Only the fields that you change are changed").into(),
+            false if first.describes_itself() => say("The description is written into the file").into(),
+            false => say("The file stays as it is. Your library remembers this").into(),
         };
         self.form_open(form);
         Ok(())
@@ -709,11 +709,11 @@ impl Studio {
             }
         }
         self.browser.marked.clear();
-        self.status = format!("{} described", arrange::count(items.len(), "result"));
+        self.status = said!("{what} described", what = arrange::count(items.len(), "result"));
         if files.is_empty() {
             return Ok(());
         }
-        let say = arrange::count(files.len() + noted, "result") + " described";
+        let say = counted!(files.len() + noted, "{n} result described", "{n} results described");
         self.browser.keep.work.push(std::thread::spawn(move || {
             let mut out = Written {
                 files: vec![],
@@ -729,7 +729,7 @@ impl Studio {
                     *a = about;
                     (a.date, a.other) = (date, other);
                 })
-                .with_context(|| format!("{name} was not changed"))?;
+                .with_context(|| told!("{name} was not changed", name))?;
                 out.files.push(path.clone());
                 // In the user's folder a file is called like its preset.
                 let file = lib::plain(&name);
@@ -770,12 +770,12 @@ impl Studio {
             .of(sets)
             .hint("Type a name for a new one");
         let mut form = Form::new(
-            format!("Collection for {what}"),
+            told!("Collection for {what}", what),
             "Add",
             Job::Collect(ids),
             vec![field],
         );
-        form.note = "What is in it already is taken out of it".into();
+        form.note = say("What is in it already is taken out of it").into();
         self.form_open(form);
         Ok(())
     }
@@ -786,12 +786,12 @@ impl Studio {
         );
         let text = self.browser.filter.text.trim().to_string();
         let mut form = Form::new(
-            "Save this search as a collection".into(),
+            say("Save this search as a collection").into(),
             "Save",
             Job::Search,
             vec![Field::new(NAME, text, 80).hint("A name for it")],
         );
-        form.note = "It always holds whatever the search finds".into();
+        form.note = say("It always holds whatever the search finds").into();
         self.form_open(form);
         Ok(())
     }
@@ -805,7 +805,7 @@ impl Studio {
     pub(in crate::studio) fn collection_rename(&mut self) -> Result<()> {
         let name = self.collection_here()?.name;
         let field = Field::new(NAME, name.clone(), 80);
-        let title = format!("New name for {name}");
+        let title = told!("New name for {name}", name);
         self.form_open(Form::new(title, "Rename", Job::Rename(name), vec![field]));
         Ok(())
     }
@@ -815,14 +815,14 @@ impl Studio {
         if self.browser.sure.take().as_ref() != Some(&key) {
             self.browser.sure = Some(key);
             self.status =
-                format!("Delete the collection {name}? The same again does it. Its results stay");
+                said!("Delete the collection {name}? The same again does it. Its results stay", name);
             return Ok(());
         }
         self.browser
             .note(|b| b.collections.retain(|c| c.name != name));
         self.browser.filter.collection.retain(|c| *c != name);
         self.browser_again();
-        self.status = format!("Collection {name} deleted");
+        self.status = said!("Collection {name} deleted", name);
         Ok(())
     }
     fn collect_done(&mut self, name: &str, ids: &[String]) -> Result<()> {
@@ -830,8 +830,8 @@ impl Studio {
         let there = self.browser.book.collection(&name).cloned();
         ensure!(
             there.as_ref().is_none_or(|c| !c.smart()),
-            "{name} is a saved search. Choose another collection"
-        );
+            "{name} is a saved search. Choose another collection",
+            name);
         let all = there
             .as_ref()
             .is_some_and(|c| ids.iter().all(|id| c.items.contains(id)));
@@ -854,8 +854,8 @@ impl Studio {
         self.browser_again();
         let what = arrange::count(ids.len(), "result");
         self.status = match all {
-            true => format!("{what} taken out of {name}"),
-            false => format!("{what} added to {name}"),
+            true => said!("{what} taken out of {name}", what, name),
+            false => said!("{what} added to {name}", what, name),
         };
         Ok(())
     }
@@ -867,7 +867,7 @@ impl Studio {
         self.browser.sure = None;
         self.browser.carry = None;
         self.browser.form = Some(form);
-        self.status = "Enter confirms, Esc cancels, Tab goes to the next field".into();
+        self.status = say("Enter confirms, Esc cancels, Tab goes to the next field").into();
     }
     pub(in crate::studio) fn form_type(&mut self, text: &str) {
         let Some(form) = &mut self.browser.form else {
@@ -938,7 +938,7 @@ impl Studio {
             }
             Key::Close => {
                 self.browser.form = None;
-                self.status = "Cancelled".into();
+                self.status = say("Cancelled").into();
             }
             Key::Use(_) => return self.form_done(),
             _ => {}
@@ -985,11 +985,11 @@ impl Studio {
                 let path = path_for(&folder, content.kind(), &about.name);
                 let there = path.exists();
                 if there && form.sure.as_ref() != Some(&path) {
-                    form.note = format!(
-                        "There is a preset called {} already. Enter again replaces it",
-                        about.name
+                    form.note = told!(
+                        "There is a preset called {name} already. Enter again replaces it",
+                        name = about.name
                     );
-                    self.status = form.note.clone();
+                    self.status = form.note.clone().into();
                     form.sure = Some(path);
                     return Ok(false);
                 }
@@ -998,9 +998,9 @@ impl Studio {
                     None => None,
                 }
                 .unwrap_or_else(|| content.clone());
-                self.status = format!("Saving {}", about.name);
+                self.status = said!("Saving {name}", name = about.name);
                 self.browser.keep.work.push(std::thread::spawn(move || {
-                    let say = format!("{} saved in your library", about.name);
+                    let say = told!("{name} saved in your library", name = about.name);
                     write(&path, about, &content, there)?;
                     Ok(Written {
                         files: vec![path],
@@ -1035,7 +1035,7 @@ impl Studio {
                 self.browser
                     .note(|book| book.collect(&name, Some(filter)))?;
                 self.browser_again();
-                self.status = format!("Search saved as {name}");
+                self.status = said!("Search saved as {name}", name);
             }
             Job::Rename(old) => {
                 let (old, name) = (old.clone(), form.field(NAME).to_string());
@@ -1059,7 +1059,7 @@ impl Studio {
                     .filter(|n| **n == old)
                     .for_each(|n| *n = name.clone());
                 self.browser_again();
-                self.status = format!("{old} is called {name} now");
+                self.status = said!("{old} is called {name} now", old, name);
             }
         }
         Ok(true)
@@ -1075,7 +1075,7 @@ impl Studio {
             return Ok(());
         };
         let done = keep.work.remove(k).join();
-        let done = done.unwrap_or_else(|_| Err(anyhow::anyhow!("The writer stopped")));
+        let done = done.unwrap_or_else(|_| Err(anyhow!("The writer stopped")));
         if done.is_err() {
             self.defaults_read();
         }
@@ -1092,7 +1092,7 @@ impl Studio {
         }
         self.library_look(done.files);
         if !done.say.is_empty() {
-            self.status = done.say;
+            self.status = done.say.into();
         }
         if done.defaults {
             self.defaults_read();

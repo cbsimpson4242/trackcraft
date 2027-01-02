@@ -68,7 +68,7 @@ fn finish(a: &mut Studio) -> Vec<Order> {
     while a.out.busy() {
         assert!(began.elapsed().as_secs() < 30, "the files never come");
         std::thread::sleep(std::time::Duration::from_millis(1));
-        let _ = a.tick().map_err(|e| a.status = format!("{e:#}"));
+        let _ = a.tick().map_err(|e| a.status = format!("{e:#}").into());
     }
     orders(a)
 }

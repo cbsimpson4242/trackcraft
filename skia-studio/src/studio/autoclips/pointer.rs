@@ -260,7 +260,7 @@ impl Studio {
             Err(e) => {
                 // It stays where it still fitted.
                 self.now.session = old;
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
     }

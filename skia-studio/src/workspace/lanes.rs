@@ -88,7 +88,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
                 (_, Some(p)) => p.1.about(),
                 _ => v.studio.strand_hand_tool().about(),
             };
-            format!("{group} • {name}   •   {about}")
+            told!("{group} • {name}   •   {about}", group, name, about)
         }
         Part::Name(n)
         | Part::Fold(n)
@@ -103,10 +103,10 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
                 return String::new();
             };
             let (group, name) = v.studio.strand_name(s.place.owner, &s.place.param);
-            format!("{group} • {name}: {about}")
+            told!("{group} • {name}: {about}", group, name, about)
         }
         Part::Open(o) | Part::Add(o) | Part::Reads(o) | Part::Mode(o) | Part::Back(o) => {
-            format!("{}: {about}", owner(o))
+            told!("{owner}: {about}", owner = owner(o), about)
         }
         _ => about.into(),
     }
@@ -145,10 +145,11 @@ fn press(
     x: f32,
     y: f32,
     w: f32,
-    label: &str,
+    label: impl Show,
     lit: bool,
     accent: u32,
 ) {
+    let label = &label.said();
     let a = action(p);
     key(d, x, y, w, 16., lit, accent, heat(v, a));
     let ink = match (lit, accent) {
@@ -254,30 +255,35 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
     d.hit(a, x, y, HEAD + axis.w, STRIP_H - 1.);
     let ky = y + 2.;
     let mut at = x + 8.;
-    press(d, v, Part::Add(owner), at, ky, 34., "Add", false, LIT);
-    at += 37.;
+    let mode = v.studio.strand_own_mode(owner);
+    let name = if mode == 0 { "Write –" } else { curve::MODES[mode] };
+    // Longer words of another language get the room of the head.
+    let mut wide = [34., 36., 46., 36.];
+    if lang::now().is_some() {
+        let words = ["Add", "Read", name, "Back"];
+        let need: Vec<f32> = (0..4).map(|i| (d.measure(known(words[i]), 10.) + 8.).max(wide[i])).collect();
+        let count = if shelf.held.is_empty() { 3 } else { 4 };
+        let most = even(need[..count].iter().copied(), HEAD - 12. - 3. * count as f32);
+        wide = std::array::from_fn(|i| need[i].min(most).floor());
+    }
+    press(d, v, Part::Add(owner), at, ky, wide[0], "Add", false, LIT);
+    at += wide[0] + 3.;
     press(
         d,
         v,
         Part::Reads(owner),
         at,
         ky,
-        36.,
+        wide[1],
         "Read",
         !shelf.deaf,
         LIT,
     );
-    at += 39.;
-    let mode = v.studio.strand_own_mode(owner);
-    let name = if mode == 0 {
-        "Write –"
-    } else {
-        curve::MODES[mode]
-    };
-    press(d, v, Part::Mode(owner), at, ky, 46., name, mode > 0, RED);
-    at += 49.;
+    at += wide[1] + 3.;
+    press(d, v, Part::Mode(owner), at, ky, wide[2], name, mode > 0, RED);
+    at += wide[2] + 3.;
     if !shelf.held.is_empty() {
-        press(d, v, Part::Back(owner), at, ky, 36., "Back", true, AMBER);
+        press(d, v, Part::Back(owner), at, ky, wide[3], "Back", true, AMBER);
     }
     let end = axis.x + axis.w - 6.;
     let at = axis.x + 8.;
@@ -288,13 +294,13 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
             .filter(|r| r.param != Param::Tempo)
             .count();
         let text = match (n, owner) {
-            (0, _) => "A curve lies over the clips".into(),
-            (n, Owner::PROJECT) => format!("{} of the master", arrange::count(n, "lane")),
+            (0, _) => say("A curve lies over the clips").into(),
+            (n, Owner::PROJECT) => told!("{what} of the master", what = arrange::count(n, "lane")),
             (n, Owner::Bus(_)) => {
-                format!(
-                    "{} of {}",
-                    arrange::count(n, "lane"),
-                    v.studio.strand_owner(owner)
+                told!(
+                    "{what} of {strand_owner}",
+                    what = arrange::count(n, "lane"),
+                    strand_owner = v.studio.strand_owner(owner)
                 )
             }
             (n, _) => arrange::count(n, "lane"),
@@ -311,7 +317,7 @@ pub(super) fn tools(d: &mut Draw<'_>, v: &View<'_>, owner: Owner, (at, end, ky):
     let mut at = at;
     let room = end - at;
     // A key takes the room of its word, for as long as there is some.
-    let mut put = |d: &mut Draw<'_>, p: Part, label: &str, lit: bool| {
+    let mut put = |d: &mut Draw<'_>, p: Part, label: &'static str, lit: bool| {
         let w = (d.measure(label, 10.) + 14.).round();
         if at + w <= end {
             press(d, v, p, at, ky, w, label, lit, LIT);
@@ -326,61 +332,65 @@ pub(super) fn tools(d: &mut Draw<'_>, v: &View<'_>, owner: Owner, (at, end, ky):
         return;
     }
     let hand = v.studio.strand_hand_tool();
-    for t in Tool::ALL {
-        put(d, Part::Tool(t), t.name(), t == hand);
-    }
-    let follow = v.session.strands.follow;
-    put(d, Part::Do(Do::Follow), "With clips", follow);
+    let mut keys: Vec<(Part, String, bool)> = Tool::ALL.map(|t| (Part::Tool(t), say(t.name()).into(), t == hand)).into();
+    keys.push((Part::Do(Do::Follow), say("With clips").into(), v.session.strands.follow));
     if let Some(p) = l.at.as_ref().filter(|p| p.param != Param::Tempo) {
         let (name, own) = v.studio.strand_rule_name(p.owner, &p.param);
-        put(d, Part::Do(Do::Rule), name, own);
+        keys.push((Part::Do(Do::Rule), say(name).into(), own));
     }
     let mut what: Vec<(Do, String)> = vec![];
     match hand {
         Tool::Point => {
             let place = l.at.as_ref().filter(|p| p.owner == owner);
             let way = place.map(|p| v.studio.strand_way_name(p));
-            what.push((Do::Way, way.unwrap_or("Straight").into()));
-            what.push((Do::Thin, "Thin".into()));
-            what.push((Do::Range, "Random".into()));
-            what.push((Do::Dice, "New dice".into()));
+            what.push((Do::Way, lang::say(way.unwrap_or("Straight")).into()));
+            what.push((Do::Thin, say("Thin").into()));
+            what.push((Do::Range, say("Random").into()));
+            what.push((Do::Dice, say("New dice").into()));
         }
         Tool::Range => {
             what.push((
                 Do::Anchor,
-                format!("Around {}", l.anchor.name().to_lowercase()),
+                told!("Around {anchor}", anchor = lang::lower(l.anchor.name())),
             ));
-            what.push((Do::Reverse, "Reverse".into()));
-            what.push((Do::Mirror, "Mirror".into()));
-            what.push((Do::Thin, "Thin".into()));
-            what.push((Do::Again, "Repeat".into()));
-            what.push((Do::Block(Deed::Make), Deed::Make.name().into()));
+            what.push((Do::Reverse, say("Reverse").into()));
+            what.push((Do::Mirror, say("Mirror").into()));
+            what.push((Do::Thin, say("Thin").into()));
+            what.push((Do::Again, say("Repeat").into()));
+            what.push((Do::Block(Deed::Make), say(Deed::Make.name()).into()));
         }
-        Tool::Pencil => what.push((Do::Close, format!("Within {:.1}%", l.close * 100.))),
+        Tool::Pencil => what.push((Do::Close, told!("Within {close:.1}%", close = l.close * 100.))),
         Tool::Shape => {
-            what.push((Do::Wave, l.wave.name().into()));
-            what.push((Do::Period, strands::period_name(l.period).into()));
-            what.push((Do::Depth, format!("Depth {:.0}%", l.depth * 100.)));
+            what.push((Do::Wave, say(l.wave.name()).into()));
+            what.push((Do::Period, say(strands::period_name(l.period)).into()));
+            what.push((Do::Depth, told!("Depth {depth:.0}%", depth = l.depth * 100.)));
             if l.wave == crate::session::lanes::draw::Wave::Random {
-                what.push((Do::Seed, format!("Steps {}", l.seed)));
+                what.push((Do::Seed, told!("Steps {seed}", seed = l.seed)));
             }
             what.push((
                 Do::Anchor,
-                format!("From {}", l.anchor.name().to_lowercase()),
+                told!("From {anchor}", anchor = lang::lower(l.anchor.name())),
             ));
         }
         Tool::Line | Tool::Knife | Tool::Erase => {}
     }
-    at += 8.;
-    let mut put = |d: &mut Draw<'_>, p: Part, label: &str| {
-        let w = (d.measure(label, 10.) + 14.).round();
+    let first = keys.len();
+    keys.extend(what.into_iter().map(|(p, label)| (Part::Do(p), label, false)));
+    let natural = |d: &Draw<'_>, label: &String| (d.measure(label, 10.) + 14.).round();
+    // The words of another language get narrower keys before one has no place.
+    let most = match lang::now().is_some() {
+        true => even(keys.iter().map(|k| natural(d, &k.1)), room - 8. - 3. * keys.len() as f32).max(26.),
+        false => f32::MAX,
+    };
+    for (n, (p, label, lit)) in keys.into_iter().enumerate() {
+        if n == first {
+            at += 8.;
+        }
+        let w = natural(d, &label).min(most.floor());
         if at + w <= end {
-            press(d, v, p, at, ky, w, label, false, LIT);
+            press(d, v, p, at, ky, w, &label, lit, LIT);
         }
         at += w + 3.;
-    };
-    for (p, label) in what {
-        put(d, Part::Do(p), &label);
     }
 }
 /// One lane with its name.
@@ -559,14 +569,14 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
         }
     }
     let group = if sleeps {
-        format!("Resting • {group}")
+        told!("Resting • {group}", group)
     } else {
         group
     };
     let room = right - x - 28. - shift;
     // Two letters of it say nothing.
     let (group, size) = match room < 60. {
-        true => { let (g, s) = told(d, &[&group], 10., room); (g.to_string(), s) }
+        true => { let (g, s) = told(d, &[own(&group)], 10., room); (g.0.to_string(), s) }
         false => snug(d, &group, 10., room),
     };
     d.text(x + 25. + shift, q, size, &group, DIM);
@@ -641,7 +651,7 @@ pub(super) fn cover(
     let now = v.studio.strand_now(s.place.owner, &s.place.param);
     let now = v.studio.strand_value(s.place.owner, &s.place.param, now);
     if s.h >= 24. {
-        let text = fit(d, &format!("{group} • {name}   {now}"), 10., axis.w * 0.5);
+        let text = fit(d, &told!("{group} • {name}   {now}", group, name, now), 10., axis.w * 0.5);
         let w = d.measure(&text, 10.) + 12.;
         d.bezel(axis.x + 4., y + 2., w, 15., 3., EDGE, PANEL);
         d.text(axis.x + 10., y + 9.5, 10., &text, TEXT);
@@ -938,7 +948,7 @@ pub(super) fn working(
         d.circle(x, py, 2.5, TEXT);
     }
     let text = v.studio.strand_value(owner, param, value);
-    let mut text = format!("{text}   {}", bars(v, at));
+    let mut text = told!("{text}   {bars}", text, bars = bars(v, at));
     // A lane below a strip may have no room for the place in time.
     if s.place.cell && d.measure(&text, 10.) + 14. > axis.w {
         text = v.studio.strand_value(owner, param, value);
@@ -1035,10 +1045,10 @@ pub(super) fn chooser(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h:
         d.right(end - 4., cy, 10., &text, DIM);
         end -= 14. + d.measure(&text, 10.);
     }
-    let text = format!(
-        "{} of {}",
-        arrange::count(count, "setting"),
-        v.studio.strand_owner(f.owner)
+    let text = told!(
+        "{what} of {strand_owner}",
+        what = arrange::count(count, "setting"),
+        strand_owner = v.studio.strand_owner(f.owner)
     );
     let text = fit(d, &text, 11., end - x - field - 26.);
     d.text(x + field + 18., cy, 11., &text, MID);
@@ -1050,12 +1060,13 @@ pub(super) fn chooser(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h:
         .touched
         .as_ref()
         .map(|t| v.studio.strand_name(t.0, &t.1).1);
-    let last = last.map_or("Last moved: none".into(), |n| format!("Last moved: {n}"));
+    let last = last.map_or(told!("Last moved: none"), |n| told!("Last moved: {n}", n));
     for (p, label, lit) in [
-        (Part::Used, "With a curve", f.used),
-        (Part::Last, &fit(d, &last, 10., 180.), false),
-        (Part::Every, "A lane for every curve", false),
+        (Part::Used, told!("With a curve"), f.used),
+        (Part::Last, fit(d, &last, 10., 180.), false),
+        (Part::Every, told!("A lane for every curve"), false),
     ] {
+        let label = &label;
         let kw = d.measure(label, 10.) + 16.;
         press(d, v, p, kx, ky, kw, label, lit, LIT);
         kx += kw + 5.;

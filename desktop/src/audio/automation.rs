@@ -35,7 +35,8 @@ use crate::session::{
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
     tempo, Clip, Fx, Instrument, Lane, Rate, Section, Session, MAX_FRAMES,
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::{known, own, say, Context};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::VecDeque, sync::Arc};
 use trackcraft_native::dsp::{lowpass, Effect};
@@ -761,41 +762,41 @@ impl Scale {
             Scale::Own(r) => r,
         };
         match r.unit {
-            Unit::Gain if v < 0.001 => "-inf dB".into(),
+            Unit::Gain if v < 0.001 => say("-inf dB").into(),
             // Avoid printing negative zero at unity.
-            Unit::Gain => format!("{:.1} dB", (200. * v.xlog10()).round() / 10. + 0.),
+            Unit::Gain => told!("{what:.1} dB", what = (200. * v.xlog10()).round() / 10. + 0.),
             Unit::Pan => match (v * 100.).round() as i32 {
-                0 => "C".into(),
-                n if n < 0 => format!("{} L", -n),
-                n => format!("{n} R"),
+                0 => say("C").into(),
+                n if n < 0 => told!("{number} L", number = -n),
+                n => told!("{number} R", number = n),
             },
             Unit::Cross => match (v * 200. - 100.).round() as i32 {
-                0 => "Middle".into(),
+                0 => say("Middle").into(),
                 n if n < 0 => format!("{} A", -n),
                 n => format!("{n} B"),
             },
-            Unit::Switch => if v >= 0.5 { "On" } else { "Off" }.into(),
-            Unit::Percent => format!("{:.0}%", v * 100.),
-            Unit::Db => format!("{v:.1} dB"),
-            Unit::Hz if v >= 1000. => format!("{:.2} kHz", v / 1000.),
-            Unit::Hz => format!("{v:.0} Hz"),
-            Unit::Ms if v >= 1000. => format!("{:.2} s", v / 1000.),
-            Unit::Ms if v >= 100. => format!("{v:.0} ms"),
-            Unit::Ms => format!("{v:.1} ms"),
-            Unit::Beats => format!("{v:.2} beats"),
-            Unit::Ratio => format!("{v:.1}:1"),
-            Unit::Semitones => format!("{v:+.1} st"),
-            Unit::Cents => format!("{:+.0} ct", v),
-            Unit::Whole => format!("{v:.0}"),
-            Unit::Tempo => format!("{v:.2} BPM"),
+            Unit::Switch => say(if v >= 0.5 { "On" } else { "Off" }).into(),
+            Unit::Percent => told!("{number:.0}%", number = v * 100.),
+            Unit::Db => told!("{v:.1} dB", v),
+            Unit::Hz if v >= 1000. => told!("{number:.2} kHz", number = v / 1000.),
+            Unit::Hz => told!("{v:.0} Hz", v),
+            Unit::Ms if v >= 1000. => told!("{number:.2} s", number = v / 1000.),
+            Unit::Ms if v >= 100. => told!("{v:.0} ms", v),
+            Unit::Ms => told!("{v:.1} ms", v),
+            Unit::Beats => told!("{v:.2} beats", v),
+            Unit::Ratio => told!("{v:.1}:1", v),
+            Unit::Semitones => told!("{v:+.1} st", v),
+            Unit::Cents => told!("{what:+.0} ct", what = v),
+            Unit::Whole => told!("{v:.0}", v),
+            Unit::Tempo => told!("{v:.2} BPM", v),
             Unit::Offset => relative::offset(v),
             Unit::Paces => relative::paces(v),
-            Unit::Named(all) => all.get(v as usize).map_or("", |x| x.1).into(),
+            Unit::Named(all) => all.get(v as usize).map_or("", |x| say(x.1)).into(),
             Unit::Hosted(uid, id) => match plugins::live::text(uid, id, v) {
                 Some(text) => text,
-                None if r.steps == 1 => if norm >= 0.5 { "On" } else { "Off" }.into(),
-                None if r.steps > 0 => format!("{v:.0}"),
-                None => format!("{v:.3}"),
+                None if r.steps == 1 => say(if norm >= 0.5 { "On" } else { "Off" }).into(),
+                None if r.steps > 0 => told!("{v:.0}", v),
+                None => told!("{v:.3}", v),
             },
         }
     }
@@ -920,10 +921,10 @@ pub fn zone_param(l: &Lane, at: usize, place: Place) -> Option<Param> {
 }
 /// What a pad of the drum machine is called, or a group of settings.
 fn patch_group(p: &instruments::Patch, i: usize) -> String {
-    let title = p.kind.layout().title(i);
+    let title = known(p.kind.layout().title(i)).words();
     match instruments::pad_at(p.kind, i) {
         Some((pad, _)) => match p.pad_name(pad) {
-            Some(name) => format!("{title} {name}"),
+            Some(name) => told!("{title} {name}", title, name = own(&name)),
             None => title.into(),
         },
         None => title.into(),
@@ -938,8 +939,8 @@ fn patch_name(p: &instruments::Patch, i: usize) -> Option<String> {
     let knob = knob.or_else(|| p.knob_name(i));
     match knob {
         Some("-") => None,
-        Some(name) => Some(name.into()),
-        None => Some(p.kind.layout().param(i).name.into()),
+        Some(name) => Some(say(name).into()),
+        None => Some(say(p.kind.layout().param(i).name).into()),
     }
 }
 /// What the lane's own instrument reacts to.
@@ -1262,13 +1263,13 @@ fn device(l: &Lane, id: u16) -> Option<usize> {
     device_ids(l).iter().position(|&d| d == id)
 }
 
-fn sound_info(patch: &sound::Patch, word: &str, id: u16, kind: sound::Kind, k: u8) -> Option<Info> {
+fn sound_info(patch: &sound::Patch, word: &'static str, id: u16, kind: sound::Kind, k: u8) -> Option<Info> {
     let at = patch.index_of(id)?;
     let m = patch.module(at).filter(|m| m.kind == kind)?;
     let spec = m.kind.specs().get(k as usize)?;
     Some(Info {
-        group: format!("{word} {} {}", at + 1, kind.name()),
-        name: spec.name.into(),
+        group: told!("{word} {at} {kind}", word, at = at + 1, kind = kind.name()),
+        name: say(spec.name).into(),
         scale: Scale::Sound(spec),
     })
 }
@@ -1294,13 +1295,25 @@ fn module_host_mut(p: &mut sound::Patch, id: u16) -> Option<&mut plugins::Plugin
 fn send_info(s: &Session, sends: &[routing::Send], bus: u16) -> Option<Info> {
     sends.iter().find(|x| x.bus == bus)?;
     Some(Info {
-        group: "Sends".into(),
-        name: format!("To {}", s.routing.bus(bus)?.name),
+        group: say("Sends").into(),
+        name: told!("To {name}", name = s.routing.bus(bus)?.name),
         scale: FADER,
     })
 }
 
-/// Describe a parameter, or None once it no longer exists.
+/// What a project keeps as the name of a parameter, for the time when it is
+/// gone. That is in English everywhere.
+pub fn label(s: &Session, owner: Owner, param: &Param) -> Option<String> {
+    crate::lang::plainly(|| info(s, owner, param).map(|i| i.label()))
+}
+/// The English group and name where the program speaks another language, so
+/// that a search finds either.
+pub fn other_name(s: &Session, owner: Owner, param: &Param) -> Option<String> {
+    crate::lang::now()?;
+    crate::lang::plainly(|| info(s, owner, param).map(|i| format!("{} {}", i.group, i.name)))
+}
+/// Describe a parameter, or None once it no longer exists. It is in the
+/// language of the program.
 pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
     if matches!(owner, Owner::Clip(..)) && param.strip() {
         return None;
@@ -1310,12 +1323,19 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
     }
     let owner = owner.host();
     if let Param::Modulator { .. } | Param::Route { .. } = param {
-        return modulation::info(modulation::all(s, owner)?, param);
+        let all = modulation::all(s, owner)?;
+        let mut out = modulation::info(all, param)?;
+        if let (Param::Route { modulator, route }, true) = (param, crate::lang::now().is_some()) {
+            // It keeps what it moves in English.
+            let to = &all.get(*modulator)?.route(*route)?.to;
+            out.name = info(s, owner, to).map_or(out.name, |i| i.label());
+        }
+        return Some(out);
     }
     let of = |group: &str, name: &str, scale| {
         Some(Info {
-            group: group.into(),
-            name: name.into(),
+            group: known(group).words().into(),
+            name: known(name).words().into(),
             scale,
         })
     };
@@ -1328,7 +1348,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
                 Param::Crossfade => of("Master", "Crossfader", CROSS),
                 Param::CueLevel => of("Master", "Cue level", FADER),
                 Param::CueMix => of("Master", "Cue mix", PART),
-                Param::Trim(t) => of("Stem types", &format!("{} trim", t.name()), FADER),
+                Param::Trim(t) => of("Stem types", &told!("{what} trim", what = t.name()), FADER),
                 Param::Global(k) if (*k as usize) < modulation::kinds::KNOBS => {
                     of("Project", &s.globals.name(*k as usize), PART)
                 }
@@ -1353,7 +1373,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
                     param,
                 } => sound_info(&b.effects, "Effect", *module, *kind, *param),
                 Param::Hosted { module, id } => hosted_info(module_host(&b.effects, *module)?, *id),
-                Param::Macro(n) if *n < 4 => of("Effects", &format!("Macro {}", n + 1), PART),
+                Param::Macro(n) if *n < 4 => of("Effects", &told!("Macro {number}", number = n + 1), PART),
                 _ => None,
             };
         }
@@ -1364,8 +1384,8 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
 fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
     let of = |group: &str, name: &str, scale| {
         Some(Info {
-            group: group.into(),
-            name: name.into(),
+            group: known(group).words().into(),
+            name: known(name).words().into(),
             scale,
         })
     };
@@ -1395,14 +1415,14 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
                 return quick.then(|| of("Quick filter", name, scale))?;
             }
             let at = device(l, *id).filter(|&i| l.chain[i].fx == *fx)?;
-            of(&format!("Device {} {fx:?}", at + 1), name, scale)
+            of(&told!("Device {at} {fx}", at = at + 1, fx = crate::lang::choice(&fx)), name, scale)
         }
         Param::Module {
             module,
             kind,
             param,
         } => sound_info(&l.sound, "Sound", *module, *kind, *param),
-        Param::Macro(n) if *n < 4 => of("Sound", &format!("Macro {}", n + 1), PART),
+        Param::Macro(n) if *n < 4 => of("Sound", &told!("Macro {number}", number = n + 1), PART),
         Param::Macro(_) => None,
         Param::Node { node, kind, param } => {
             let at = l.modular.index_of(*node)?;
@@ -1410,9 +1430,9 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
             let spec = n.kind.info().params.get(*param as usize)?;
             of(
                 &match n.name.as_str() {
-                    "" => format!("Patch {} {}", at + 1, kind.name()),
+                    "" => told!("Patch {at} {kind}", at = at + 1, kind = kind.name()),
                     // A name of its own is easier to find.
-                    name => format!("Patch {} {name}", at + 1),
+                    name => told!("Patch {at} {name}", at = at + 1, name = crate::lang::own(name)),
                 },
                 spec.name,
                 Scale::Node(spec),
@@ -1427,7 +1447,7 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
             let d = Some(effects(l)[at]).filter(|d| d.kind == *kind)?;
             let (spec, _) = d.setting(*param)?;
             of(
-                &format!("Notes {} {}", at + 1, kind.name()),
+                &told!("Notes {at} {kind}", at = at + 1, kind = kind.name()),
                 &d.setting_name(*param)?,
                 Scale::Notes(spec),
             )
@@ -1448,7 +1468,7 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
                 name => name,
             };
             of(
-                &format!("Notes {} Patch {} {name}", at + 1, k + 1),
+                &told!("Notes {at} Patch {number} {name}", at = at + 1, number = k + 1, name = crate::lang::own(name)),
                 spec.name,
                 Scale::Node(spec),
             )
@@ -1475,7 +1495,7 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
             let z = &patch(l)?.zones[at];
             let (name, scale) = place_scale(*place);
             of(
-                format!("Zone {} {}", at + 1, z.name).trim_end(),
+                told!("Zone {at} {name}", at = at + 1, name = z.name).trim_end(),
                 name,
                 scale,
             )
@@ -1507,20 +1527,20 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
             let at = r.index(*cell)?;
             let i = lane_info(s, &r.cells[at].lane, param)?;
             Some(Info {
-                group: format!("{} {} {}", r.cells[at].title(), at + 1, i.group),
+                group: told!("{title} {at} {group}", title = r.cells[at].title(), at = at + 1, group = i.group),
                 ..i
             })
         }
         Param::Rig(k) => {
             let r = l.rig.as_ref()?;
             let spec = r.specs().get(*k as usize)?;
-            of(r.title(), spec.name, Scale::Sound(spec))
+            of(r.title().text(), spec.name, Scale::Sound(spec))
         }
         Param::Edge { cell, edge } => {
             let r = l.rig.as_ref()?;
             let at = r.index(*cell)?;
             let spec = rig::EDGES.get(*edge as usize)?;
-            let group = format!("{} {}", r.cells[at].title(), at + 1);
+            let group = told!("{title} {at}", title = r.cells[at].title(), at = at + 1);
             of(&group, spec.name, Scale::Sound(spec))
         }
     }
@@ -2141,9 +2161,9 @@ fn external(l: &Lane, cc: u8) -> Option<&(u8, u8)> {
 /// Name of a controller, with those that are messages of their own.
 pub fn control_name(cc: u8) -> String {
     match cc {
-        128 => "Channel pressure".into(),
-        129 => "Pitch bend".into(),
-        130 => "Program".into(),
+        128 => say("Channel pressure").into(),
+        129 => say("Pitch bend").into(),
+        130 => say("Program").into(),
         cc => format!("CC {cc}"),
     }
 }
@@ -2693,7 +2713,7 @@ pub(crate) fn store_whole(
         }
     }
     settle(s, owner, param);
-    let label = info(s, owner, param).map(|i| i.label());
+    let label = label(s, owner, param);
     let list = curves_mut(s, owner, param).context("Choose a track or bus")?;
     match list.iter_mut().find(|c| c.param == *param) {
         Some(c) => {

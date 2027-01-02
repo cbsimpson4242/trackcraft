@@ -95,7 +95,7 @@ impl Silent {
     /// Go on. Some once there is a result.
     pub fn poll(&mut self) -> Option<Result<Quiet>> {
         if self.stats.failed.load(Relaxed) {
-            return Some(Err(anyhow::anyhow!("The audio device went away")));
+            return Some(Err(anyhow!("The audio device went away")));
         }
         if self.done() >= 1. || self.stats.finished.load(Relaxed) {
             let gaps = self.rig.report().dropouts.saturating_sub(self.gaps);
@@ -104,7 +104,7 @@ impl Silent {
         }
         // A device that takes much longer does not run.
         let slow = self.began.elapsed() > Duration::from_secs(u64::from(SECONDS) * 3);
-        slow.then(|| Err(anyhow::anyhow!("The audio device does not run")))
+        slow.then(|| Err(anyhow!("The audio device does not run")))
     }
 }
 impl Drop for Silent {

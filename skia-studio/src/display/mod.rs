@@ -97,8 +97,8 @@ impl Known {
                 Trait("Window positions", "Restored", Works, "Windows come back where they were"),
                 Trait("Title bars", "By the desktop", Works, "The desktop draws the title bars"),
                 match self.source {
-                    "" => Trait("Scale", "Not stated", Partly, "The desktop states no density, so everything is drawn at 100%. The interface scale makes it larger"),
-                    from => Trait("Scale", from, Works, "The scale of the display comes from here. Displays that share one density cannot differ"),
+                    "" => Trait(crate::lang::twice::arm::DISPLAY_SCALE, "Not stated", Partly, "The desktop states no density, so everything is drawn at 100%. The interface scale makes it larger"),
+                    from => Trait(crate::lang::twice::arm::DISPLAY_SCALE, from, Works, "The scale of the display comes from here. Displays that share one density cannot differ"),
                 },
                 Trait("Plug-in windows", "Direct", Works, "Plug-ins open their windows on the same display system"),
                 Trait("Dragging out", "As files", Works, "What is dragged out of the window arrives in other programs as files. Escape cancels"),
@@ -114,8 +114,8 @@ impl Known {
                 Titles::Own => Trait("Title bars", "Plain", Partly, "The desktop draws no title bars and the library libdecor is missing, so TrackCraft draws a plain one"),
             },
             match f.fractions() {
-                true => Trait("Scale", "Exact", Works, "Scales between whole numbers are drawn pixel by pixel"),
-                false => Trait("Scale", "Whole numbers", Partly, "The desktop only tells whole scales. It makes the picture smaller for those between, which looks softer"),
+                true => Trait(crate::lang::twice::arm::DISPLAY_SCALE, "Exact", Works, "Scales between whole numbers are drawn pixel by pixel"),
+                false => Trait(crate::lang::twice::arm::DISPLAY_SCALE, "Whole numbers", Partly, "The desktop only tells whole scales. It makes the picture smaller for those between, which looks softer"),
             },
             match f.holds_pointer() {
                 true => Trait("Holding the pointer", "Works", Works, "The pointer can stay where it is while a knob is turned"),

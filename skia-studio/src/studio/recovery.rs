@@ -140,29 +140,29 @@ impl Studio {
         let line = |l: &Lost| {
             let at = l.copy.metadata().and_then(|m| m.modified());
             let when = at.map_or(String::new(), projects::ago);
-            format!("{}   •   {when}", l.title)
+            told!("{title}   •   {when}", title = l.title, when)
         };
         let mut lines: Vec<String> = found.iter().take(5).map(line).collect();
         if found.len() > 5 {
-            lines.push(format!("and {} more", found.len() - 5));
+            lines.push(told!("and {found} more", found = found.len() - 5));
         }
         for (path, j) in left.iter().take(3) {
             let at = path.metadata().and_then(|m| m.modified());
             let when = at.map_or(String::new(), projects::ago);
             let takes = arrange::count(j.lanes.len(), "recording");
-            lines.push(format!("{takes} in {}   •   {when}", j.title));
+            lines.push(told!("{takes} in {title}   •   {when}", takes, title = j.title, when));
         }
         if left.len() > 3 {
-            lines.push(format!("and {} more", left.len() - 3));
+            lines.push(told!("and {left} more", left = left.len() - 3));
         }
         let leave = match left.is_empty() {
             true => "Leave in snapshots",
             false => "Not now",
         };
-        lines.push("Esc asks again at the next start.".into());
+        lines.push(say("Esc asks again at the next start.").into());
         self.ask(Ask {
             matter: Matter::Recover,
-            title: "TrackCraft ended with unsaved work last time".into(),
+            title: say("TrackCraft ended with unsaved work last time").into(),
             lines,
             choices: vec!["Recover", leave],
             at: 0,
@@ -175,29 +175,29 @@ impl Studio {
             let key = self.key_text("project.versions");
             let mut said = vec![];
             if copies {
-                said.push(format!("The copies are among the snapshots, {key}"));
+                said.push(told!("The copies are among the snapshots, {key}", key));
             }
             for (path, j) in &mut self.tape.left {
                 reels::put_off(path, j)?;
             }
             if !self.tape.left.is_empty() {
-                said.push("Recordings wait on the Takes page, F2".into());
+                said.push(say("Recordings wait on the Takes page, F2").into());
             }
-            self.status = said.join("   •   ");
+            self.status = said.join("   •   ").into();
             return Ok(());
         }
         let (mut back, mut trouble) = (0, None);
         for lost in std::mem::take(&mut self.prefs.journal.found) {
             match self.recover(&lost) {
                 Ok(()) => back += 1,
-                Err(e) => trouble = Some(format!("{}: {e:#}", lost.title)),
+                Err(e) => trouble = Some(told!("{title}: {e:#}", title = lost.title, e)),
             }
         }
         self.prefs.journal.settled();
         let takes = match self.takes_home() {
             Ok(n) => n,
             Err(e) => {
-                trouble.get_or_insert(format!("{e:#}"));
+                trouble.get_or_insert(told!("{e:#}", e));
                 0
             }
         };
@@ -209,8 +209,8 @@ impl Studio {
             what.push(arrange::count(takes, "recording"));
         }
         self.status = match trouble {
-            Some(e) => format!("Not everything came back   •   {e}"),
-            None => format!("Recovered {}   •   Save keeps it", what.join(" and ")),
+            Some(e) => said!("Not everything came back   •   {e}", e),
+            None => said!("Recovered {what}   •   Save keeps it", what = what.join(" and ")),
         };
         Ok(())
     }
@@ -275,7 +275,7 @@ impl Studio {
     }
     fn journal_write(&mut self) {
         if let Err(e) = self.prefs.journal.write() {
-            self.status = format!("Recovery notes not written: {e:#}");
+            self.status = said!("Recovery notes not written: {e:#}", e);
         }
     }
     /// The program ends as it should.

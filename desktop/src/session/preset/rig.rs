@@ -32,7 +32,8 @@ use crate::{
         Lane, Session, Track,
     },
 };
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::{say, Context};
+use anyhow::Result;
 use serde_json::{Map, Value};
 use std::{borrow::Cow, sync::Arc};
 
@@ -153,8 +154,8 @@ impl Rack {
                 }
                 None => {
                     let name = names.iter().find(|x| x.0 == s.bus);
-                    let name = name.map_or("a bus", |x| &x.1);
-                    lost.push(format!("the send of a layer to {name}"));
+                    let name = name.map_or(told!("a bus"), |x| x.1.clone());
+                    lost.push(told!("the send of a layer to {name}", name));
                     false
                 }
             });
@@ -404,7 +405,7 @@ impl Session {
     pub fn rack(&self, site: impl Into<Site>, what: Which) -> Result<Rack> {
         let Site { owner, way } = site.into();
         let all = match owner.host() {
-            Owner::Slot(..) => anyhow::bail!("Select a track first"),
+            Owner::Slot(..) => bail!("Select a track first"),
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let t = self.tracks.get(i).context("Select a track first")?;
                 match way.path() {
@@ -444,7 +445,7 @@ impl Session {
         rack.left = left;
         let mut done = self.put_here(site, &rack, to)?;
         let ring = self.unring(site.owner).into_iter();
-        let ring = ring.map(|n| format!("the source {n}, which would feed back"));
+        let ring = ring.map(|n| told!("the source {n}, which would feed back", n));
         done.lost.extend(ring);
         Ok(done)
     }
@@ -463,7 +464,7 @@ impl Session {
         let mut rack = rack.clone();
         if !rack.chain.is_empty() {
             rack.left
-                .push("the filters, drives and delays of a track".into());
+                .push(say("the filters, drives and delays of a track").into());
             rack.chain.clear();
         }
         if let Some(Voice::Classic(s, ..)) = &rack.voice {
@@ -773,7 +774,7 @@ impl Rack {
             _ => bail!("This device holds no others"),
         };
         if self.count() < all.count() {
-            done.lost.push("devices that do not go in here".into());
+            done.lost.push(say("devices that do not go in here").into());
         }
         self.modulation = all.modulation;
         (self.buses, self.left, self.ports) = (all.buses, all.left, all.ports);

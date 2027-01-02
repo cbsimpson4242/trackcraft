@@ -243,6 +243,7 @@ title: Using a screen reader
 see: guide.keyboard, panel.palette, guide.help, page.settings
 The program tells a screen reader what has the focus: the name, what kind of control it is, its value in words such as 1.2 kilohertz, whether it is on, and what the help says about it. Lists say how many rows they have and which one you are on. Error messages interrupt. The line at the bottom, playing, recording and stopping are said when nothing else is.
 Nothing has to be set up. “Support” under “Screen reader” on the [page.settings|settings page] is automatic: it waits for a screen reader, also for one that you start later. Set it to On for a reader or another program that does not say that it is there. Off answers nobody. “Listening” beside it says whether anything listens now.
+Everything is said in the language of the program, and the screen reader is told which one that is.
 ## Keys that matter most
 - <help.palette> opens the [panel.palette|command palette]. Type part of what you want, listen to how much was found, go through it with Up and Down, and press Enter. Everything that the program can do is in it, and it tells the keys as well.
 - <help.focus> opens the help about whatever has the focus, with the whole text. <panel.close> closes it. <help.manual> opens the manual.
@@ -263,7 +264,6 @@ Nothing has to be set up. “Support” under “Screen reader” on the [page.s
 - Windows of [page.plugins|plug-ins] belong to the plug-ins. Their settings are in rows on the page, and those are told.
 - The knobs of the plain filter, drive and delay on the [page.devices|Devices page] do not take the focus. The inspector has the main one of the chosen device. The reader's own way to look around the window finds all of them, and can set them.
 - What only the pointer rests on is not told. Go there with the keys, or use the reader's own way to look around the window.
-- All of it is in English, whatever language the help is in.
 ## Without a screen reader
 <help.speak> says the name, the value and the help of whatever has the focus, if the desktop has a speech service. It is on the [guide.help|Help page] too, and has no key at first; give it one on the [panel.shortcuts|shortcuts page].
 ! help.speak
@@ -277,9 +277,12 @@ see: guide.window, guide.keyboard, guide.screen-reader, panel.shortcuts, page.se
 ## Notes about controls
 A short note appears when the pointer rests on a control, or the focus stays there. It gives the name, the value and the key. <help.explain> turns on a larger card that also says what the control does.
 ## Other languages
-Help in another language is a folder of text files inside the folder “languages”, which lies beside the settings file of the program. Choose it on the settings page. Topics that it lacks appear in English.
+“Language” on the [page.settings|settings page] chooses the language of the program and its help: that of the system, English or another one. Everything changes at once, and nothing in a project does. The number behind its name says how many of the words of the interface a language has, and <help.languages> lists all languages with how much of the help each one has, too. Topics that a language lacks appear in English.
+The command palette, the browser and the help find everything by its name in that language and by the English one.
+More languages are folders of text files inside the folder “languages”, which lies beside the settings file of the program. In such a folder “interface.lang” has the words of the interface, and files that end in “.txt” have the help. <help.language-gaps> shows what is missing in a file or cannot be read.
+! help.language help.languages help.language-gaps
 ## Opening help
-! help.focus help.manual help.keys help.explain help.hints help.language
+! help.focus help.manual help.keys help.explain help.hints
 ! help.write-manual help.write-keys
 ! help.notes help.launcher help.patch help.automation help.audio
 ## The tour

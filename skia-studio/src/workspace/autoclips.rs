@@ -149,7 +149,7 @@ pub(super) fn over(
             let from = l.max(axis.x) + 4.;
             let mut end = r.min(axis.x + axis.w) - 3.;
             let cy = y + top / 2. + 0.5;
-            let mut sign = |d: &mut Draw<'_>, text: &str| {
+            let mut sign = |d: &mut Draw<'_>, text: lang::Own<'_>| {
                 let w = d.measure(text, 9.);
                 if end - w > from {
                     d.right(end, cy, 9., text, TEXT);
@@ -157,14 +157,14 @@ pub(super) fn over(
                 }
             };
             if b.muted {
-                sign(d, "Muted");
+                sign(d, lang::own(lang::say("Muted")));
             }
             if b.pace != crate::session::autoclips::EVEN {
                 let pace = 1e11 / b.pace as f64;
-                sign(d, &format!("{pace:.0}%"));
+                sign(d, lang::own(&told!("{pace:.0}%", pace)));
             }
             if b.cycle.is_some() {
-                sign(d, "Loop");
+                sign(d, lang::own(lang::say("Loop")));
             }
             if v.session.links_of(b) > 1 {
                 // Two rings of a chain.
@@ -178,13 +178,13 @@ pub(super) fn over(
             }
             let name = match b.name.is_empty() {
                 true => match param.layer() {
-                    None => "Value",
-                    Some(Layer::Add) => "Offset",
-                    Some(Layer::Scale) => "Scale",
+                    None => say("Value"),
+                    Some(Layer::Add) => say("Offset"),
+                    Some(Layer::Scale) => say("Scale"),
                 },
                 false => &b.name,
             };
-            let text = fit(d, name, 9., (end - from).max(0.));
+            let text = fit(d, lang::own(name), 9., (end - from).max(0.));
             d.text(from, cy, 9., &text, if b.muted { DIM } else { TEXT });
         }
         if picked {

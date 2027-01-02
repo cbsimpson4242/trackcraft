@@ -68,7 +68,7 @@ impl Studio {
                 let inside = s.all.iter().filter(|p| (a..=b).contains(&p.at));
                 self.envelope.selected = inside.map(|p| p.at).collect();
                 self.envelope.page.frame = Some([(a, low), (b, high)]);
-                self.status = format!("{} points selected", self.envelope.selected.len());
+                self.status = said!("{selected} points selected", selected = self.envelope.selected.len());
             }
             Tool::Pencil => {
                 for (x, y) in way {
@@ -84,7 +84,7 @@ impl Studio {
                 next.extend(s.drawn.iter().map(|(at, v)| Point::new(*at, *v, shape)));
                 next.sort_by_key(|p| p.at);
                 s.next = next;
-                self.status = format!("{} points drawn", s.drawn.len());
+                self.status = said!("{drawn} points drawn", drawn = s.drawn.len());
                 self.curve_preview(s);
             }
             Tool::Knife => {
@@ -94,7 +94,7 @@ impl Studio {
                 }
                 s.next = next;
                 let n = s.next.len().saturating_sub(s.all.len());
-                self.status = format!("{n} points to add");
+                self.status = said!("{n} points to add", n);
                 self.curve_preview(s);
             }
             Tool::Eraser => {
@@ -116,7 +116,7 @@ impl Studio {
                     false => s.next.retain(|p| !gone.contains(&p.at)),
                 }
                 let n = s.all.len() - s.next.len();
-                self.status = format!("{n} points to delete");
+                self.status = said!("{n} points to delete", n);
                 self.curve_preview(s);
             }
         }
@@ -210,7 +210,7 @@ impl Studio {
                 let Some(from) = self.hands.began.take().filter(|f| *f != at) else {
                     self.hands.began = Some(at);
                     self.status =
-                        "Marking begins here   •   Move the playhead and use the tool again".into();
+                        say("Marking begins here   •   Move the playhead and use the tool again").into();
                     return Ok(());
                 };
                 let (a, b) = (from.min(at), from.max(at));

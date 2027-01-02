@@ -125,6 +125,7 @@ impl PartialEq<f64> for Bpm {
         *self == Self::from(*x)
     }
 }
+shows!(Bpm, true);
 impl std::fmt::Display for Bpm {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         if let Some(n) = f.precision() {
@@ -444,7 +445,7 @@ impl Section {
     pub fn words(&self) -> String {
         match self.steady() {
             true => format!("{} BPM, {}", self.bpm, self.signature()),
-            false => format!("{} to {} BPM, {}", self.bpm, self.to, self.signature()),
+            false => told!("{bpm} to {to} BPM, {signature}", bpm = self.bpm, to = self.to, signature = self.signature()),
         }
     }
     /// The meter as it is written.

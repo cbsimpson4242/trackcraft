@@ -15,7 +15,8 @@ use crate::{
     },
     session::{lanes::Shelf, rig::Way, Lane, Session},
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::{say, Context};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 /// The track or bus of a setting.
@@ -154,7 +155,7 @@ impl Session {
             Strip::Track(i) => self.tracks.get(i).map(|t| t.lane.name.clone()),
             Strip::Folder(id) => self.folder(id).map(|f| f.name.clone()),
             Strip::Bus(id) => self.routing.bus(id).map(|b| b.name.clone()),
-            Strip::Project => Some("Project".into()),
+            Strip::Project => Some(say("Project").into()),
         }
         .unwrap_or_default()
     }

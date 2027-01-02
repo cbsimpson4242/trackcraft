@@ -90,7 +90,7 @@ pub(super) fn lay_out(all: &[Heard]) -> Vec<Zone> {
     let named = all.iter().any(|h| zones::label(&h.name).note.is_some());
     let tuned = !named && all.iter().all(|h| h.pitch.is_some());
     let name = |h: &Heard| match h.pitch.filter(|_| tuned) {
-        Some(p) => format!("{} {}", h.name, key_name(p.root().0)),
+        Some(p) => told!("{name} {key_name}", name = h.name, key_name = key_name(p.root().0)),
         None => h.name.clone(),
     };
     let files: Vec<_> = all.iter().map(|h| (name(h), h.media.frames)).collect();
@@ -150,8 +150,8 @@ pub(super) fn load(paths: &[PathBuf], target: Target, program: usize) -> Result<
     }
     ensure!(
         files.len() <= MAX_ZONES,
-        "A sampler holds up to {MAX_ZONES} samples"
-    );
+        "A sampler holds up to {MAX_ZONES} samples",
+        MAX_ZONES);
     if let [one] = files.as_slice() {
         return Ok(Done::Samples(vec![hear(one)?], 0));
     }
@@ -201,12 +201,12 @@ impl Heard {
 impl Mark {
     fn name(self) -> String {
         match self {
-            Self::Start => "Start".into(),
-            Self::End => "End".into(),
-            Self::LoopStart => "Loop start".into(),
-            Self::LoopEnd => "Loop end".into(),
-            Self::Fade => "Crossfade".into(),
-            Self::Slice(i) => format!("Slice {}", i + 2),
+            Self::Start => say("Start").into(),
+            Self::End => say("End").into(),
+            Self::LoopStart => say("Loop start").into(),
+            Self::LoopEnd => say("Loop end").into(),
+            Self::Fade => say("Crossfade").into(),
+            Self::Slice(i) => told!("Slice {number}", number = i + 2),
         }
     }
     /// Those a zone has, in the order they are stepped through.
@@ -558,7 +558,7 @@ impl Studio {
         let count = s.patch.zones.len();
         let chosen = match count {
             0 => "-".into(),
-            n => format!("{} of {n}", s.zone + 1),
+            n => told!("{zone} of {n}", zone = s.zone + 1, n),
         };
         vec![
             tool("Instrument", "Selected", chosen, false),
@@ -571,7 +571,7 @@ impl Studio {
         let of = |f: &dyn Fn(&Zone) -> String| z.map_or("-".into(), f);
         let is = |f: fn(&Zone) -> bool| z.is_some_and(f);
         let group = |z: &Zone| match z.group {
-            0 => "None".into(),
+            0 => say("None").into(),
             n => n.to_string(),
         };
         let mut out = Self::zone_head(&s);
@@ -619,38 +619,38 @@ impl Studio {
                 out.push(tool(
                     "Instrument",
                     "Normalize",
-                    of(&|z| format!("{:.1} dB", z.gain)),
+                    of(&|z| told!("{gain:.1} dB", gain = z.gain)),
                     false,
                 ));
                 let way = z.map_or(Way::Repitch, |z| z.way);
                 out.push(tool(
                     "Playing",
                     "Plays as",
-                    of(&|z| z.way.name().into()),
+                    of(&|z| say(z.way.name()).into()),
                     way != Way::Repitch,
                 ));
                 out.push(tool(
                     "Playing",
                     "Backwards",
-                    of(&|z| on_off(z.turned).into()),
+                    of(&|z| say(on_off(z.turned)).into()),
                     is(|z| z.turned),
                 ));
                 out.push(tool(
                     "Playing",
                     "Loop after key",
-                    of(&|z| if z.leave { "Ends" } else { "Goes on" }.into()),
+                    of(&|z| say(if z.leave { "Ends" } else { "Goes on" }).into()),
                     is(|z| z.leave),
                 ));
                 out.push(tool(
                     "Playing",
                     "Starts",
-                    of(&|z| if z.late { "Key up" } else { "Key down" }.into()),
+                    of(&|z| say(if z.late { "Key up" } else { "Key down" }).into()),
                     is(|z| z.late),
                 ));
                 out.push(tool(
                     "Playing",
                     "Find loop",
-                    of(&|z| on_off(z.repeat.is_some()).into()),
+                    of(&|z| say(on_off(z.repeat.is_some())).into()),
                     false,
                 ));
                 out.push(tool(
@@ -669,7 +669,7 @@ impl Studio {
                 .enumerate()
                 {
                     let text = of(&|z| match z.fades[i] {
-                        0 => "Hard".into(),
+                        0 => say("Hard").into(),
                         n => plural(n as usize, unit),
                     });
                     out.push(tool("Blend", name, text, z.is_some_and(|z| z.fades[i] > 0)));
@@ -684,7 +684,7 @@ impl Studio {
                     "Choke",
                     "Group",
                     of(&|z| match z.choke {
-                        0 => "None".into(),
+                        0 => say("None").into(),
                         n => n.to_string(),
                     }),
                     is(|z| z.choke > 0),
@@ -693,8 +693,8 @@ impl Studio {
                     "Choke",
                     "Cut off by",
                     of(&|z| match z.choked_by {
-                        0 => "Its own".into(),
-                        UNCHOKED => "Nothing".into(),
+                        0 => say("Its own").into(),
+                        UNCHOKED => say("Nothing").into(),
                         n => n.to_string(),
                     }),
                     is(|z| z.choked_by > 0),
@@ -702,8 +702,8 @@ impl Studio {
                 let own = z.and_then(|z| z.own);
                 let part = |f: fn(&Own) -> String| own.map_or("-".into(), |o| f(&o));
                 let ms = |t: f32| match t {
-                    t if t >= 1_000. => format!("{:.2} s", t / 1_000.),
-                    t => format!("{} ms", (t * 10.).round() / 10.),
+                    t if t >= 1_000. => told!("{number:.2} s", number = t / 1_000.),
+                    t => told!("{what} ms", what = (t * 10.).round() / 10.),
                 };
                 let group = "Own envelope";
                 out.push(tool(
@@ -721,7 +721,7 @@ impl Studio {
                 out.push(tool(
                     group,
                     "Sustain",
-                    part(|o| format!("{}%", o.sustain.round())),
+                    part(|o| told!("{sustain}%", sustain = o.sustain.round())),
                     on,
                 ));
                 let text = own.map_or("-".into(), |o| ms(o.release));
@@ -729,7 +729,7 @@ impl Studio {
             }
             Page::Slices => {
                 out.push(tool("Cut", "Cut at", HOWS[e.how], false));
-                out.push(tool("Cut", "Sensitivity", format!("{}%", e.sense), false));
+                out.push(tool("Cut", "Sensitivity", told!("{sense}%", sense = e.sense), false));
                 out.push(tool("Cut", "Slice length", STEPS[e.step].0, false));
                 out.push(tool("Cut", "Parts", PARTS[e.parts], false));
                 let cuts = of(&|z| plural(z.marks.len(), "cut"));
@@ -741,34 +741,34 @@ impl Studio {
                 out.push(tool("To keys", "Lay on keys", "", false));
                 out.push(tool("To keys", "Write notes", "", false));
                 let beats = of(&|z| match z.beats {
-                    0. => "Unknown".into(),
-                    b => format!("{}", (b * 100.).round() / 100.),
+                    0. => say("Unknown").into(),
+                    b => told!("{what}", what = (b * 100.).round() / 100.),
                 });
                 out.push(tool("Playing", "Beats", beats, is(|z| z.beats > 0.)));
                 let bpm = of(&|z| match z.beats {
                     0. => "-".into(),
                     b => {
                         let seconds = (z.end - z.start) as f64 / RATE as f64;
-                        format!("{:.1}", b as f64 * 60. / seconds)
+                        told!("{what:.1}", what = b as f64 * 60. / seconds)
                     }
                 });
                 out.push(tool("Playing", "Find tempo", bpm, false));
                 out.push(tool(
                     "Playing",
                     "Plays",
-                    of(&|z| z.pick.name().into()),
+                    of(&|z| say(z.pick.name()).into()),
                     is(|z| z.pick != Default::default()),
                 ));
                 out.push(tool(
                     "Playing",
                     "In tune",
-                    of(&|z| on_off(z.tuned).into()),
+                    of(&|z| say(on_off(z.tuned)).into()),
                     is(|z| z.tuned),
                 ));
                 let known = of(&|z| {
                     let all = z.slices();
                     let known = all.iter().filter(|s| z.tone(s.0, s.1).is_some()).count();
-                    format!("{known} of {}", all.len())
+                    told!("{known} of {all}", known, all = all.len())
                 });
                 out.push(tool("Playing", "Find pitches", known, false));
                 out.extend(self.slice_values(&s));
@@ -781,11 +781,11 @@ impl Studio {
                 let changed = |i: usize| s.patch.at(at(i)) != layout.param(at(i)).default;
                 let chain = self.pad_chain_name(s.pad);
                 let on = chain.is_some();
-                let chain = chain.unwrap_or("Add".into());
+                let chain = chain.unwrap_or(say("Add").into());
                 out.push(tool("Instrument", "Chain", chain, on));
                 let own = if on { "Add device" } else { "Own sound" };
                 out.push(tool("Instrument", "Effects", own, false));
-                let name = format!("Pad {}", s.pad + 1);
+                let name = told!("Pad {pad}", pad = s.pad + 1);
                 out.push(tool("Pad strip", "Strip", name, false));
                 for (i, name) in STRIP {
                     out.push(tool("Pad strip", name, show(i), changed(i)));
@@ -980,7 +980,7 @@ impl Studio {
         let part = slices[k];
         let name = match slices.len() {
             1 => z.name.clone(),
-            _ => format!("{} {:02}", z.name, k + 1),
+            _ => told!("{name} {number:02}", name = z.name, number = k + 1),
         };
         Ok((z.sample as usize, part, name.trim().into()))
     }
@@ -997,7 +997,7 @@ impl Studio {
             z.gain = gain;
             Ok(())
         })?;
-        self.status = format!("Peak at 0 dB with {gain:+.1} dB   •   Ctrl+Z to undo");
+        self.status = said!("Peak at 0 dB with {gain:+.1} dB   •   Ctrl+Z to undo", gain);
         Ok(())
     }
     fn zone_loop(&mut self, zone: usize) -> Result<()> {
@@ -1019,10 +1019,10 @@ impl Studio {
             (z.bounce, z.fade) = (false, t.fade);
             Ok(())
         })?;
-        self.status = format!(
-            "Loop of {}   •   Ends fit to {:.0}%   •   Ctrl+Z to undo",
-            seconds(t.to - t.from),
-            t.fit * 100.
+        self.status = said!(
+            "Loop of {seconds}   •   Ends fit to {fit:.0}%   •   Ctrl+Z to undo",
+            seconds = seconds(t.to - t.from),
+            fit = t.fit * 100.
         );
         Ok(())
     }
@@ -1034,11 +1034,11 @@ impl Studio {
             z.beats = found.count as f32;
             Ok(())
         })?;
-        self.status = format!(
-            "{} beats at {:.1} BPM   •   {:.0}% sure   •   Ctrl+Z to undo",
-            found.count,
-            found.bpm,
-            found.certainty * 100.
+        self.status = said!(
+            "{count} beats at {bpm:.1} BPM   •   {certainty:.0}% sure   •   Ctrl+Z to undo",
+            count = found.count,
+            bpm = found.bpm,
+            certainty = found.certainty * 100.
         );
         Ok(())
     }
@@ -1063,7 +1063,7 @@ impl Studio {
             z.tidy_worth();
             Ok(())
         })?;
-        self.status = format!("{count} slices   •   Lay on keys gives each a key of its own");
+        self.status = said!("{count} slices   •   Lay on keys gives each a key of its own", count);
         Ok(())
     }
     /// Give every slice of the chosen zone a zone of its own.
@@ -1079,13 +1079,13 @@ impl Studio {
         self.patch_edit("", |p, _| {
             ensure!(
                 p.zones.len() + count - 1 <= MAX_ZONES,
-                "A sampler holds up to {MAX_ZONES} zones"
-            );
+                "A sampler holds up to {MAX_ZONES} zones",
+                MAX_ZONES);
             p.zones.splice(zone..zone + 1, slices);
             Ok(())
         })?;
         self.midi.inst.zone = zone;
-        self.status = format!("{count} slices on keys   •   Write notes replays the loop");
+        self.status = said!("{count} slices on keys   •   Write notes replays the loop", count);
         Ok(())
     }
     /// The zones that play slices of the same sample as this one.
@@ -1107,14 +1107,14 @@ impl Studio {
         let trigger = Trigger::ALL[self.midi.inst.more.trigger];
         let mates = self.slice_mates(zone);
         if mates.len() < 2 {
-            self.status = format!("Each key: {}", trigger.name());
+            self.status = said!("Each key: {trigger}", trigger = trigger.name());
             return Ok(());
         }
         let s = self.inst().context("Control changed")?;
         let zones = &s.patch.zones;
         let last = mates.iter().map(|i| zones[*i].end).max().unwrap_or(0);
         let starts: Vec<u64> = mates.iter().map(|i| zones[*i].start).collect();
-        let status = format!("Each key: {}", trigger.name());
+        let status = told!("Each key: {trigger}", trigger = trigger.name());
         self.inst_turn(11, &status, |p| {
             for (k, i) in mates.iter().enumerate() {
                 let end = starts.get(k + 1).copied().unwrap_or(last);
@@ -1159,9 +1159,9 @@ impl Studio {
             seq.tidy();
             Ok(())
         })?;
-        self.status = format!(
-            "Notes for {} slices written   •   Ctrl+Z to undo",
-            zones.len()
+        self.status = said!(
+            "Notes for {zones} slices written   •   Ctrl+Z to undo",
+            zones = zones.len()
         );
         Ok(())
     }
@@ -1216,7 +1216,7 @@ impl Studio {
             Key::Copy => {
                 self.midi.inst.last = None;
                 self.patch_edit("Zone doubled", |p, _| {
-                    ensure!(count < MAX_ZONES, "A sampler holds up to {MAX_ZONES} zones");
+                    ensure!(count < MAX_ZONES, "A sampler holds up to {MAX_ZONES} zones", MAX_ZONES);
                     let mut z = p.zones[zone].clone();
                     z.id = 0;
                     p.zones.insert(zone + 1, z);
@@ -1263,14 +1263,14 @@ impl Studio {
     fn say_zone(&mut self) {
         let Some(s) = self.inst() else { return };
         if let Some(z) = s.patch.zones.get(s.zone) {
-            self.status = format!(
-                "{}   •   {} to {}   •   Root {}   •   Velocity {} to {}",
-                z.name,
-                key_name(z.low),
-                key_name(z.high),
-                key_name(z.root),
-                z.soft,
-                z.loud
+            self.status = said!(
+                "{name}   •   {key_name} to {key_name2}   •   Root {key_name3}   •   Velocity {soft} to {loud}",
+                name = z.name,
+                key_name = key_name(z.low),
+                key_name2 = key_name(z.high),
+                key_name3 = key_name(z.root),
+                soft = z.soft,
+                loud = z.loud
             );
         }
     }
@@ -1300,7 +1300,7 @@ impl Studio {
                 self.midi.inst.more.mark = next;
                 if let Some(at) = next.at(&z) {
                     self.wave_goto(at, all);
-                    self.status = format!("{}   •   {}", next.name(), seconds(at));
+                    self.status = said!("{next}   •   {seconds}", next = next.name(), seconds = seconds(at));
                 }
             }
             Key::Carry(_) | Key::CarryStep(_) => {
@@ -1353,13 +1353,13 @@ impl Studio {
                         (z.repeat, z.fade) = (None, 0);
                         Ok(())
                     }
-                    _ => anyhow::bail!("Choose a cut or a loop marker first"),
+                    _ => bail!("Choose a cut or a loop marker first"),
                 })?;
                 self.midi.inst.more.mark = match mark {
                     Mark::Slice(i) if i > 0 => Mark::Slice(i - 1),
                     _ => Mark::Start,
                 };
-                self.status = "Marker removed".into();
+                self.status = say("Marker removed").into();
             }
             Key::Turns => self.inst_turn(18, "", |p| {
                 turn_loop(p.zones.get_mut(zone).context("Select a zone")?, 1);
@@ -1379,7 +1379,7 @@ impl Studio {
             let from = at.saturating_sub(len / 2).min(all - len);
             e.view = (from, len);
         }
-        self.status = format!("Cursor   •   {}", seconds(at));
+        self.status = said!("Cursor   •   {seconds}", seconds = seconds(at));
     }
     /// Show less for a `d` above zero, around a frame that stays where it is.
     fn wave_zoom(&mut self, around: u64, d: f64, all: u64) {
@@ -1417,7 +1417,7 @@ impl Studio {
         let (z, _) = self.zone_now()?;
         if let Some(at) = mark.at(&z) {
             self.wave_goto(at, all);
-            self.status = format!("{}   •   {}", mark.name(), seconds(at));
+            self.status = said!("{mark}   •   {seconds}", mark = mark.name(), seconds = seconds(at));
         }
         Ok(())
     }
@@ -1528,7 +1528,7 @@ impl Studio {
         d.moved |= dx.abs().max(dy.abs()) >= 2.;
         if d.moved {
             if let Err(e) = self.more_drag(&d, x, y) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
         self.midi.inst.more.drag = Some(d);
@@ -1566,7 +1566,7 @@ impl Studio {
                 m.put(&mut p.zones[zone], to, media.frames);
                 self.midi.inst.more.cursor = to;
                 self.midi.inst.more.preview = Some(p);
-                self.status = format!("{}   •   {}", m.name(), seconds(to));
+                self.status = said!("{what}   •   {seconds}", what = m.name(), seconds = seconds(to));
                 return Ok(());
             }
             Part::Wave => {
@@ -1596,7 +1596,7 @@ impl Studio {
                 let next = (param.norm(p.at(at)) + share).clamp(0., 1.);
                 // Whole steps, as the controls have them.
                 p.put(at, (param.plain(next) * 10.).round() / 10.);
-                self.status = format!("{}   •   {}", param.name, param.show(p.at(at)));
+                self.status = said!("{name}   •   {show}", name = param.name, show = param.show(p.at(at)));
                 self.midi.inst.more.preview = Some(p);
                 return Ok(());
             }
@@ -1737,7 +1737,7 @@ impl Studio {
         self.roll_voice(Some(key), 100);
         self.midi.roll.audition &= on;
         self.midi.inst.more.heard = Some((Instant::now(), key));
-        self.status = format!("Key {}", key_name(key));
+        self.status = said!("Key {key_name}", key_name = key_name(key));
         Ok(())
     }
     /// The picture follows a sound that was started from it.
@@ -1798,7 +1798,7 @@ impl Studio {
         let fine = |c: char| c.is_alphanumeric() || " -_#".contains(c);
         let name: String = patch.name.chars().filter(|c| fine(*c)).take(40).collect();
         let name = match name.trim() {
-            "" => "Sampler".to_string(),
+            "" => say("Sampler").to_string(),
             name => name.to_string(),
         };
         let track = self.now.track;
@@ -1808,7 +1808,7 @@ impl Studio {
                 let path = (1..1_000)
                     .map(|n| match n {
                         1 => dir.join(format!("{name}.{}", multisample::EXTENSION)),
-                        n => dir.join(format!("{name} {n}.{}", multisample::EXTENSION)),
+                        n => dir.join(told!("{name} {n}.{what}", name, n, what = multisample::EXTENSION)),
                     })
                     .find(|p| !p.exists())
                     .context("Too many files of this name")?;
@@ -1819,7 +1819,7 @@ impl Studio {
             track,
             way: self.way(),
         });
-        self.status = "Writing the sampler file…".into();
+        self.status = say("Writing the sampler file…").into();
         Ok(())
     }
     /// Another preset of the SoundFont that this sampler came from.
@@ -1837,7 +1837,7 @@ impl Studio {
             track,
             way: self.way(),
         });
-        self.status = "Loading samples…".into();
+        self.status = say("Loading samples…").into();
         Ok(())
     }
     pub(super) fn program_name(&self) -> String {
@@ -1862,7 +1862,7 @@ impl Studio {
         } = sound;
         let (name, count) = (patch.name.clone(), patch.zones.len());
         let kept = |a: &mut Self, report: Report| {
-            a.status = format!("{name}   •   {}", plural(count, "zone"));
+            a.status = said!("{name}   •   {plural}", name, plural = plural(count, "zone"));
             a.exchange_note(name.clone(), report, false);
         };
         if let (Some(file), false) = (file, programs.is_empty()) {
@@ -1945,14 +1945,14 @@ fn columns(media: &Media, (from, len): (u64, u64), n: usize) -> Vec<(f32, f32)> 
 }
 fn chance(z: &Zone) -> String {
     let Some((a, b)) = z.chance else {
-        return "Always".into();
+        return say("Always").into();
     };
     let count = (1. / (b - a)).round();
     let at = (a * count).round() + 1.;
     // Even shares have names. Files can bring any others.
     match ((at - 1.) / count - a).abs() < 1e-3 && (at / count - b).abs() < 1e-3 {
-        true => format!("{at:.0} of {count:.0}"),
-        false => format!("{:.0} to {:.0}%", a * 100., b * 100.),
+        true => told!("{at:.0} of {count:.0}", at, count),
+        false => told!("{number:.0} to {number2:.0}%", number = a * 100., number2 = b * 100.),
     }
 }
 /// Shares of chance in the order a control steps through them.
@@ -2056,7 +2056,7 @@ fn setup(z: &mut Zone, i: usize, d: i32, fine: bool) -> Result<()> {
                 }
             }
         }
-        _ => anyhow::bail!("Control changed"),
+        _ => bail!("Control changed"),
     }
     Ok(())
 }

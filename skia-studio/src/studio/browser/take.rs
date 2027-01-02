@@ -157,7 +157,7 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
                 let (trusted, _) = preset::installed();
                 let named = |p: &&PathBuf| p.file_name().is_some_and(|n| n == &*need.file);
                 let file = trusted.iter().find(named);
-                let file = file.with_context(|| format!("Approve {} first", need.name))?;
+                let file = file.with_context(|| told!("Approve {name} first", name = need.name))?;
                 let list = Plugin::approve_all(file)?;
                 let own = plugins::presets::Preset {
                     name: item.about.name.clone(),
@@ -165,7 +165,7 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
                 };
                 Ok(Cargo::Plugins(list, Some(need.id.clone()), Some(own)))
             }
-            _ => anyhow::bail!("This file is opened as a whole"),
+            _ => bail!("This file is opened as a whole"),
         },
     }
 }
@@ -177,8 +177,8 @@ pub(in crate::studio) fn sample(
 ) -> Result<ClipSound> {
     let t = session::import(path)?;
     let mut clip = t.lane.clips[0].clone();
-    let name = item.about.name.clone();
-    clip.set_cue(|c| c.name = name.clone());
+    let name = item.called().clone();
+    clip.set_cue(|c| c.name = name.clone().into());
     let bpm = timed.as_ref().map_or(120.into(), |(s, at)| s.bpm_at(*at));
     let plain = ClipSound {
         clip,
@@ -317,10 +317,10 @@ fn fits(which: Which, instrument: bool) -> Vec<Kind> {
 fn report(done: &Done) -> String {
     let mut out = String::new();
     if !done.held.is_empty() {
-        out += &format!("   •   Off until approved: {}", done.held.join(", "));
+        out += &told!("   •   Off until approved: {held}", held = done.held.join(", "));
     }
     if !done.lost.is_empty() {
-        out += &format!("   •   Left out: {}", done.lost.join(", "));
+        out += &told!("   •   Left out: {lost}", lost = done.lost.join(", "));
     }
     out
 }
@@ -412,7 +412,7 @@ impl Studio {
     pub(in crate::studio) fn site_name(&self, site: Site) -> String {
         let name = self.owner_name(site.owner);
         match self.chain_name(site) {
-            Some(chain) => format!("{chain} of {name}"),
+            Some(chain) => told!("{chain} of {name}", chain, name),
             None => name,
         }
     }
@@ -448,7 +448,7 @@ impl Studio {
             site,
             which,
             fits: fits(which, hosted(&rack)),
-            name: name.unwrap_or_else(|| "device".into()),
+            name: name.unwrap_or_else(|| say("device").into()),
             place: self.site_name(site),
         })
     }
@@ -738,7 +738,7 @@ impl Studio {
         }
         if let Some(why) = &item.trouble {
             // A chain with one plug-in that is missing is still of use.
-            ensure!(item.describes_itself() && !item.needs.is_empty(), "{why}");
+            ensure!(item.describes_itself() && !item.needs.is_empty(), "{why}", why);
         }
         self.load(item, Want::Use(target));
         Ok(())
@@ -789,9 +789,9 @@ impl Studio {
             return Ok(());
         };
         let read = l.work.join();
-        let read = read.unwrap_or_else(|_| Err(anyhow::anyhow!("The reader stopped")));
-        let name = l.item.about.name.clone();
-        let cargo = read.with_context(|| format!("{name} cannot be used"))?;
+        let read = read.unwrap_or_else(|_| Err(anyhow!("The reader stopped")));
+        let name = l.item.called().to_string();
+        let cargo = read.with_context(|| told!("{name} cannot be used", name))?;
         self.browser.take.apart = l.far;
         let done = match l.want {
             Want::Use(target) => self.put(&l.item, cargo, target),
@@ -813,7 +813,7 @@ impl Studio {
                     if let Some(uid) = here.iter().find(|x| x.id() == id).map(Plugin::uid) {
                         self.browser_done()?;
                         self.browser_used(&item.id);
-                        self.status = format!("Loading {}", item.about.name);
+                        self.status = said!("Loading {name}", name = item.called());
                         return self.plugin_preset_load(uid, p.clone());
                     }
                 }
@@ -831,7 +831,7 @@ impl Studio {
                     plugin.renew();
                     let uid = plugin.uid();
                     self.now.track = track;
-                    let label = format!("Insert {}", plugin.name());
+                    let label = told!("Insert {plugin}", plugin = plugin.name());
                     let done = self.nest_change(&label, |t, around| {
                         t.put_plugin(way, row, Where::Behind, plugin, around.pace())
                             .map(Some)
@@ -839,11 +839,11 @@ impl Studio {
                     done?;
                     self.browser_used(&item.id);
                     let place = self.site_name(self.site_of_track());
-                    let status = format!("{} on {place}   •   Ctrl+Z to undo", item.about.name);
+                    let status = told!("{name} on {place}   •   Ctrl+Z to undo", name = item.called(), place);
                     if from_window {
                         self.browser_close()?;
                     }
-                    self.status = status;
+                    self.status = status.into();
                     return match preset {
                         Some(p) => self.plugin_preset_load(uid, p),
                         None => Ok(()),
@@ -857,7 +857,7 @@ impl Studio {
                 Content::Rack(Kind::Plugin, Box::new(rack))
             }
         };
-        let name = item.about.name.clone();
+        let name = item.called().clone();
         let (place, done) = match content {
             Content::Rack(kind, rack) => self.put_devices(kind, &rack, &name, target)?,
             Content::Track(t) => self.put_whole(&t, &name, target)?,
@@ -869,7 +869,7 @@ impl Studio {
                     let out = s.put_clip(&c, spot)?;
                     if s.tracks.len() > count && c.name().is_empty() {
                         // The clip has no name of its own and shows that of its track.
-                        s.tracks[out.0].lane.name = named;
+                        s.tracks[out.0].lane.name = named.into();
                     }
                     Ok(out)
                 })?
@@ -916,16 +916,16 @@ impl Studio {
             }
             Content::Curve(c) => {
                 self.curve_take(&c)?;
-                ("the curve".to_string(), Done::default())
+                (say("the curve").to_string(), Done::default())
             }
             Content::Shape(d) => (self.curves_take(&d)?, Done::default()),
         };
         self.browser_used(&item.id);
-        let status = format!("{name} on {place}{}   •   Ctrl+Z to undo", report(&done));
+        let status = told!("{name} on {place}{report}   •   Ctrl+Z to undo", name, place, report = report(&done));
         if from_window {
             self.browser_close()?;
         }
-        self.status = status;
+        self.status = status.into();
         self.preset_stepped(&item.id);
         if let (Some(preset), Some(which)) = (later, done.at) {
             let site = match target {
@@ -947,7 +947,7 @@ impl Studio {
         name: &str,
         target: Target,
     ) -> Result<(String, Done)> {
-        let label = |verb: &str| format!("{verb} {name}");
+        let label = |verb: &str| told!("{verb} {name}", verb = known(verb), name = own(name));
         let s = &self.now.session;
         let here = self.device_here();
         let behind = |site: Site| {
@@ -983,7 +983,7 @@ impl Studio {
                 };
                 ((Owner::Track(i), way).into(), put)
             }
-            Target::Curve | Target::Drawn => anyhow::bail!("Only a curve goes there"),
+            Target::Curve | Target::Drawn => bail!("Only a curve goes there"),
             Target::New(to, _) => {
                 ensure!(
                     kind != Kind::Modulator,
@@ -1055,15 +1055,15 @@ impl Studio {
     }
     fn put_whole(&mut self, t: &TrackSound, name: &str, target: Target) -> Result<(String, Done)> {
         let to = self.place_of(target);
-        let label = format!("Add track {name}");
+        let label = told!("Add track {name}", name = known(name));
         let (at, done) = self.arrange_change(&label, |s| s.put_track(t, to))?;
         self.landed(at, None);
-        Ok(("a new track".into(), done))
+        Ok((say("a new track").into(), done))
     }
     /// Tracks that kept what is on their timeline, at the same places in time.
     fn whole_put(&mut self, w: &Whole, name: &str, target: Target) -> Result<(String, Done)> {
         let to = self.place_of(target);
-        let label = format!("Add track {name}");
+        let label = told!("Add track {name}", name = known(name));
         let new = self.arrange_change(&label, |s| {
             let new = w.put(s, to)?;
             crate::audio::routing::check(s)?;
@@ -1121,13 +1121,13 @@ impl Studio {
         let spot = match target {
             Target::Slot(i, j) => {
                 let mut out = None;
-                self.grid_change(&format!("{name} in slot {}", j + 1), |s| {
+                self.grid_change(&told!("{name} in slot {number}", name = known(name), number = j + 1), |s| {
                     out = Some(edit(s, Spot::Slot(i, j))?);
                     Ok(())
                 })?;
                 let (_, _, done) = out.context("Choose a slot")?;
                 return Ok((
-                    format!("slot {} of {}", j + 1, self.owner_name(Owner::Track(i))),
+                    told!("slot {number} of {owner_name}", number = j + 1, owner_name = self.owner_name(Owner::Track(i))),
                     done,
                 ));
             }
@@ -1139,11 +1139,11 @@ impl Studio {
             | Target::Curve
             | Target::Drawn => Spot::Song(Some(self.now.track), self.cursor),
         };
-        let label = format!("Add clip {name}");
+        let label = told!("Add clip {name}", name = own(name));
         let count = self.now.session.tracks.len();
         let (track, clip, done) = self.arrange_change(&label, |s| edit(s, spot))?;
         let place = match self.now.session.tracks.len() > count {
-            true => "a new track".into(),
+            true => say("a new track").into(),
             false => self.owner_name(Owner::Track(track)),
         };
         self.landed(track, clip);
@@ -1174,11 +1174,11 @@ impl Studio {
         if item.what == What::Plugin || matches!(item.origin, Origin::Offered(..)) {
             // It would have to be started, or change by itself.
             self.trial_end();
-            self.status = format!("Enter loads {}", item.about.name);
+            self.status = said!("Enter loads {name}", name = item.called());
             return Ok(());
         }
         if let Some(why) = item.trouble.as_ref().filter(|_| item.needs.is_empty()) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         self.load(item, Want::Try);
         Ok(())
@@ -1202,7 +1202,7 @@ impl Studio {
         };
         let content = self.fresh_content(&item, *content);
         let Some(rack) = content.rack() else {
-            anyhow::bail!("{} is not a device", item.about.name);
+            bail!("{name} is not a device", name = item.called());
         };
         let base = match self.browser.take.trial.take() {
             Some(t) => t.base,
@@ -1225,14 +1225,14 @@ impl Studio {
             Err(e) => {
                 self.now = base;
                 self.rebuild()?;
-                return Err(e.context(format!("{} does not fit here", item.about.name)));
+                return Err(e.context(told!("{name} does not fit here", name = item.called())));
             }
         };
         self.now = next;
-        self.status = format!(
-            "Trying {}{}   •   Enter keeps it, Esc puts the old one back",
-            item.about.name,
-            report(&done)
+        self.status = said!(
+            "Trying {name}{report}   •   Enter keeps it, Esc puts the old one back",
+            name = item.called(),
+            report = report(&done)
         );
         self.browser.take.trial = Some(Trial { base, item, done });
         self.rebuild()?;
@@ -1256,7 +1256,7 @@ impl Studio {
             self.now = t.base;
             self.hear_stop();
             if let Err(e) = self.rebuild() {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
     }
@@ -1265,7 +1265,7 @@ impl Studio {
             return Ok(());
         };
         let goal = self.browser.goal.clone();
-        self.saying = Some(format!("Load {}", t.item.about.name));
+        self.saying = Some(told!("Load {name}", name = t.item.called()));
         self.commit(t.base);
         self.saying = None;
         self.rebuild()?;
@@ -1274,11 +1274,11 @@ impl Studio {
         self.browser_close()?;
         if let (Some(goal), Some(which)) = (goal, t.done.at) {
             self.browser.take.step = Some((goal.site, which, t.item.id.clone()));
-            self.status = format!(
-                "{} on {}{}   •   Ctrl+Z to undo",
-                t.item.about.name,
-                goal.place,
-                report(&t.done)
+            self.status = said!(
+                "{name} on {place}{report}   •   Ctrl+Z to undo",
+                name = t.item.called(),
+                place = goal.place,
+                report = report(&t.done)
             );
         }
         Ok(())
@@ -1331,8 +1331,8 @@ impl Studio {
         ensure!(
             !list.is_empty(),
             match all.busy {
-                true => "The library is still being read".to_string(),
-                false => format!("There are no presets for {name} yet"),
+                true => say("The library is still being read").to_string(),
+                false => told!("There are no presets for {name} yet", name),
             }
         );
         let step = self.browser.take.step.as_ref();
@@ -1347,7 +1347,7 @@ impl Studio {
         let item = list[next as usize].clone();
         self.take_item(item.clone(), Target::Device(site, which))?;
         self.browser.take.stepping = Some((next as usize + 1, n as usize, item.id.clone()));
-        self.status = format!("{} of {n}   •   {}", next + 1, item.about.name);
+        self.status = said!("{next} of {n}   •   {name}", next = next + 1, n, name = item.called());
         Ok(())
     }
     /// The step is done, so the next one goes on from here.
@@ -1358,7 +1358,7 @@ impl Studio {
         if let Some(step) = &mut self.browser.take.step {
             step.2 = id.into();
         }
-        self.status = format!("{at} of {n}   •   {}", self.status);
+        self.status = said!("{at} of {n}   •   {status}", at, n, status = self.status);
     }
 
     // ----------------------------------------------------------- plug-ins

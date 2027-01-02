@@ -22,7 +22,7 @@ impl Studio {
         let map = self.now.session.sections();
         let saved = Saved::of(b, p.param.layer(), &map, name.trim());
         let path = self.blocks_library()?.save(&saved, false)?;
-        self.status = format!("Saved as {}", path.display());
+        self.status = said!("Saved as {path}", path = path.display());
         Ok(())
     }
     /// The files as a list: name, and what there is to say about each.
@@ -34,9 +34,9 @@ impl Studio {
             let about = match library.load(&name) {
                 Ok(s) => {
                     let beats = s.beats as f64 / tempo::QUARTER as f64;
-                    format!("{beats:.2} quarter notes of {}", kind_of(s.kind))
+                    told!("{beats:.2} quarter notes of {kind_of}", beats, kind_of = kind_of(s.kind))
                 }
-                Err(e) => format!("{e:#}"),
+                Err(e) => told!("{e:#}", e),
             };
             (name, about)
         };
@@ -49,7 +49,7 @@ impl Studio {
         let place = self.strand_lane()?;
         let to = Place::new(place.owner, place.param.kind(saved.kind));
         if let Some(why) = auto::fixed(&self.now.session, to.owner, &to.param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let at = at_of(&to, self.cursor);
         let rule = self.lane_new_rule(to.owner, &to.param);
@@ -65,7 +65,7 @@ impl Studio {
         self.strand_give(to);
         self.strand_reveal();
         self.blocks_pick(vec![at]);
-        self.status = format!("{name} at the playhead   •   Ctrl+Z to undo");
+        self.status = said!("{name} at the playhead   •   Ctrl+Z to undo", name = own(name));
         Ok(())
     }
 }

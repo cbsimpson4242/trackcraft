@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The texts of the help, as plain files with one topic after the other.
 //!
-//! A file begins with `area: name` and `order: number`, for the contents. Then:
+//! A file begins with `area: name` and `order: number`, for the contents, and
+//! may have remarks as `note: words`. Then:
 //!
 //! ```text
 //! # device.Gain               a topic, named after its entry in a table
@@ -23,6 +24,7 @@
 //!
 //! `#` in a name stands for any number, and commas join several names. In a
 //! text, `[topic|words]` is a link and `<command.id>` the key of a command.
+use crate::lang::own;
 use std::collections::{BTreeMap, HashMap};
 
 /// What a line that begins with a mark is about.
@@ -163,7 +165,7 @@ pub fn parse(file: &str) -> (Vec<Topic>, Vec<String>) {
         if let Some(id) = line.strip_prefix("# ") {
             let id = id.trim().to_string();
             if topics.iter().any(|t| t.id == id) {
-                bad.push(format!("line {n}: {id} is there twice"));
+                bad.push(told!("line {n}: {id} is there twice", n, id));
             }
             topics.push(Topic {
                 id,
@@ -179,7 +181,9 @@ pub fn parse(file: &str) -> (Vec<Topic>, Vec<String>) {
             match line.split_once(": ") {
                 Some(("area", name)) => area = name.trim().into(),
                 Some(("order", at)) => order = at.trim().parse().unwrap_or(0),
-                _ => bad.push(format!("line {n}: no topic yet")),
+                // For whoever reads the file.
+                Some(("note", _)) => {}
+                _ => bad.push(told!("line {n}: no topic yet", n)),
             }
             continue;
         };
@@ -246,14 +250,14 @@ impl Book {
         let mut book = Self::default();
         for (name, text) in files {
             let (topics, bad) = parse(text);
-            book.bad.extend(bad.iter().map(|b| format!("{name}, {b}")));
+            book.bad.extend(bad.iter().map(|b| told!("{name}, {b}", name = own(name), b = own(b))));
             for t in topics {
                 let twice = match t.id.strip_prefix("shared.") {
                     Some(id) => book.shared.insert(id.to_string(), t).map(|t| t.id),
                     None => book.topics.insert(t.id.clone(), t).map(|t| t.id),
                 };
                 if let Some(id) = twice {
-                    book.bad.push(format!("{name}, {id} is there twice"));
+                    book.bad.push(told!("{name}, {id} is there twice", name = own(name), id));
                 }
             }
         }

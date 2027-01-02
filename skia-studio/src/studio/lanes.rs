@@ -56,6 +56,8 @@ pub(super) use edit::NO_LANE;
 pub use frame::Pull;
 pub use pointer::{How, Zone};
 pub use typed::Ask;
+#[cfg(test)]
+pub(super) use typed::parse as parsed;
 
 /// Height of the bar above the lanes of a track, and of a folded lane.
 pub const BAR: f32 = 22.;
@@ -610,7 +612,7 @@ impl Studio {
     /// What a setting stands at now, in its own unit.
     pub fn strand_value(&self, owner: Owner, param: &Param, norm: f32) -> String {
         let scale = self.strand_scale(owner, param);
-        scale.map_or_else(|| "Missing".into(), |s| s.show(norm))
+        scale.map_or_else(|| say("Missing").into(), |s| s.show(norm))
     }
     /// Where a setting is at the playhead, by its curve or by hand.
     pub fn strand_now(&self, owner: Owner, param: &Param) -> f32 {
@@ -631,7 +633,7 @@ impl Studio {
         }
         let mut all = auto::curves(&self.now.session, owner).iter();
         let kept = all.find(|c| c.param == *param).map(|c| c.label.clone());
-        let label = kept.unwrap_or_else(|| "No longer here".into());
+        let label = kept.unwrap_or_else(|| say("No longer here").into());
         match label.split_once(" • ") {
             Some((a, b)) => (a.into(), b.into()),
             None => (String::new(), label),
@@ -641,8 +643,8 @@ impl Studio {
         let s = &self.now.session;
         match owner.host() {
             Owner::Track(i) => s.tracks.get(i).map_or("", |t| &t.lane.name).into(),
-            Owner::PROJECT => "Master".into(),
-            Owner::Bus(id) => s.routing.bus(id).map_or("Bus", |b| &b.name).into(),
+            Owner::PROJECT => say("Master").into(),
+            Owner::Bus(id) => s.routing.bus(id).map_or(say("Bus"), |b| &b.name).into(),
             Owner::Clip(..) | Owner::Slot(..) => String::new(),
         }
     }
@@ -747,7 +749,7 @@ impl Studio {
         let base = self.now.clone();
         let Some(out) = edit(&mut self.now.session) else {
             self.now = base;
-            anyhow::bail!("This track or bus is gone");
+            bail!("This track or bus is gone");
         };
         let same = base.session.strands == self.now.session.strands
             && base.session.folders == self.now.session.folders
@@ -882,7 +884,7 @@ impl Studio {
         self.strand_select(owner);
         self.strand_give(Place::new(owner, all[0].clone()));
         self.strand_reveal();
-        self.status = format!("{} for every curve", arrange::count(all.len(), "lane"));
+        self.status = said!("{what} for every curve", what = arrange::count(all.len(), "lane"));
         Ok(())
     }
     /// Open the lane of a setting from anywhere in the program.
@@ -891,7 +893,7 @@ impl Studio {
         let info = auto::info(&self.now.session, owner, &param);
         let name = info.context("This control has no lane")?.label();
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         if self.row_takes(&param) {
             return self.row_show(owner, param);
@@ -929,7 +931,7 @@ impl Studio {
         self.strand_select(owner);
         self.strand_give(Place::new(owner, param));
         self.strand_reveal();
-        self.status = format!("{name}   •   Click the lane or press N to add a point");
+        self.status = said!("{name}   •   Click the lane or press N to add a point", name);
         Ok(())
     }
     /// The control with the focus, or the setting that was moved last.
@@ -959,7 +961,7 @@ impl Studio {
         if let Some(p) = next {
             self.strand_give(p);
         }
-        self.status = "Lane removed. Its curve is still heard   •   Ctrl+Z to undo".into();
+        self.status = say("Lane removed. Its curve is still heard   •   Ctrl+Z to undo").into();
         Ok(())
     }
     /// The lane below another one of the same owner, or above it.
@@ -1007,9 +1009,9 @@ impl Studio {
                     cell: false,
                 });
                 self.strand_reveal();
-                self.status = format!("{} • {} lies over the clips", name.0, name.1);
+                self.status = said!("{name} • {name2} lies over the clips", name = name.0, name2 = name.1);
             }
-            None => self.status = "No curve over the clips".into(),
+            None => self.status = say("No curve over the clips").into(),
         }
         Ok(())
     }
@@ -1046,13 +1048,13 @@ impl Studio {
         for (what, names) in [("Stayed in its lane", left), ("Locked", kept)] {
             if !names.is_empty() {
                 let names = rules::some_names(&names);
-                self.status = format!("{}   •   {what}: {names}", self.status);
+                self.status = said!("{status}   •   {what}: {names}", status = self.status, what, names);
             }
         }
     }
     fn strand_went(&mut self, all: &[session::lanes::Went]) {
         if let Err(e) = self.now.session.carry_curves(all) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     /// The one selected clip was split, duplicated or deleted.
@@ -1087,7 +1089,7 @@ impl Studio {
                 let owners: Vec<_> = cut.map(|b| b.owner()).chain([owner]).collect();
                 for owner in owners {
                     if let Err(e) = self.now.session.cut_curves(owner, at) {
-                        self.status = format!("{e:#}");
+                        self.status = said!("{e:#}", e);
                     }
                 }
             }
@@ -1123,13 +1125,13 @@ impl Studio {
         }
         let name = self.strand_owner(owner);
         self.status = match mode {
-            0 => format!("{name} follows its curves and writes nothing"),
-            1 => format!("{name} writes what you move while playing, until you let go"),
-            2 => format!("{name} writes what you move while playing, until playback stops"),
-            _ => format!("{name} writes over the curves in its open lanes while playing"),
+            0 => said!("{name} follows its curves and writes nothing", name),
+            1 => said!("{name} writes what you move while playing, until you let go", name),
+            2 => said!("{name} writes what you move while playing, until playback stops", name),
+            _ => said!("{name} writes over the curves in its open lanes while playing", name),
         };
         if owner == Owner::PROJECT && mode > 0 && self.tempo.shown {
-            self.status += "   •   The tempo is drawn, not written";
+            self.status += say("   •   The tempo is drawn, not written");
         }
     }
     pub fn strand_step_mode(&mut self, owner: Owner, d: i32) {
@@ -1160,8 +1162,8 @@ impl Studio {
         self.strand_shelf(label, owner, |f| f.deaf = !on)?;
         let name = self.strand_owner(owner);
         self.status = match on {
-            true => format!("{name} follows its curves"),
-            false => format!("{name} stays where its controls are. Its curves are kept"),
+            true => said!("{name} follows its curves", name),
+            false => said!("{name} stays where its controls are. Its curves are kept", name),
         };
         Ok(())
     }
@@ -1194,7 +1196,7 @@ impl Studio {
             Some(p) => f.held.retain(|h| h != p),
             None => f.held.clear(),
         })?;
-        self.status = "The curve has it again".into();
+        self.status = say("The curve has it again").into();
         Ok(())
     }
     pub fn strand_return_all(&mut self) -> Result<()> {
@@ -1208,7 +1210,7 @@ impl Studio {
             }
             Some(())
         })?;
-        self.status = "Every curve has its setting again".into();
+        self.status = say("Every curve has its setting again").into();
         Ok(())
     }
     /// Some setting was moved by hand while its curve was on.
@@ -1229,7 +1231,7 @@ impl Studio {
             self.hosted_stand(owner, &param);
             let (group, name) = self.strand_name(owner, &param);
             let key = self.desk.map.label("lanes.back-all");
-            self.status = format!("{group} • {name} is held by hand   •   {key} hands it back");
+            self.status = said!("{group} • {name} is held by hand   •   {key} hands it back", group, name, key);
         }
         self.arrange.strands.touched = Some((owner, param));
     }
@@ -1350,7 +1352,7 @@ impl Studio {
         }
         self.hosted_find(owner, param.base());
         let (group, name) = self.strand_name(owner, param);
-        self.status = format!("{group}   •   {name}");
+        self.status = said!("{group}   •   {name}", group, name);
         Ok(())
     }
 
@@ -1475,7 +1477,7 @@ impl Studio {
             f.shift(&param, (at + d).max(0) as usize)
         })?;
         self.strand_reveal();
-        self.status = "Lane moved".into();
+        self.status = say("Lane moved").into();
         Ok(())
     }
 }

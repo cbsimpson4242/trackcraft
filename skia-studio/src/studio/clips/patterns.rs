@@ -73,7 +73,7 @@ impl Studio {
     }
     pub(in crate::studio) fn pattern_choose(&mut self, to: Aim) -> Result<()> {
         if let Some(why) = self.pattern_refusal(to) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         self.show_list(Scope::Patterns(to))
     }
@@ -85,16 +85,16 @@ impl Studio {
             false => name.into(),
             true => {
                 let track = &self.now.session.tracks[i].lane.name;
-                format!("{track} {}", self.spot_text(place, i))
+                told!("{track} {spot_text}", track, spot_text = self.spot_text(place, i))
             }
         }
     }
     fn spot_text(&self, place: Place, track: usize) -> String {
         match place {
-            Place::Slot(j) => format!("in scene {}", j + 1),
+            Place::Slot(j) => told!("in scene {number}", number = j + 1),
             Place::Clip(_) => {
                 let at = self.clip_there((track, place)).map_or(0, |c| c.start);
-                format!("at {}", self.now.session.position(at))
+                told!("at {position}", position = self.now.session.position(at))
             }
         }
     }
@@ -116,15 +116,15 @@ impl Studio {
             let section = s.section(0);
             let len = launch::span_text(p.len, section.bpm, section.measure());
             let used = match p.clips {
-                1 => format!("One clip, {}", self.spot_text(p.at.1, p.at.0)),
-                n => format!("{n} clips, the first {}", self.spot_text(p.at.1, p.at.0)),
+                1 => told!("One clip, {spot_text}", spot_text = self.spot_text(p.at.1, p.at.0)),
+                n => told!("{n} clips, the first {spot_text}", n, spot_text = self.spot_text(p.at.1, p.at.0)),
             };
             let why = |x: &Spot| s.pattern_refusal(p.at, *x);
             let able = aims.iter().any(|x| why(x).is_none());
             Entry {
                 name: self.pattern_name(p),
                 category: t.lane.name.clone(),
-                about: format!("{len}   •   {parts}   •   {used}"),
+                about: told!("{len}   •   {parts}   •   {used}", len, parts, used),
                 keys: String::new(),
                 why: match able {
                     true => self.pattern_refusal(to),
@@ -151,7 +151,7 @@ impl Studio {
     /// Put one of them into the clips.
     pub(in crate::studio) fn pattern_run(&mut self, to: Aim, n: usize, name: &str) -> Result<()> {
         if let Some(why) = self.pattern_refusal(to) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut aims = self.pattern_aims(to).map_err(anyhow::Error::msg)?;
         let s = &self.now.session;
@@ -168,23 +168,23 @@ impl Studio {
             Ok(())
         };
         let label = match aims.len() {
-            1 => format!("Clip plays {name}"),
-            n => format!("{n} clips play {name}"),
+            1 => told!("Clip plays {name}", name = own(name)),
+            n => told!("{n} clips play {name}", n, name = own(name)),
         };
         match aims[0].1 {
             Place::Slot(_) => self.grid_change(&label, put)?,
             Place::Clip(_) => self.arrange_change(&label, put)?,
         }
         self.status = match linked {
-            true => format!("{label}   •   Linked: an edit in one is an edit in all"),
-            false => format!("{label}   •   A copy, since it is from another track"),
+            true => said!("{label}   •   Linked: an edit in one is an edit in all", label),
+            false => said!("{label}   •   A copy, since it is from another track", label),
         };
         Ok(())
     }
     /// Link the clips that are equal. One clip looks for others on its track.
     pub(in crate::studio) fn equal_link(&mut self, to: Aim) -> Result<()> {
         if let Some(why) = self.equal_refusal(to) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let aims = self.pattern_aims(to).map_err(anyhow::Error::msg)?;
         let none = match aims.len() {
@@ -211,23 +211,23 @@ impl Studio {
             Place::Slot(_) => self.grid_change("Equal clips linked", link)?,
             Place::Clip(_) => self.arrange_change("Equal clips linked", link)?,
         }
-        self.status = format!(
-            "{} linked   •   An edit in one is an edit in all",
-            arrange::count(n, "equal clip")
+        self.status = said!(
+            "{what} linked   •   An edit in one is an edit in all",
+            what = arrange::count(n, "equal clip")
         );
         Ok(())
     }
     /// How a clip is linked, for its settings.
     pub(in crate::studio) fn link_text(&self, x: Spot) -> String {
         if self.clip_there(x).is_none() {
-            return "Choose".into();
+            return say("Choose").into();
         }
         let lane = &self.now.session.tracks[x.0].lane;
         match lane.links(x.1) {
             // Clips of an older project are linked without a mark of it.
-            0 if lane.linked_at(x.1) => "Linked".into(),
-            0 => "Its own".into(),
-            n => format!("Linked, {}", n + 1),
+            0 if lane.linked_at(x.1) => say("Linked").into(),
+            0 => say("Its own").into(),
+            n => told!("Linked, {number}", number = n + 1),
         }
     }
 

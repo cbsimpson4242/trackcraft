@@ -547,11 +547,11 @@ pub(super) fn span_text(frames: u64, bpm: Bpm, bar: f64) -> String {
     let n = sixteenths(frames, bpm);
     if (n / bar - (n / bar).round()).abs() < 1e-3 && n >= bar {
         let bars = (n / bar).round();
-        return format!("{bars} bar{}", if bars == 1. { "" } else { "s" });
+        return counted!(bars, "{n} bar", "{n} bars");
     }
     let n = (n * 100.).round() / 100.;
     if n > 0. && n % 4. == 0. {
-        return format!("{} beat{}", n / 4., if n == 4. { "" } else { "s" });
+        return counted!(n / 4., "{n} beat", "{n} beats");
     }
     format!("{n}/16")
 }
@@ -777,7 +777,7 @@ impl Studio {
         }
         self.grid_tidy();
         self.rebuild()?;
-        self.status = format!("{status} • Ctrl+Z to undo");
+        self.status = said!("{status} • Ctrl+Z to undo", status = known(status));
         Ok(())
     }
     /// Start the transport for a launch, from the cursor. A stopped transport
@@ -809,7 +809,7 @@ impl Studio {
         } else {
             "Space ends the performance"
         };
-        self.status = format!("{what} • {end}");
+        self.status = said!("{what} • {end}", what = known(what), end = known(end));
     }
     pub(super) fn open_output(&mut self, opening: audio::performance::Opening) -> Result<Playback> {
         let roll = audio::takes::Roll {
@@ -862,7 +862,7 @@ impl Studio {
         }
         if down {
             let name = self.slot_name(i, j);
-            self.live_status(&format!("Launching {name}"));
+            self.live_status(&told!("Launching {name}", name));
         }
         Ok(())
     }
@@ -883,11 +883,11 @@ impl Studio {
             None => self.player()?.give_back(track)?,
         }
         let what = match (track, slot) {
-            (None, Some(j)) => format!("Launching scene {}", j + 1),
-            (Some(_), Some(j)) => format!("Launching slot {}", j + 1),
-            (Some(i), None) if i >= self.now.session.tracks.len() => "Returning this bus".into(),
-            (Some(_), None) => "Returning this track".into(),
-            _ => "Returning every track".into(),
+            (None, Some(j)) => told!("Launching scene {number}", number = j + 1),
+            (Some(_), Some(j)) => told!("Launching slot {number}", number = j + 1),
+            (Some(i), None) if i >= self.now.session.tracks.len() => say("Returning this bus").into(),
+            (Some(_), None) => say("Returning this track").into(),
+            _ => say("Returning every track").into(),
         };
         self.live_status(&what);
         Ok(())
@@ -918,7 +918,7 @@ impl Studio {
     pub(super) fn slot_name(&self, i: usize, j: usize) -> String {
         match self.cue_at(i, j).map(|c| c.name.as_str()) {
             Some(name) if !name.is_empty() => name.into(),
-            _ => format!("{} {}", self.rail_name(sweeps::rail_of(i)), j + 1),
+            _ => told!("{rail_name} {number}", rail_name = self.rail_name(sweeps::rail_of(i)), number = j + 1),
         }
     }
     /// What Enter or a click does to a slot.
@@ -984,22 +984,22 @@ impl Studio {
                 .collect();
             let n = slots.len() + sweeps.len();
             ensure!(self.live.folder.is_none() || n > 0, groups::NONE);
-            self.status = format!("Scene {} copied, {n} clips", j + 1);
+            self.status = said!("Scene {number} copied, {n} clips", number = j + 1, n);
             self.live.clipboard = Some(Clipboard::Scene(s.scene(j), slots, sweeps));
             return Ok(());
         }
         let t = &s.tracks[self.now.track];
         let c = t.lane.slot(j).context("This slot is empty")?.clone();
         self.live.clipboard = Some(Clipboard::Slot(Box::new(t.clone()), Box::new(c)));
-        self.status = format!("{} copied", self.slot_name(self.now.track, j));
+        self.status = said!("{slot_name} copied", slot_name = self.slot_name(self.now.track, j));
         Ok(())
     }
     fn paste(&mut self) -> Result<()> {
         let (i, j) = (self.now.track, self.live.slot);
         match self.live.clipboard.clone() {
-            None => anyhow::bail!("Copy a slot or scene first"),
+            None => bail!("Copy a slot or scene first"),
             Some(Clipboard::Sweep(x)) => self.sweep_paste(&x),
-            Some(Clipboard::Slot(..)) if self.live.bus.is_some() => anyhow::bail!(sweeps::TRACK),
+            Some(Clipboard::Slot(..)) if self.live.bus.is_some() => bail!(sweeps::TRACK),
             Some(Clipboard::Slot(from, clip)) => {
                 ensure!(!self.live.head, "Choose a slot for this clip");
                 self.grid_change("Slot pasted", |s| s.paste_slot(&from, &clip, i, j))
@@ -1121,7 +1121,7 @@ impl Studio {
         if let Some((rail, j)) = self.sweep_here() {
             let row = self.rail_beside(rail, dy);
             let (Some(row), Some(to)) = (row, to) else {
-                anyhow::bail!("No room that way");
+                bail!("No room that way");
             };
             let free = match row {
                 Rail::Track(i) => s.slot_free(i, to),
@@ -1141,7 +1141,7 @@ impl Studio {
         }
         let row = self.grid_beside(i, dy);
         let (Some(row), Some(to)) = (row, to) else {
-            anyhow::bail!("No room that way");
+            bail!("No room that way");
         };
         ensure!(
             row == i || s.slot_free(row, to),
@@ -1241,7 +1241,7 @@ impl Studio {
         };
         let color = |c: u8| {
             if c == 0 {
-                "Track".into()
+                say("Track").into()
             } else {
                 c.to_string()
             }
@@ -1260,13 +1260,13 @@ impl Studio {
             let scene = s.scene(j);
             add(Knob::SceneName, "Name", named(&scene.name), false, false);
             let hue = match scene.color {
-                0 => "None".into(),
+                0 => say("None").into(),
                 n => n.to_string(),
             };
             add(Knob::SceneColor, "Color", hue, false, false);
             let then = scene.follow.map_or("Go on", |f| f.then.name());
             let set = scene.follow.is_some();
-            add(Knob::SceneThen, "Then", then.into(), set, false);
+            add(Knob::SceneThen, "Then", say(then).into(), set, false);
             if let Some(f) = scene.follow {
                 let bars = arrange::count(f.bars as usize, "bar");
                 add(Knob::SceneBars, "After", bars, true, false);
@@ -1274,11 +1274,11 @@ impl Studio {
                     add(Knob::Seed, "Seed", seed.to_string(), seed > 0, false);
                 }
             }
-            add(Knob::SceneAdd, "Insert", "Before".into(), false, false);
-            add(Knob::SceneCopy, "Duplicate", "After".into(), false, false);
-            add(Knob::SceneRemove, "Delete", "Scene".into(), false, false);
+            add(Knob::SceneAdd, "Insert", say("Before").into(), false, false);
+            add(Knob::SceneCopy, "Duplicate", say("After").into(), false, false);
+            add(Knob::SceneRemove, "Delete", say("Scene").into(), false, false);
             if self.sweep_refusal().is_none() {
-                add(Knob::Automate, "Automation", "New".into(), false, false);
+                add(Knob::Automate, "Automation", say("New").into(), false, false);
             }
         } else if let Some(c) = clip {
             let (cue, at) = (c.cue(), s.section(c.start));
@@ -1295,14 +1295,14 @@ impl Studio {
             add(
                 Knob::Quantum,
                 "Launch at",
-                q.into(),
+                say(q).into(),
                 cue.quantum.is_some(),
                 false,
             );
-            let mode = format!("{:?}", cue.mode);
+            let mode = lang::choice(&cue.mode);
             add(Knob::Mode, "Mode", mode, cue.mode != Mode::Trigger, false);
             let on = if cue.looped { "On" } else { "Off" };
-            add(Knob::Loop, "Loop", on.into(), false, false);
+            add(Knob::Loop, "Loop", say(on).into(), false, false);
             add(Knob::LoopFrom, "Loop from", from, a > 0, false);
             add(
                 Knob::LoopFor,
@@ -1319,7 +1319,7 @@ impl Studio {
                 false,
             );
             let on = if cue.legato { "On" } else { "Off" };
-            add(Knob::Legato, "Legato", on.into(), cue.legato, false);
+            add(Knob::Legato, "Legato", say(on).into(), cue.legato, false);
             let follow = sweeps::follow_of(s, self.grid_number());
             let next = match (cue.next, follow) {
                 (Some(n), _) => n.name(),
@@ -1327,10 +1327,10 @@ impl Studio {
                 (_, 2) => "(Next)",
                 _ => "Go on",
             };
-            add(Knob::Then, "Then", next.into(), cue.next.is_some(), false);
+            add(Knob::Then, "Then", say(next).into(), cue.next.is_some(), false);
             let timed = cue.timed();
             let plays = match timed {
-                true => "A time".into(),
+                true => say("A time").into(),
                 false => arrange::count(cue.plays as usize, "play"),
             };
             add(Knob::Plays, "After", plays, !timed && cue.plays > 1, false);
@@ -1340,11 +1340,11 @@ impl Studio {
                 let label = if timed { "And beats" } else { "Or beats" };
                 add(Knob::Beats, label, cue.beats.to_string(), timed, false);
                 let split = cue.chance < 100;
-                let text = format!("{}%", cue.chance);
+                let text = told!("{chance}%", chance = cue.chance);
                 add(Knob::Chance, "Chance", text, split, false);
                 if split {
                     let second = cue.second.map_or("Go on", After::name);
-                    add(Knob::Second, "Else", second.into(), true, false);
+                    add(Knob::Second, "Else", say(second).into(), true, false);
                 }
                 if cue.draws() {
                     add(Knob::Seed, "Seed", seed.to_string(), seed > 0, false);
@@ -1353,7 +1353,7 @@ impl Studio {
             if swept.is_none() {
                 let text = self.link_text((i, session::takes::Place::Slot(j)));
                 add(Knob::Pattern, "Pattern", text, false, false);
-                add(Knob::Equal, "Equal clips", "Link".into(), false, false);
+                add(Knob::Equal, "Equal clips", say("Link").into(), false, false);
             }
             for (knob, label, text, on) in self.sweep_chips() {
                 add(knob, label, text, on, false);
@@ -1361,11 +1361,11 @@ impl Studio {
             add(Knob::Name, "Name", named(&cue.name), false, false);
             add(Knob::Color, "Color", color(cue.color), false, false);
             if let Some(t) = &c.takes {
-                let now = t.whole().map_or("Comp".into(), |k| format!("{}", k + 1));
-                let text = format!("{now} of {}", t.takes.len());
+                let now = t.whole().map_or(say("Comp").into(), |k| told!("{number}", number = k + 1));
+                let text = told!("{now} of {takes}", now, takes = t.takes.len());
                 add(Knob::Which, "Take", text, true, false);
                 let on = if live.comp { "On" } else { "Off" };
-                add(Knob::Comp, "Lanes", on.into(), live.comp, false);
+                add(Knob::Comp, "Lanes", say(on).into(), live.comp, false);
                 if let Some(k) = t.whole() {
                     let mark = t.takes[k].mark;
                     let text = looper::rounds::marks_short(mark);
@@ -1373,22 +1373,22 @@ impl Studio {
                 }
             }
         } else if live.bus.is_some() {
-            add(Knob::Automate, "Automation", "New".into(), false, false);
+            add(Knob::Automate, "Automation", say("New").into(), false, false);
         } else if live.armed(i) {
-            add(Knob::Take, "Record", "Into slot".into(), true, false);
+            add(Knob::Take, "Record", say("Into slot").into(), true, false);
         } else {
-            add(Knob::PinClip, "Pin clip", "Selected".into(), false, false);
+            add(Knob::PinClip, "Pin clip", say("Selected").into(), false, false);
         }
         let empty = free && !live.head;
         if empty {
-            add(Knob::Pattern, "Pattern", "Choose".into(), false, false);
-            add(Knob::Automate, "Automation", "New".into(), false, false);
+            add(Knob::Pattern, "Pattern", say("Choose").into(), false, false);
+            add(Knob::Automate, "Automation", say("New").into(), false, false);
         }
         let q = s.launch_quantum().name();
-        add(Knob::Global, "Default", q.into(), false, true);
+        add(Knob::Global, "Default", say(q).into(), false, true);
         let bars = match s.launcher.take_bars {
-            0 => "Open end".into(),
-            n => format!("{n} bar{}", if n == 1 { "" } else { "s" }),
+            0 => say("Open end").into(),
+            n => counted!(n, "{n} bar", "{n} bars"),
         };
         add(
             Knob::TakeBars,
@@ -1400,7 +1400,7 @@ impl Studio {
         let many = !s.launcher.rounds.is_one();
         add(Knob::Rounds, "Rounds", s.launcher.rounds.name(), many, true);
         if many {
-            let text = s.launcher.plays.name().into();
+            let text = say(s.launcher.plays.name()).into();
             add(Knob::Keeps, "Then play", text, !s.launcher.plays.is_last(), true);
         }
         if let Some(mark) = live.take.as_ref().and_then(|t| t.mark_at(live.now)) {
@@ -1409,15 +1409,15 @@ impl Studio {
         }
         let on = live.overdubbing();
         let text = if on { "On" } else { "Off" };
-        add(Knob::Overdub, "Overdub", text.into(), on, true);
+        add(Knob::Overdub, "Overdub", say(text).into(), on, true);
         if self.again_refusal(false).is_none() {
-            add(Knob::Again, "Again", "On grid".into(), false, true);
+            add(Knob::Again, "Again", say("On grid").into(), false, true);
         }
         let later = self.edits_wait();
         let text = self.prefs.set.edits.name();
-        add(Knob::Edits, "Edits", text.into(), later, true);
+        add(Knob::Edits, "Edits", say(text).into(), later, true);
         let text = if live.capture { "On stop" } else { "Off" };
-        add(Knob::Print, "Print", text.into(), live.capture, true);
+        add(Knob::Print, "Print", say(text).into(), live.capture, true);
         out
     }
     /// Raise or lower a setting. `coarse` moves lengths by whole bars.
@@ -1425,7 +1425,7 @@ impl Studio {
         let (i, j) = (self.now.track, self.live.slot);
         let own = self.grid_number();
         if let Some(why) = self.follow_refusal(knob) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let s = &self.now.session;
         let lane = s.tracks.get(i).map(|t| &t.lane);
@@ -1462,7 +1462,7 @@ impl Studio {
             Knob::Equal => self.equal_link(Aim::Slot),
             Knob::Global => {
                 let q = s.launch_quantum().step(d);
-                self.grid_change(&format!("Launches wait for {}", q.name()), |s| {
+                self.grid_change(&told!("Launches wait for {what}", what = q.name()), |s| {
                     s.set_launch_quantum(q);
                     Ok(())
                 })
@@ -1505,7 +1505,7 @@ impl Studio {
             }),
             Knob::Rounds => {
                 let rounds = s.launcher.rounds.step(d);
-                self.grid_change(&format!("Recordings go round: {}", rounds.name()), |s| {
+                self.grid_change(&told!("Recordings go round: {rounds}", rounds = rounds.name()), |s| {
                     s.launcher.rounds = rounds;
                     Ok(())
                 })
@@ -1831,7 +1831,7 @@ impl Studio {
         }
         match (g.part, target) {
             (Part::Cell(..), Some(Grid(Part::Rail(..) | Part::Group(..)))) => {
-                anyhow::bail!(sweeps::TRACK)
+                bail!(sweeps::TRACK)
             }
             (Part::Cell(i, j), Some(Grid(Part::Cell(k, l) | Part::Play(k, l)))) => {
                 self.move_slot((i, j), (k, l), copy)
@@ -1881,12 +1881,12 @@ impl Studio {
                 }
             }
             (Part::Group(..), Some(Grid(_))) => {
-                self.status = "Drag it to the ruler or a track to write it there".into();
+                self.status = say("Drag it to the ruler or a track to write it there").into();
                 Ok(())
             }
             _ => {
                 if !matches!(g.part, Part::Across | Part::Down) {
-                    self.status = "Dropped outside the grid. Nothing moved".into();
+                    self.status = say("Dropped outside the grid. Nothing moved").into();
                 }
                 Ok(())
             }
@@ -1913,12 +1913,12 @@ impl Studio {
                 }
                 self.grid_focus(i, j);
                 self.status = if filled {
-                    format!(
-                        "{} • settings below • right-click again to clear",
-                        self.slot_name(i, j)
+                    said!(
+                        "{slot_name} • settings below • right-click again to clear",
+                        slot_name = self.slot_name(i, j)
                     )
                 } else {
-                    "Empty slot".into()
+                    say("Empty slot").into()
                 };
                 Ok(())
             }
@@ -1945,7 +1945,7 @@ impl Studio {
                 self.live.slot = j;
                 self.live.look(None, None);
                 self.live.chip = None;
-                self.status = format!("Scene {} • settings below", j + 1);
+                self.status = said!("Scene {number} • settings below", number = j + 1);
                 Ok(())
             }
             Part::Turn(d) => {
@@ -2044,9 +2044,10 @@ impl Studio {
                 self.live.chip = usize::try_from(at - 1).ok();
                 match self.live.chip.and_then(|k| chips.get(k)) {
                     Some(c) => {
-                        self.status = format!(
-                            "{} • {}   Enter +   Shift+Enter −   Esc back to the grid",
-                            c.label, c.value
+                        self.status = said!(
+                            "{label} • {value}   Enter +   Shift+Enter −   Esc back to the grid",
+                            label = c.label,
+                            value = c.value
                         )
                     }
                     None => self.grid_say(),
@@ -2080,8 +2081,8 @@ impl Studio {
             Key::Color(d) => self.grid_color(d)?,
             Key::Stop(false) if folder.is_some() => self.group_halt(folder)?,
             Key::Back(false) if folder.is_some() => self.group_launch(folder, None)?,
-            Key::Arm | Key::Pin if folder.is_some() => anyhow::bail!(groups::ONE),
-            Key::Arm | Key::Pin if self.live.bus.is_some() => anyhow::bail!(sweeps::TRACK),
+            Key::Arm | Key::Pin if folder.is_some() => bail!(groups::ONE),
+            Key::Arm | Key::Pin if self.live.bus.is_some() => bail!(sweeps::TRACK),
             Key::Stop(all) => self.halt((!all).then_some(one))?,
             Key::Back(all) => self.launch((!all).then_some(one), None)?,
             Key::Arm => self.arm(i)?,
@@ -2121,7 +2122,7 @@ impl Studio {
         self.grid_tidy();
         // A scene has no clip of its own that such a setting could be of.
         let whole = self.knob_refusal(knob).filter(|why| *why == sweeps::WHOLE);
-        whole.map_or(Ok(()), |why| Err(anyhow::anyhow!(why)))?;
+        whole.map_or(Ok(()), |why| Err(anyhow!(why)))?;
         self.knob(knob, d, false)
     }
     /// Why a key of the grid would do nothing now.
@@ -2301,28 +2302,31 @@ impl Studio {
         let (i, j) = (self.now.track, self.live.slot);
         let s = &self.now.session;
         self.status = if let Some(id) = self.live.folder {
-            self.group_say(id, j)
+            self.group_say(id, j).into()
         } else if self.live.bus.is_some() || self.sweep_here().is_some() {
-            self.bus_say()
+            self.bus_say().into()
         } else if self.live.head {
             let n = (0..s.tracks.len()).filter(|i| !s.slot_free(*i, j));
             let n = n.count();
             let name = s.scene(j).name;
             let gap = if name.is_empty() { "" } else { " " };
-            format!(
-                "Scene {}{gap}{name}, {n} clip{}",
-                j + 1,
-                if n == 1 { "" } else { "s" }
-            )
+            counted!(
+                n,
+                "Scene {number}{gap}{name}, {n} clip",
+                "Scene {number}{gap}{name}, {n} clips",
+                number = j + 1,
+                gap,
+                name
+            ).into()
         } else {
             let track = &s.tracks[i].lane.name;
             let what = match self.live.state(i, j) {
                 Now::Idle if s.tracks[i].lane.slot(j).is_some() => self.slot_name(i, j),
-                Now::Idle if self.live.armed(i) => "empty, armed".into(),
-                Now::Idle => "empty".into(),
-                now => format!("{}, {now:?}", self.slot_name(i, j)).to_lowercase(),
+                Now::Idle if self.live.armed(i) => say("empty, armed").into(),
+                Now::Idle => say("empty").into(),
+                now => format!("{}, {}", lang::lower(&self.slot_name(i, j)), lang::small(&now)),
             };
-            format!("{track}, scene {}: {what}", j + 1)
+            said!("{track}, scene {number}: {what}", track, number = j + 1, what)
         };
     }
 
@@ -2363,7 +2367,7 @@ impl Studio {
             if shown {
                 self.span = self.now.session.end();
             }
-            self.status = "Performance printed to the arrangement • Ctrl+Z to undo".into();
+            self.status = say("Performance printed to the arrangement • Ctrl+Z to undo").into();
         }
         Ok(())
     }
@@ -2377,8 +2381,8 @@ impl Studio {
         };
         let a = &self.live;
         let c = t.lane.launched(a.slot);
-        let len = c.as_ref().map_or("Empty".into(), |c| {
-            format!("{:.2} beats", c.len as f64 / s.bpm.beat())
+        let len = c.as_ref().map_or(say("Empty").into(), |c| {
+            told!("{beat:.2} beats", beat = c.len as f64 / s.bpm.beat())
         });
         let heard = a.sounding(self.now.track);
         let mut tools = vec![
@@ -2436,8 +2440,8 @@ impl Studio {
             let n = (0..s.tracks.len()).filter(|i| !s.slot_free(*i, j)).count();
             tools.push(tool(
                 "Scenes",
-                &format!("Scene {}", j + 1),
-                format!("{n} tracks"),
+                told!("Scene {number}", number = j + 1),
+                lang::count(n, "track"),
                 a.heard.values().any(|e| e.slot == Some(j)),
             ));
         }

@@ -163,7 +163,7 @@ impl Roll {
         if notes.is_empty() {
             return None;
         }
-        let label = format!("Sprayed {}", plural(notes.len()));
+        let label = told!("Sprayed {plural}", plural = plural(notes.len()));
         let mut edit = self.replaced(&[], notes.to_vec(), label).ok()?;
         edit.cursor = (notes[0].tick, notes[0].key);
         Some(edit)
@@ -177,7 +177,7 @@ impl Roll {
         let mut drag = self.spray_begin(from, row);
         self.spray_on(&mut drag, end - 1., row);
         let Drag::Spray { notes, .. } = &drag else {
-            anyhow::bail!("There is no room here");
+            bail!("There is no room here");
         };
         self.spray_done(notes).context("There is no room for more notes here")
     }

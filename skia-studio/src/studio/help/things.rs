@@ -12,6 +12,7 @@ use crate::{
     },
     session::{self, notefx, rig, Fx},
 };
+use crate::lang::say;
 use std::{collections::HashSet, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,14 +211,14 @@ fn share(usual: f32) -> Range {
     Range {
         low: "0%".into(),
         high: "100%".into(),
-        normal: format!("{usual}%"),
+        normal: told!("{usual}%", usual),
         names: vec![],
         fixed: false,
     }
 }
 fn of_sound(s: &sound::Spec) -> Range {
     let names = match s.unit {
-        sound::Unit::Choice(all) => all.iter().map(|n| n.to_string()).collect(),
+        sound::Unit::Choice(all) => all.iter().map(|n| say(n).to_string()).collect(),
         sound::Unit::Switch => [s.min, s.max].map(|v| s.show(v)).to_vec(),
         // Single channels first, then pairs. The first and the last would
         // read like a range of channels.
@@ -251,7 +252,7 @@ fn of_insert(fx: Fx, knob: Knob) -> Option<(&'static str, Range)> {
 }
 fn of_module(s: &modular::Spec, settled: bool) -> Range {
     let names = match s.unit {
-        modular::Unit::Choice(all) => all.iter().map(|n| n.to_string()).collect(),
+        modular::Unit::Choice(all) => all.iter().map(|n| say(n).to_string()).collect(),
         _ => vec![],
     };
     Range {
@@ -278,7 +279,7 @@ fn of_note(s: &notefx::Spec) -> Range {
 }
 fn of_instrument(p: &instruments::Param) -> Range {
     let names = match p.unit {
-        instruments::Unit::Choice(all) => all.iter().map(|n| n.to_string()).collect(),
+        instruments::Unit::Choice(all) => all.iter().map(|n| say(n).to_string()).collect(),
         // From the first of them to the last, and all between.
         instruments::Unit::Blend(all) => {
             let shown = |i: usize| p.show((i as f32 * 100.).min(p.max));

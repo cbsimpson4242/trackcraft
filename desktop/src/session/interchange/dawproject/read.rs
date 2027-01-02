@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use crate::lang::{known, own};
 use super::*;
 use crate::{
     audio::{exact::Exact as _, sound},
@@ -140,9 +141,9 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         .and_then(|a| a.attr("name"))
         .is_some_and(|n| n == "TrackCraft");
     if let Some(version) = root.attr("version").filter(|v| !v.starts_with("1.")) {
-        report.rough(format!(
-            "The file has format version {version}, and 1.0 is known here"
-        ));
+        report.rough(told!(
+            "The file has format version {version}, and 1.0 is known here",
+            version = version.into_owned()));
     }
     let mut read = Read {
         zip,
@@ -408,9 +409,9 @@ impl<'a> Read<'a> {
                     let channel = t.child("Channel");
                     let role = channel.and_then(|c| c.attr("role")).unwrap_or_default();
                     if role == "vca" {
-                        self.report.lost(format!(
-                            "VCA fader {:?}",
-                            t.attr("name").unwrap_or_default()
+                        self.report.lost(told!(
+                            "VCA fader {attr:?}",
+                            attr = t.attr("name").unwrap_or_default().into_owned()
                         ));
                         self.structure(t, parent)?;
                         continue;
@@ -466,9 +467,10 @@ impl<'a> Read<'a> {
         self.fixed.extend(own.map(|i| i.into_owned()));
         let devices = c.child("Devices").map_or(0, |d| d.children().count());
         if devices > 0 {
-            self.report.lost(format!(
-                "{devices} devices on {:?}. The master has no effects here",
-                t.attr("name").unwrap_or("Master".into())
+            self.report.lost(told!(
+                "{devices} devices on {unwrap_or:?}. The master has no effects here",
+                devices,
+                unwrap_or = t.attr("name").unwrap_or("Master".into()).into_owned()
             ));
         }
     }
@@ -482,7 +484,7 @@ impl<'a> Read<'a> {
     ) -> Result<Option<usize>> {
         if self.song.strips.len() == MAX_STRIPS {
             self.report
-                .lost(format!("Tracks after the first {MAX_STRIPS}"));
+                .lost(told!("Tracks after the first {MAX_STRIPS}", MAX_STRIPS));
             return Ok(None);
         }
         let at = self.song.strips.len();
@@ -595,7 +597,7 @@ impl<'a> Read<'a> {
             } else {
                 let name = &self.song.strips[at].name;
                 self.report
-                    .lost(format!("A send of {name:?} to a channel that is not there"));
+                    .lost(told!("A send of {name:?} to a channel that is not there", name));
             }
         }
         self.params.retain(|_, p| match p.1 {
@@ -659,7 +661,7 @@ impl<'a> Read<'a> {
                 match state {
                     Ok(state) => What::Own(unit, state),
                     Err(e) => {
-                        self.report.lost(format!("The settings of {name:?}: {e:#}"));
+                        self.report.lost(told!("The settings of {name:?}: {e:#}", name, e));
                         return Ok(());
                     }
                 }
@@ -672,7 +674,7 @@ impl<'a> Read<'a> {
                 });
                 let state = made.unwrap_or_else(|e| {
                     self.report
-                        .lost(format!("The state of plug-in {name:?}: {e:#}"));
+                        .lost(told!("The state of plug-in {name:?}: {e:#}", name, e));
                     vec![]
                 });
                 let extra = self.song.exact.as_ref();
@@ -723,7 +725,7 @@ impl<'a> Read<'a> {
                         What::Plugin(Box::new(exact.unwrap_or(p)))
                     }
                     Err(e) => {
-                        self.report.lost(format!("Plug-in {name:?}: {e:#}"));
+                        self.report.lost(told!("Plug-in {name:?}: {e:#}", name, e));
                         What::Unknown
                     }
                 }
@@ -810,7 +812,7 @@ impl<'a> Read<'a> {
                         Some("bell") => (Kind::Eq, PEAK),
                         other => {
                             let what = other.unwrap_or("unknown").to_string();
-                            self.report.lost(format!("A {what} band of {name:?}"));
+                            self.report.lost(told!("A {what} band of {name:?}", what, name = own(name)));
                             continue;
                         }
                     };
@@ -860,9 +862,9 @@ impl<'a> Read<'a> {
                 what: What::Module(module, places),
             });
         }
-        self.report.rough(format!(
-            "{} became TrackCraft modules, which sound similar",
-            match d.name() {
+        self.report.rough(told!(
+            "{what} became TrackCraft modules, which sound similar",
+            what = match d.name() {
                 "Equalizer" => "Equalizers",
                 "NoiseGate" => "Gates",
                 "Limiter" => "Limiters",
@@ -946,7 +948,7 @@ impl<'a> Read<'a> {
         let Some(id) = target.attr("parameter") else {
             let what = target.attr("expression").unwrap_or_default().into_owned();
             self.report
-                .lost(format!("MIDI automation on tracks ({what})"));
+                .lost(told!("MIDI automation on tracks ({what})", what));
             return Ok(None);
         };
         let Some((at, goal, scale)) = self.params.get(&*id).copied() else {
@@ -995,7 +997,7 @@ impl<'a> Read<'a> {
         self.clips += 1;
         if self.clips > MAX_CLIPS {
             self.report
-                .lost(format!("Clips after the first {MAX_CLIPS}"));
+                .lost(told!("Clips after the first {MAX_CLIPS}", MAX_CLIPS));
             return Ok(vec![]);
         }
         let get = |n: &str| e.number(n);
@@ -1029,7 +1031,7 @@ impl<'a> Read<'a> {
         let name = e.attr("name").unwrap_or_default().into_owned();
         let Some(content) = content else {
             if !name.is_empty() {
-                self.report.lost(format!("Clip {name:?}, which is empty"));
+                self.report.lost(told!("Clip {name:?}, which is empty", name));
             }
             return Ok(vec![]);
         };
@@ -1060,7 +1062,7 @@ impl<'a> Read<'a> {
         };
         if len <= 0. || !len.is_finite() || at < 0. && !slot {
             self.report
-                .lost(format!("Clip {name:?}, which has no place in the song"));
+                .lost(told!("Clip {name:?}, which has no place in the song", name));
             return Ok(vec![]);
         }
         let mut shell = Piece::new(at, len, Body::Notes(Arc::new(vec![])));
@@ -1144,7 +1146,7 @@ impl<'a> Read<'a> {
                 self.clips = self.clips.saturating_add(rounds.len());
                 if self.clips > MAX_CLIPS || !whole {
                     self.report
-                        .lost(format!("Clips after the first {MAX_CLIPS}"));
+                        .lost(told!("Clips after the first {MAX_CLIPS}", MAX_CLIPS));
                 }
                 if self.clips > MAX_CLIPS {
                     break;
@@ -1226,7 +1228,7 @@ impl<'a> Read<'a> {
                 self.clips += 1;
                 if self.clips > MAX_CLIPS {
                     self.report
-                        .lost(format!("Clips after the first {MAX_CLIPS}"));
+                        .lost(told!("Clips after the first {MAX_CLIPS}", MAX_CLIPS));
                     return Ok(out);
                 }
                 let mut q = p.clone();
@@ -1298,9 +1300,10 @@ impl<'a> Read<'a> {
                 let mut warp: Vec<_> = points.take(elastic::MAX_ANCHORS + 1).collect();
                 if warp.len() > elastic::MAX_ANCHORS {
                     warp.pop();
-                    self.report.lost(format!(
-                        "Warp markers of {file:?} after the first {}",
-                        elastic::MAX_ANCHORS
+                    self.report.lost(told!(
+                        "Warp markers of {file:?} after the first {what}",
+                        file,
+                        what = elastic::MAX_ANCHORS
                     ));
                 }
                 let algorithm = audio.attr("algorithm").unwrap_or_default().to_lowercase();
@@ -1359,7 +1362,7 @@ impl<'a> Read<'a> {
                         (Some(what), Body::Audio(a)) => self.shade(p, &what, a),
                         (Some(what), _) => {
                             self.report
-                                .lost(format!("MIDI automation in clips of notes ({what})"));
+                                .lost(told!("MIDI automation in clips of notes ({what})", what = own(&what)));
                         }
                         (None, _) => {
                             if let Some((_, line)) = self.points(p, true)? {
@@ -1383,7 +1386,7 @@ impl<'a> Read<'a> {
                 Ok(None)
             }
             other => {
-                self.report.lost(format!("Content of the kind {other:?}"));
+                self.report.lost(told!("Content of the kind {other:?}", other = own(other)));
                 Ok(None)
             }
         }
@@ -1413,9 +1416,10 @@ impl<'a> Read<'a> {
             .collect();
         if points.len() > level::MAX_POINTS {
             points.pop();
-            self.report.lost(format!(
-                "Points of a line of {what} after the first {}",
-                level::MAX_POINTS
+            self.report.lost(told!(
+                "Points of a line of {what} after the first {with}",
+                what = known(what),
+                with = level::MAX_POINTS
             ));
         }
         let one = points.len() == 1 || points.windows(2).all(|w| w[0].1 == w[1].1);
@@ -1435,7 +1439,7 @@ impl<'a> Read<'a> {
             "transpose" => a.bend = points.iter().map(|p| (p.0, p.1 * 100.)).collect(),
             other => self
                 .report
-                .lost(format!("Expression of audio clips ({other})")),
+                .lost(told!("Expression of audio clips ({other})", other = own(other))),
         }
     }
     fn notes(&mut self, e: Element<'a>, beats: bool) -> Result<Vec<Tone>> {
@@ -1529,7 +1533,7 @@ impl<'a> Read<'a> {
             "pan" => Lane::Pan,
             other => {
                 let other = other.to_string();
-                self.report.lost(format!("Expression of notes ({other})"));
+                self.report.lost(told!("Expression of notes ({other})", other));
                 return None;
             }
         };
@@ -1572,7 +1576,7 @@ impl<'a> Read<'a> {
     fn scene(&mut self, i: usize, e: Element<'a>) -> Result<()> {
         if i >= launcher::MAX_SCENES {
             self.report
-                .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
+                .lost(told!("Scenes after the first {what}", what = launcher::MAX_SCENES));
             return Ok(());
         }
         self.song.scenes.push(Scene {

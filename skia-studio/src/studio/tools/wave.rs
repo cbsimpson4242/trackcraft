@@ -56,7 +56,7 @@ impl Studio {
     }
     pub(in crate::studio) fn wave_stroke(&mut self, s: &mut Stroke, x: f32, y: f32) {
         if let Err(e) = self.wave_follow(s, x, y) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
         s.last = (x, y);
     }
@@ -84,7 +84,7 @@ impl Studio {
                 self.arrange.mark_on(Some(vec![self.now.track]));
                 self.arrange.on = arrange::On::Time;
                 let secs = (b - a) as f64 / RATE as f64;
-                self.status = format!("{secs:.3} s marked, here and in the arrangement");
+                self.status = said!("{secs:.3} s marked, here and in the arrangement", secs);
             }
             Tool::Pencil if self.wave.lane == Lane::Warp => {
                 let rising = s.from < len / 2.;
@@ -94,7 +94,7 @@ impl Studio {
                 super::super::edit::set_fade(&mut next, rising, fade);
                 self.wave_edit(|c| *c = next);
                 let side = if rising { "in" } else { "out" };
-                self.status = format!("Fade {side} {} ms", fade * 1000 / RATE as u64);
+                self.status = said!("Fade {side} {what} ms", side, what = fade * 1000 / RATE as u64);
             }
             Tool::Pencil => {
                 for (x, y) in way {
@@ -106,14 +106,14 @@ impl Studio {
                 self.now = s.base.clone();
                 self.wave.draft = None;
                 self.wave_drawn(s)?;
-                self.status = format!("{} points drawn", s.drawn.len());
+                self.status = said!("{drawn} points drawn", drawn = s.drawn.len());
             }
             Tool::Knife => {
                 let n = self.wave_knife(s, &c).len();
-                self.status = format!("{n} cuts");
+                self.status = said!("{n} cuts", n);
             }
             Tool::Eraser if s.second => {
-                self.status = "This part goes from the clip".into();
+                self.status = say("This part goes from the clip").into();
             }
             Tool::Eraser => {
                 let w = self.wave.settled(&c)?;
@@ -135,7 +135,7 @@ impl Studio {
                 } else {
                     "points"
                 };
-                self.status = format!("{} {what} to delete", s.gone.len());
+                self.status = said!("{gone} {what} to delete", gone = s.gone.len(), what);
             }
         }
         Ok(())
@@ -254,7 +254,7 @@ impl Studio {
     /// Take points of an envelope, or warp markers, away together.
     fn wave_erase(&mut self, mut gone: Vec<u64>) -> Result<()> {
         if gone.is_empty() {
-            self.status = "Nothing to erase here".into();
+            self.status = say("Nothing to erase here").into();
             return Ok(());
         }
         let s = self.wave_scene()?;
@@ -287,7 +287,7 @@ impl Studio {
                         Ok(Box::new(move |r: &mut Revision| r.session.adopt(done)))
                     }),
                     doing: "Stretching",
-                    done: "Markers removed   •   Ctrl+Z to undo".into(),
+                    done: say("Markers removed   •   Ctrl+Z to undo").into(),
                     shown: None,
                     tempo: None,
                 })
@@ -315,13 +315,13 @@ impl Studio {
                 let Some(from) = self.hands.began.take().filter(|f| *f != at) else {
                     self.hands.began = Some(at);
                     self.status =
-                        "Marking begins here   •   Move the cursor and use the tool again".into();
+                        say("Marking begins here   •   Move the cursor and use the tool again").into();
                     return Ok(());
                 };
                 self.arrange.range = Some((from.min(at), from.max(at)));
                 self.arrange.mark_on(Some(vec![track]));
                 self.arrange.on = arrange::On::Time;
-                self.status = "Time marked, here and in the arrangement".into();
+                self.status = say("Time marked, here and in the arrangement").into();
                 Ok(())
             }
             Tool::Pencil if second => self.wave_use(Tool::Eraser, false),

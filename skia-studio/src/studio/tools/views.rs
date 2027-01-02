@@ -187,9 +187,9 @@ impl Studio {
         to.push(now);
         self.view_put(view);
         self.status = if ahead {
-            "The view after it".into()
+            say("The view after it").into()
         } else {
-            "The view before the last zoom".into()
+            say("The view before the last zoom").into()
         };
         Ok(())
     }
@@ -282,9 +282,9 @@ impl Studio {
         self.hands.views.away = false;
         self.midi.roll.follow = true;
         self.status = match to {
-            Follow::Off => "The view stays where it is while the playhead moves".into(),
-            Follow::Page => "The playhead stays in view, page by page".into(),
-            Follow::Smooth => "The playhead stays in the middle of the view".into(),
+            Follow::Off => say("The view stays where it is while the playhead moves").into(),
+            Follow::Page => say("The playhead stays in view, page by page").into(),
+            Follow::Smooth => say("The playhead stays in the middle of the view").into(),
         };
         if to != Follow::Off && self.play.is_some() {
             self.follow_playhead();
@@ -407,7 +407,7 @@ impl Studio {
             self.view_keep(Editor::Arrange, false);
             (self.start, self.span) = (0, self.song());
             self.hands.views.away = true;
-            self.status = "The whole song".into();
+            self.status = say("The whole song").into();
             return;
         }
         let before = self.view_now(Editor::Arrange);

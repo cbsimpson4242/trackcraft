@@ -166,7 +166,7 @@ impl Real {
         let whole = whole.map_or(thread.to_string(), |t| t.trim().into());
         let name = read(self.proc.join(whole).join("comm"));
         // Programs of other users may be out of sight.
-        Some(name.unwrap_or_else(|| format!("Program {thread}")))
+        Some(name.unwrap_or_else(|| told!("Program {thread}", thread)))
     }
 }
 impl Look for Real {

@@ -249,7 +249,7 @@ impl Studio {
         let note = match (STEPS[at].begin)(self) {
             Ok(()) => String::new(),
             // It still tells what it is about.
-            Err(e) => format!("{e:#}"),
+            Err(e) => told!("{e:#}", e),
         };
         self.refresh_tools(self.desk.height);
         self.desk.help.tour = Some(Tour {
@@ -266,7 +266,7 @@ impl Studio {
                 arrange(self)?;
             }
             self.prefer(|s| s.toured = true);
-            self.status = "The Help page starts the tour again".into();
+            self.status = say("The Help page starts the tour again").into();
         }
         Ok(())
     }
@@ -292,7 +292,7 @@ impl Studio {
             .is_some_and(|t| t.at + 1 == STEPS.len());
         if free && !last && self.desk.help.tour.as_ref().is_some_and(over) {
             if let Err(e) = self.tour_step(1) {
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
             }
         }
     }

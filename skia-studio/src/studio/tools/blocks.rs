@@ -72,12 +72,13 @@ impl Studio {
         lanes.retain(|l| l.0 == crate::audio::automation::Owner::Bus(bus));
         let along = match lanes.len() {
             0 => String::new(),
-            n => format!(", with {} of the folder", count(n, "lane")),
+            n => told!(", with {count} of the folder", count = count(n, "lane")),
         };
-        self.status = format!(
-            "{} in {} selected{along}",
-            count(self.picked().len().max(n), "clip"),
-            self.block_name(id)
+        self.status = said!(
+            "{count} in {block_name} selected{along}",
+            count = count(self.picked().len().max(n), "clip"),
+            block_name = self.block_name(id),
+            along
         );
     }
     /// The next or the previous block for the keys. False if they are not about
@@ -100,7 +101,7 @@ impl Studio {
         let (n, span) = found.context("No clips of this folder in that direction")?;
         self.block_pick(id, span, more);
         self.bring_time(span);
-        self.status = format!("Block {} of {}   •   {}", n + 1, blocks.len(), self.status);
+        self.status = said!("Block {number} of {blocks}   •   {status}", number = n + 1, blocks = blocks.len(), status = self.status);
         Ok(true)
     }
     /// Scroll so that a stretch of time is in view.
@@ -197,7 +198,7 @@ impl Studio {
                     (self.now.track, self.now.clip) = *last;
                 }
                 self.pick_clips(left);
-                self.status = format!("{} selected", count(self.arrange.clips.len(), "clip"));
+                self.status = said!("{count} selected", count = count(self.arrange.clips.len(), "clip"));
             }
             return Ok(true);
         }

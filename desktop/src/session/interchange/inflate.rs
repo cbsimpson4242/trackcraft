@@ -3,7 +3,8 @@
 //!
 //! Reading streams: only a window of the last 32 KiB is kept, so what comes
 //! out can be counted and stopped before it fills anything.
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use std::io::{self, Read};
 
 const WINDOW: usize = 1 << 15;
@@ -419,8 +420,8 @@ pub fn gunzip(mut input: impl Read, most: u64) -> Result<Vec<u8>> {
     body.by_ref().take(most + 1).read_to_end(&mut out)?;
     ensure!(
         out.len() as u64 <= most,
-        "This file unpacks to more than {} MiB",
-        most >> 20
+        "This file unpacks to more than {what} MiB",
+        what = most >> 20
     );
     let mut word = || -> Result<u32> {
         let mut w = 0;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Curves that are laid over others, as far as a whole project knows of them.
 
+use crate::lang::say;
 use super::*;
 use crate::audio::automation::{self as auto, Curve, Layer, Owner, Param};
 
@@ -95,7 +96,7 @@ impl Session {
                         continue;
                     };
                     c.curves.retain(|x| x.param != p);
-                    let label = auto::info(&s, owner, &p).map(|i| i.label());
+                    let label = auto::label(&s, owner, &p);
                     c.curves.push(Curve {
                         param: p,
                         label: label.unwrap_or_default().chars().take(200).collect(),
@@ -170,12 +171,12 @@ impl Session {
         let can = |k: &Option<Layer>| match k {
             None => Ok(()),
             Some(l) => match auto::relative::refusal(self, at.track(), *l, param.base()) {
-                Some(why) => Err(anyhow::anyhow!(why)),
+                Some(why) => Err(anyhow!(why)),
                 None => Ok(()),
             },
         };
         let free = |k: &Option<Layer>| c.curves.iter().all(|x| x.param != param.kind(*k));
-        let mut why = "The clip has a curve of every kind for this setting".to_string();
+        let mut why = say("The clip has a curve of every kind for this setting").to_string();
         for k in near {
             match can(&k) {
                 Err(e) => why = e.to_string(),
@@ -183,13 +184,13 @@ impl Session {
                 Ok(()) => {}
             }
         }
-        anyhow::bail!(why)
+        bail!(why)
     }
     /// Make a curve of a clip one of another kind. Its points stay where they
     /// are drawn.
     pub fn turn_kind(&mut self, at: Holder, param: &Param, kind: Option<Layer>) -> Result<Param> {
         let to = param.kind(kind);
-        let label = auto::info(self, at.track(), &to).map(|i| i.label());
+        let label = auto::label(self, at.track(), &to);
         let label = label.context("This parameter no longer exists")?;
         let clip = match at {
             Holder::Clip(i, j) => self.tracks.get_mut(i).and_then(|t| t.lane.clips.get_mut(j)),
@@ -214,7 +215,7 @@ impl Session {
     pub fn make_relative(&mut self, owner: Owner, param: &Param) -> Result<()> {
         let param = param.base().clone();
         if let Some(why) = auto::relative::refusal(self, owner, Layer::Add, &param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let points = auto::soft(self, owner, &param).filter(|p| !p.is_empty());
         let mut points = points.context("This setting has no curve to split")?;

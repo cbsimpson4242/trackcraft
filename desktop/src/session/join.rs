@@ -267,7 +267,7 @@ impl Session {
         let offset = match short {
             true => {
                 let more = t.sequence()?;
-                ensure!(more.bars < MAX_BARS, "This track holds {MAX_BARS} bars");
+                ensure!(more.bars < MAX_BARS, "This track holds {MAX_BARS} bars", MAX_BARS);
                 t.extend(1, vec![])?;
                 offset
             }
@@ -341,7 +341,7 @@ impl Session {
         let mut bars = u32::try_from(least)?.max(end.div_ceil(BAR));
         // A bar may be rounded down by a frame.
         bars += (Sequence::new(seq.bpm, bars).frames() < to - from) as u32;
-        ensure!(bars <= MAX_BARS, "A clip holds {MAX_BARS} bars");
+        ensure!(bars <= MAX_BARS, "A clip holds {MAX_BARS} bars", MAX_BARS);
         let t = &mut self.tracks[track];
         let p = t.add_phrase(&mut seq, bars, 0, notes)?;
         seq.holds(0)?;

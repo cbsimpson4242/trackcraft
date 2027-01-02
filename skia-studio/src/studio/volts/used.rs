@@ -49,7 +49,7 @@ impl Studio {
             .map(|(i, c)| Used {
                 jack: c.jack,
                 name: match self.used_socket(c.who).filter(|_| twice(c)) {
-                    Some(socket) => format!("{}: {socket}", c.name),
+                    Some(socket) => told!("{name}: {socket}", name = c.name, socket),
                     None => c.name.clone(),
                 },
                 volts: c.volts,
@@ -102,8 +102,8 @@ impl Studio {
             let jack = claims::sockets(m.kind).find_map(|(i, _)| Jack::of_code(m.params[i]));
             let port = match (m.kind, jack) {
                 (Fx::VoltClock, Some(jack)) => self.jack_name(false, jack),
-                (Fx::MidiClock, _) => m.port.clone().unwrap_or("No port".into()),
-                _ => "No output".into(),
+                (Fx::MidiClock, _) => m.port.clone().unwrap_or(say("No port").into()),
+                _ => say("No output").into(),
             };
             all.push(Beat {
                 seat: (owner, way),
@@ -129,7 +129,7 @@ impl Studio {
         let (leaf, pages) = self.used_leaf(counts);
         let clashes = outs.iter().filter(|u| u.clash.is_some()).count();
         all.push(tool("Audio", "Clashes", clashes, clashes > 0));
-        let turn = format!("{} of {pages}", leaf + 1);
+        let turn = told!("{leaf} of {pages}", leaf = leaf + 1, pages);
         all.push(tool("Audio", "More in use", turn, false));
         for (group, input, list) in [(OUTPUTS, false, &outs), (INPUTS, true, &ins)] {
             if list.is_empty() {
@@ -138,24 +138,24 @@ impl Studio {
             for u in list.iter().skip(leaf * ROWS).take(ROWS) {
                 let jack = self.jack_name(input, u.jack);
                 let value = match (&u.clash, u.volts) {
-                    (Some(other), _) => format!("{jack} • taken by {other}"),
-                    (None, true) => format!("{jack} • voltage"),
+                    (Some(other), _) => told!("{jack} • taken by {other}", jack, other),
+                    (None, true) => told!("{jack} • voltage", jack),
                     _ => jack,
                 };
-                all.push(tool(group, &u.name, value, u.clash.is_some()));
+                all.push(tool(group, u.name.clone(), value, u.clash.is_some()));
             }
         }
         if beats.is_empty() {
             all.push(tool(CLOCKS, "No clock device", "–", false));
         }
         for b in beats.iter().skip(leaf * ROWS).take(ROWS) {
-            let value = format!("{:+.1} ms • {}", b.ms, b.port);
-            all.push(tool(CLOCKS, &b.name, value, b.ms != 0.));
+            let value = told!("{ms:+.1} ms • {port}", ms = b.ms, port = b.port);
+            all.push(tool(CLOCKS, b.name.clone(), value, b.ms != 0.));
         }
         // Either one is only there with something in it. The others need the room.
         for (group, list) in ties {
             let shown = list.into_iter().skip(leaf * ROWS).take(ROWS);
-            all.extend(shown.map(|t| tool(group, &t.name, t.value, false)));
+            all.extend(shown.map(|t| tool(group, t.name, t.value, false)));
         }
     }
     pub(super) fn used_tool(&mut self, group: &str, label: &str, k: usize, d: i32) -> Result<()> {
@@ -166,12 +166,13 @@ impl Studio {
         match label {
             "Clashes" => {
                 self.status = match outs.iter().find_map(|u| Some((u, u.clash.as_ref()?))) {
-                    Some((u, other)) => format!(
-                        "{} is silent: {other} has {}",
-                        u.name,
-                        self.jack_name(false, u.jack)
+                    Some((u, other)) => said!(
+                        "{name} is silent: {other} has {jack_name}",
+                        name = u.name,
+                        other,
+                        jack_name = self.jack_name(false, u.jack)
                     ),
-                    None => "Every voltage has its output for itself".into(),
+                    None => say("Every voltage has its output for itself").into(),
                 };
                 return Ok(());
             }
@@ -185,7 +186,7 @@ impl Studio {
         let at = leaf * ROWS + before.filter(|t| t.group == group).count();
         if group == CLOCKS {
             let Some(b) = beats.get(at) else {
-                self.status = "Add a device that sends a clock to a track first".into();
+                self.status = say("Add a device that sends a clock to a track first").into();
                 return Ok(());
             };
             return self.beat_move(b, d, k);
@@ -202,7 +203,7 @@ impl Studio {
             false => (&outs, false),
         };
         let Some(u) = list.get(at) else {
-            self.status = "Nothing in the project uses one".into();
+            self.status = say("Nothing in the project uses one").into();
             return Ok(());
         };
         let jack = self.jack_name(input, u.jack);
@@ -212,12 +213,12 @@ impl Studio {
                 "The page Monitors has other outputs for speakers and previews"
             );
             self.wires.face = Face::Monitors;
-            self.status = format!("{} on {jack}", u.name);
+            self.status = said!("{name} on {jack}", name = u.name, jack);
             return Ok(());
         };
         if d < 0 {
             let g = Gone {
-                name: format!("{} on", u.name),
+                name: told!("{name} on", name = u.name),
                 wants: jack,
                 from,
             };
@@ -225,8 +226,8 @@ impl Studio {
         }
         self.route_show(from)?;
         self.status = match &u.clash {
-            Some(other) => format!("{} is silent: {other} has {jack}", u.name),
-            None => format!("{} uses {jack}", u.name),
+            Some(other) => said!("{name} is silent: {other} has {jack}", name = u.name, other, jack),
+            None => said!("{name} uses {jack}", name = u.name, jack),
         };
         Ok(())
     }

@@ -493,7 +493,7 @@ impl Studio {
                 if let Some(p) = &mut self.arrange.strands.pen {
                     p.1 = land(scale, p.1 + d as f32 * by);
                     let v = p.1;
-                    self.status = format!("Pen at {}", self.strand_value(owner, &param, v));
+                    self.status = said!("Pen at {strand_value}", strand_value = self.strand_value(owner, &param, v));
                 }
             }
             Key::Step(d) | Key::Extend(d) => {
@@ -534,8 +534,8 @@ impl Studio {
                 let by = if d > 0 { 1.1 } else { 1. / 1.1 };
                 let anchor = self.arrange.strands.anchor;
                 self.strand_alter("Scale automation", Some(k), |_| Edit::Scale(anchor, by))?;
-                let name = anchor.name().to_lowercase();
-                self.status = format!("Values at {:.0}% around the {name}", by * 100.);
+                let name = lang::lower(anchor.name());
+                self.status = said!("Values at {by:.0}% around the {name}", by = by * 100., name);
             }
             Key::Tilt(d) | Key::Lean(d) => {
                 let from_end = matches!(k, Key::Lean(_));
@@ -565,7 +565,7 @@ impl Studio {
                 Aim::Time(span, _) => {
                     let gone = |_: &Self, _, _: &Param, p: &[Point]| draw::erase(p, span);
                     self.strand_over("Erase automation", gone, false)?;
-                    self.status = "Points in the marked time erased   •   Ctrl+Z to undo".into();
+                    self.status = say("Points in the marked time erased   •   Ctrl+Z to undo").into();
                 }
                 Aim::Points(all) => {
                     let mut edits = vec![];
@@ -578,7 +578,7 @@ impl Studio {
                     self.strand_apply("Delete points", None, edits)?;
                     self.arrange.strands.chosen.clear();
                     let n = arrange::count(n, "point");
-                    self.status = format!("{n} removed   •   Ctrl+Z to undo");
+                    self.status = said!("{n} removed   •   Ctrl+Z to undo", n);
                 }
             },
             Key::All => {
@@ -594,7 +594,7 @@ impl Studio {
                 self.editable()?;
                 self.strand_copy()?;
                 self.strand_key(Key::Delete)?;
-                self.status = "Automation cut   •   Ctrl+V puts it at the playhead".into();
+                self.status = say("Automation cut   •   Ctrl+V puts it at the playhead").into();
             }
             Key::Paste => self.strand_paste(&place)?,
             Key::Duplicate => return self.strand_again(1),
@@ -615,7 +615,7 @@ impl Studio {
                 let (before, close) = (count(self), self.arrange.strands.close);
                 self.strand_alter("Thin automation", None, |_| Edit::Thin(close))?;
                 let n = before.saturating_sub(count(self));
-                self.status = format!("{} fewer", arrange::count(n, "point"));
+                self.status = said!("{what} fewer", what = arrange::count(n, "point"));
             }
             Key::Mark => self.strand_mark_here(&place)?,
             Key::Reach(d) => self.strand_reach_lane(&place, d)?,
@@ -643,7 +643,7 @@ impl Studio {
                 let l = &mut self.arrange.strands;
                 if l.pen.is_some() || l.mark.is_some() || !l.chosen.is_empty() {
                     l.drop_marks();
-                    self.status = "Nothing selected".into();
+                    self.status = say("Nothing selected").into();
                 } else {
                     self.strand_leave()?;
                 }
@@ -794,8 +794,8 @@ impl Studio {
         self.strand_apply(label, key, edits)?;
         if let Some(s) = said {
             self.status = match s.amount() {
-                0. => shape_name(s).into(),
-                by => format!("{} {:.0}%", shape_name(s), by.abs() * 100.),
+                0. => say(shape_name(s)).into(),
+                by => said!("{shape_name} {by:.0}%", shape_name = shape_name(s), by = by.abs() * 100.),
             };
         }
         Ok(())
@@ -826,7 +826,7 @@ impl Studio {
                     at: (first + ((p.at - first) as f64 * by).round() as u64).min(MAX_FRAMES),
                     ..*p
                 })?;
-                self.status = format!("Times stretched to {:.0}%", by * 100.);
+                self.status = said!("Times stretched to {by:.0}%", by = by * 100.);
             }
         }
         Ok(())
@@ -838,7 +838,7 @@ impl Studio {
     fn strand_mark_here(&mut self, place: &Place) -> Result<()> {
         if self.arrange.strands.mark.is_some() {
             self.arrange.strands.drop_marks();
-            self.status = "No time marked".into();
+            self.status = say("No time marked").into();
             return Ok(());
         }
         let chosen = std::mem::take(&mut self.arrange.strands.chosen);
@@ -952,7 +952,7 @@ impl Studio {
         let times = match (mark, every) {
             (Some(span), true) => self.strand_lines(span, span.0, true),
             (Some((a, b)), false) => vec![a, b],
-            (None, true) => anyhow::bail!(NO_MARK),
+            (None, true) => bail!(NO_MARK),
             (None, false) => vec![at],
         };
         let edits = match (mark, every) {
@@ -1019,7 +1019,7 @@ impl Studio {
                         points: lift(points, (a, b)),
                     });
                 }
-                format!("{:.2} s of automation", (b - a) as f64 / RATE as f64)
+                told!("{what:.2} s of automation", what = (b - a) as f64 / RATE as f64)
             }
             Aim::Points(all) => {
                 let first = all.iter().map(|c| c.times[0]).min().unwrap_or(0);
@@ -1042,7 +1042,7 @@ impl Studio {
             }
         };
         self.arrange.strands.copied = pieces;
-        self.status = format!("{words} copied   •   Ctrl+V puts it at the playhead");
+        self.status = said!("{words} copied   •   Ctrl+V puts it at the playhead", words);
         Ok(())
     }
     /// Put copied curves at the playhead: the first into this lane, others into
@@ -1106,7 +1106,7 @@ impl Studio {
         self.strand_say();
         if left > 0 {
             let n = arrange::count(left, "curve");
-            self.status = format!("No lane below for {n}. Open more lanes and paste again");
+            self.status = said!("No lane below for {n}. Open more lanes and paste again", n);
         }
         Ok(())
     }
@@ -1114,8 +1114,8 @@ impl Studio {
     pub(super) fn strand_again(&mut self, times: u32) -> Result<()> {
         ensure!(
             (1..=MOST).contains(&times),
-            "Type a number from 1 to {MOST}"
-        );
+            "Type a number from 1 to {MOST}",
+            MOST);
         let label = match times {
             1 => "Duplicate automation",
             _ => "Repeat automation",
@@ -1166,7 +1166,7 @@ impl Studio {
             self.arrange.strands.draws = tool;
         }
         if let Err(e) = self.tool_pick(Editor::Lane, tool.hand()) {
-            self.status = format!("{e:#}");
+            self.status = said!("{e:#}", e);
         }
     }
     pub(in crate::studio) fn strand_tool_step(&mut self, d: i32) {
@@ -1212,7 +1212,7 @@ impl Studio {
             Tool::Range => self.strand_mark_here(&place),
             Tool::Pencil if self.arrange.strands.mark.is_none() => {
                 if self.arrange.strands.pen.take().is_some() {
-                    self.status = "Pen lifted".into();
+                    self.status = say("Pen lifted").into();
                     return Ok(());
                 }
                 let at = self.cursor.min(self.now.session.end());
@@ -1221,7 +1221,7 @@ impl Studio {
                 self.arrange.strands.chosen.clear();
                 self.arrange.strands.pen = Some((at, v));
                 self.status =
-                    "Pen down   •   Up and Down move it, Right draws, Enter lifts it".into();
+                    say("Pen down   •   Up and Down move it, Right draws, Enter lifts it").into();
                 Ok(())
             }
             Tool::Pencil | Tool::Line => {
@@ -1233,7 +1233,7 @@ impl Studio {
                     draw::lay(points, span, inner)
                 };
                 self.strand_over("Draw a line", straight, true)?;
-                self.status = "Straight line through the marked time   •   Ctrl+Z to undo".into();
+                self.status = say("Straight line through the marked time   •   Ctrl+Z to undo").into();
                 Ok(())
             }
             Tool::Shape => {
@@ -1242,7 +1242,7 @@ impl Studio {
                 let shape = |a: &Self, _, _: &Param, p: &[Point]| a.strand_wave(p, span, reach);
                 self.strand_over("Draw a shape", shape, true)?;
                 let name = self.arrange.strands.wave.name();
-                self.status = format!("{name} over the marked time   •   Ctrl+Z to undo");
+                self.status = said!("{name} over the marked time   •   Ctrl+Z to undo", name);
                 Ok(())
             }
             Tool::Knife => self.strand_cut_here(false),
@@ -1273,7 +1273,7 @@ impl Studio {
         self.arrange.strands.pen = Some((to, v));
         self.show_frame(to);
         let value = self.strand_value(place.owner, &place.param, v);
-        self.status = format!("Pen at {value}   •   {}", self.strand_time(to));
+        self.status = said!("Pen at {value}   •   {strand_time}", value, strand_time = self.strand_time(to));
         Ok(())
     }
     /// A setting of the tools, or something done to marked time, by its button.
@@ -1290,28 +1290,28 @@ impl Studio {
                 let near = |i: &usize| ((PERIODS[*i] - l.period).abs() * 1e6) as u64;
                 let at = (0..PERIODS.len()).min_by_key(near).unwrap_or(0) as i32;
                 l.period = PERIODS[(at + d).clamp(0, PERIODS.len() as i32 - 1) as usize];
-                self.status = format!("Once every {}", period_name(l.period));
+                self.status = said!("Once every {period_name}", period_name = period_name(l.period));
             }
             Do::Depth => {
                 l.depth = ((l.depth * 20.).round() as i32 + d).clamp(1, 20) as f32 / 20.;
-                self.status = format!("Depth {:.0}%", l.depth * 100.);
+                self.status = said!("Depth {depth:.0}%", depth = l.depth * 100.);
             }
             Do::Seed => {
                 l.seed = (l.seed as i32 + d).rem_euclid(1 << 16) as u32;
-                self.status = format!("Random steps number {}", l.seed);
+                self.status = said!("Random steps number {seed}", seed = l.seed);
             }
             Do::Close => {
                 let near = |i: &usize| ((CLOSE[*i] - l.close).abs() * 1e6) as u64;
                 let at = (0..CLOSE.len()).min_by_key(near).unwrap_or(0) as i32;
                 l.close = CLOSE[(at + d).clamp(0, CLOSE.len() as i32 - 1) as usize];
-                self.status = format!(
-                    "Drawn and thinned curves stay within {:.1}% of the range",
-                    l.close * 100.
+                self.status = said!(
+                    "Drawn and thinned curves stay within {close:.1}% of the range",
+                    close = l.close * 100.
                 );
             }
             Do::Anchor => {
                 l.anchor = Anchor::ALL[turn(l.anchor as usize, Anchor::ALL.len())];
-                self.status = format!("Values scale around the {}", l.anchor.name().to_lowercase());
+                self.status = said!("Values scale around the {anchor}", anchor = lang::lower(l.anchor.name()));
             }
             Do::Way => return self.strand_key(Key::Shape(d)),
             Do::Reverse => return self.strand_key(Key::Reverse),
@@ -1335,7 +1335,7 @@ impl Studio {
 
     pub(super) fn strand_time(&self, at: u64) -> String {
         let (bar, beat, part) = self.now.session.section(at).spell(at);
-        format!("{bar}.{beat}.{part}   {:.3} s", at as f64 / RATE as f64)
+        told!("{bar}.{beat}.{part}   {what:.3} s", bar, beat, part, what = at as f64 / RATE as f64)
     }
     /// The way after the selected points, by name.
     pub fn strand_way_name(&self, p: &Place) -> &'static str {
@@ -1354,7 +1354,7 @@ impl Studio {
         if let Some((a, b)) = l.mark {
             let n = arrange::count(l.marked.len(), "lane");
             let secs = (b - a) as f64 / RATE as f64;
-            self.status = format!("{secs:.2} s marked in {n}   •   {name}");
+            self.status = said!("{secs:.2} s marked in {n}   •   {name}", secs, n, name);
             return;
         }
         let points = self.strand_points(p.owner, &p.param);
@@ -1368,14 +1368,17 @@ impl Studio {
                 let shape = point.map_or("", |q| shape_name(q.shape));
                 let wide = match point.map_or(0., |q| q.spread()) {
                     0. => String::new(),
-                    s => format!(" {}", super::super::dice::show(s)),
+                    s => told!(" {what}", what = super::super::dice::show(s)),
                 };
-                format!(
-                    "{name}   •   Point {} of {}   •   {}{wide}   •   {}   •   {shape}",
-                    i + 1,
-                    points.len(),
-                    self.strand_value(p.owner, &p.param, value),
-                    self.strand_time(*at)
+                said!(
+                    "{name}   •   Point {number} of {points}   •   {strand_value}{wide}   •   {strand_time}   •   {shape}",
+                    name,
+                    number = i + 1,
+                    points = points.len(),
+                    strand_value = self.strand_value(p.owner, &p.param, value),
+                    wide,
+                    strand_time = self.strand_time(*at),
+                    shape
                 )
             }
             (_, 0) => {
@@ -1386,9 +1389,9 @@ impl Studio {
                     true => "   •   Rests while its device is deactivated",
                     false => "",
                 };
-                format!("{group} • {name}   •   {v}   •   {n}{more}")
+                said!("{group} • {name}   •   {v}   •   {n}{more}", group, name, v, n, more)
             }
-            _ => format!("{all} points selected"),
+            _ => said!("{all} points selected", all),
         };
     }
     /// Why a key of the lanes cannot do anything now.

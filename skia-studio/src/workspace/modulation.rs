@@ -18,7 +18,7 @@ fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
     d.hit(Action::Sway(part), x, y, w, h);
 }
 fn percent(v: f32) -> String {
-    format!("{:+.0}%", v * 100. + 0.)
+    told!("{what:+.0}%", what = v * 100. + 0.)
 }
 
 /// What the status line says about a part.
@@ -31,67 +31,67 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     };
     let line = |id: u16| s.sway_lines().into_iter().find(|l| l.id == id);
     match part {
-        Part::Home => format!("Modulators of {}. Click for the next device", s.sway_name()),
-        Part::Chip(id) => format!("Choose {}. Right click turns it on or off", title(id)),
-        Part::Handle(id) => format!("Assign {} to knobs on this page", title(id)),
-        Part::Scroll(d) if d < 0 => "Earlier modulators".into(),
-        Part::Scroll(_) => "Later modulators".into(),
-        Part::Add => "Add a modulator to this device".into(),
+        Part::Home => told!("Modulators of {sway_name}. Click for the next device", sway_name = s.sway_name()),
+        Part::Chip(id) => told!("Choose {what}. Right click turns it on or off", what = title(id)),
+        Part::Handle(id) => told!("Assign {what} to knobs on this page", what = title(id)),
+        Part::Scroll(d) if d < 0 => say("Earlier modulators").into(),
+        Part::Scroll(_) => say("Later modulators").into(),
+        Part::Add => say("Add a modulator to this device").into(),
         Part::Kind => match s.sway_chosen() {
-            Some(m) => format!("{}: {}", m.kind.name(), m.kind.about()),
+            Some(m) => told!("{kind}: {about}", kind = m.kind.name(), about = m.kind.about()),
             None => String::new(),
         },
-        Part::Open => "Settings and routes of this modulator".into(),
+        Part::Open => say("Settings and routes of this modulator").into(),
         Part::Picture if s.sway_chosen().is_some_and(more::shows) => {
             more::describe(s.sway_chosen()).into()
         }
         Part::Picture => match s.sway_chosen().map(|m| m.kind) {
-            Some(Kind::Pad) => "Drag the point. Right click puts it back".into(),
-            Some(Kind::Macro | Kind::Midi) => "Drag up or down to turn it".into(),
-            Some(Kind::Button) => "Click to switch it".into(),
-            Some(Kind::Steps) => "Draw the steps. Right click puts one back".into(),
-            Some(Kind::Stages | Kind::Path) => "Drag each stage to its level".into(),
+            Some(Kind::Pad) => say("Drag the point. Right click puts it back").into(),
+            Some(Kind::Macro | Kind::Midi) => say("Drag up or down to turn it").into(),
+            Some(Kind::Button) => say("Click to switch it").into(),
+            Some(Kind::Steps) => say("Draw the steps. Right click puts one back").into(),
+            Some(Kind::Stages | Kind::Path) => say("Drag each stage to its level").into(),
             Some(Kind::Blend) => {
-                "Drag the point between the corners. Right click puts it back".into()
+                say("Drag the point between the corners. Right click puts it back").into()
             }
-            Some(Kind::Select) => "Drag left or right to choose".into(),
+            Some(Kind::Select) => say("Drag left or right to choose").into(),
             Some(Kind::Fader) => {
-                "Drag left or right to fade. Right click puts it back in the middle".into()
+                say("Drag left or right to fade. Right click puts it back in the middle").into()
             }
-            Some(Kind::Formula) => "What comes out at the top for what goes in from the left".into(),
-            Some(Kind::Global) => "Drag up or down to turn the knob for all tracks".into(),
+            Some(Kind::Formula) => say("What comes out at the top for what goes in from the left").into(),
+            Some(Kind::Global) => say("Drag up or down to turn the knob for all tracks").into(),
             Some(kind) if kind.drawn() => {
-                "Click for a point and drag it, right click removes it, Ctrl bends the line".into()
+                say("Click for a point and drag it, right click removes it, Ctrl bends the line").into()
             }
             Some(kind) if kind.rows().is_some() => {
-                "Draw the values. Right click puts one back".into()
+                say("Draw the values. Right click puts one back").into()
             }
-            Some(_) => "What this modulator gives over time".into(),
+            Some(_) => say("What this modulator gives over time").into(),
             None => String::new(),
         },
         Part::Line(id) => line(id).map_or(String::new(), |l| match l.quick {
-            Some(true) => format!("{} follows the sound on every frame", l.name),
-            Some(false) => format!("{} looks at the sound every 16 frames", l.name),
+            Some(true) => told!("{name} follows the sound on every frame", name = l.name),
+            Some(false) => told!("{name} looks at the sound every 16 frames", name = l.name),
             None => l.name,
         }),
         Part::Amount(id) => line(id).map_or(String::new(), |l| {
-            format!(
-                "{} {}. Drag to change, right click for none",
-                l.name,
-                percent(l.amount)
+            told!(
+                "{name} {percent}. Drag to change, right click for none",
+                name = l.name,
+                percent = percent(l.amount)
             )
         }),
-        Part::Switch(_) => "Turn this route on or off".into(),
-        Part::Drop(_) => "Remove this route".into(),
+        Part::Switch(_) => say("Turn this route on or off").into(),
+        Part::Drop(_) => say("Remove this route").into(),
         Part::Cell(route, step) => {
             let all = s.sway_cells();
             let cell = all.iter().find(|c| c.route == route);
             cell.map_or(String::new(), |c| {
                 let amount = c.amounts.get(step as usize).copied().unwrap_or(0.);
-                format!("{} at step {}: {}", c.name, step + 1, percent(amount))
+                told!("{name} at step {step}: {percent}", name = c.name, step = step + 1, percent = percent(amount))
             })
         }
-        Part::Card(..) => "Drag to let the modulator move this setting".into(),
+        Part::Card(..) => say("Drag to let the modulator move this setting").into(),
     }
 }
 
@@ -120,7 +120,8 @@ fn level(d: &mut Draw<'_>, x: f32, y: f32, live: f32, both: bool, c: u32) {
         d.rect(x + w / 2., y - 1., 1., 6., 0., FAINT);
     }
 }
-fn text_key(d: &mut Draw<'_>, v: &View<'_>, part: Part, x: f32, y: f32, label: &str) -> f32 {
+fn text_key(d: &mut Draw<'_>, v: &View<'_>, part: Part, x: f32, y: f32, label: impl Show) -> f32 {
+    let label = &label.said();
     let w = d.measure(label, 11.) + 18.;
     let a = Action::Sway(part);
     key(d, x, y, w, 20., false, RED, heat(v, a));
@@ -144,7 +145,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
         return;
     }
     // Whose they are.
-    let name = fit(d, &s.sway_name(), 11., 150.);
+    let name = fit(d, s.sway_name(), 11., 150.);
     let title = "Modulators of";
     let lead = d.measure(title, 10.) + 6.;
     let home = lead + d.measure(&name, 11.) + 20.;
@@ -159,7 +160,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
     let mut right = from + w - 12.;
     if let Some(c) = assigning {
         let leave = v.desk.map.label("modulator.leave");
-        let text = format!("Drag knobs to let {} move them. {leave} ends", c.title);
+        let text = told!("Drag knobs to let {title} move them. {leave} ends", title = c.title, leave);
         let text = fit(d, &text, 11., (w - home) * 0.45);
         d.right(right, top + 10., 11., &text, hue(c.id));
         right -= d.measure(&text, 11.) + 10.;
@@ -184,7 +185,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
             x,
             top + 10.,
             11.,
-            &fit(d, text, 11., (right - x).max(0.)),
+            fit(d, text, 11., (right - x).max(0.)),
             DIM,
         );
         return;
@@ -258,7 +259,7 @@ fn arrow(d: &mut Draw<'_>, v: &View<'_>, way: i32, x: f32, y: f32, more: bool) {
     }
 }
 fn chip_width(d: &Draw<'_>, c: &Chip) -> f32 {
-    12. + d.measure(&fit(d, &c.title, 11., 110.), 11.) + 8. + 26. + 8. + 20.
+    12. + d.measure(fit(d, &c.title, 11., 110.), 11.) + 8. + 26. + 8. + 20.
 }
 fn chip(d: &mut Draw<'_>, v: &View<'_>, c: &Chip, x: f32, y: f32, w: f32) {
     let color = if c.on { hue(c.id) } else { FAINT };
@@ -584,7 +585,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             TEXT,
         );
         let add = v.desk.map.label("modulator.add");
-        let text = format!("Raise Add or remove, or press {add}.");
+        let text = told!("Raise Add or remove, or press {add}.", add);
         d.center(cx, top + high / 2. + 10., 11., &text, MID);
         return;
     };
@@ -692,7 +693,7 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
                     if n < 2 {
                         let text = match m.kind {
                             Kind::Macro | Kind::Global | Kind::Select => String::new(),
-                            _ => "Play to see it move".to_string(),
+                            _ => say("Play to see it move").to_string(),
                         };
                         // Above the line in the middle, if there is one.
                         let y = if both {
@@ -790,9 +791,9 @@ fn stages(
         d.circle(x, y, if on { 4. } else { 2.5 }, if on { TEXT } else { c });
         let ms = part(i, 0);
         let text = if ms >= 1000. {
-            format!("{:.1} s", ms / 1000.)
+            told!("{ms:.1} s", ms = ms / 1000.)
         } else {
-            format!("{ms:.0} ms")
+            told!("{ms:.0} ms", ms)
         };
         if each > 34. {
             d.center(l + each * (i as f32 + 0.5), t + h - 6., 9., &text, DIM);
@@ -837,7 +838,7 @@ fn bars(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, (l, t, w, h): (f32, f32, 
         }
         if each > 13. {
             let text = match m.kind {
-                Kind::Pitches => kinds::NOTES[i % 12].to_string(),
+                Kind::Pitches => say(kinds::NOTES[i % 12]).to_string(),
                 _ => (i + 1).to_string(),
             };
             let ink = if i == chosen { TEXT } else { DIM };
@@ -915,7 +916,7 @@ fn blend(
             0.
         };
         d.circle(cx, cy, r, mix(EDGE, c, 0.25 + 0.75 * live));
-        d.center(cx, cy, 10., &(i + 1).to_string(), TEXT);
+        d.center(cx, cy, 10., (i + 1).to_string(), TEXT);
     }
     d.circle(x, y, 6., INK);
     d.circle(x, y, 5., c);
@@ -927,7 +928,7 @@ fn choices(d: &mut Draw<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f32, f32), 
         let x = l + w * i as f32 / last as f32;
         d.rect(d.px(x).min(l + w - 1.), t, 1., h, 0., EDGE);
         let at = x.clamp(l + 7., l + w - 7.);
-        d.center(at, t + h - 7., 10., &(i + 1).to_string(), MID);
+        d.center(at, t + h - 7., 10., (i + 1).to_string(), MID);
     }
     let x = l + w * m.param(0);
     d.rect(x - 1., t, 2., h, 0., mix(WELL, c, 0.6));
@@ -946,7 +947,7 @@ fn cells(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32, 
     let first = (at + 1)
         .saturating_sub(rows)
         .min(all.len().saturating_sub(rows));
-    let count = format!("{} of {}", at + 1, all.len());
+    let count = told!("{at} of {all}", at = at + 1, all = all.len());
     d.right(x + w - 10., y + 12., 10., &count, DIM);
     let name = (w * 0.34).round();
     let each = (w - name - 18.) / n as f32;
@@ -993,7 +994,7 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
     }
     if lines.is_empty() {
         let key = v.desk.map.label("modulator.assign");
-        let text = format!("Nothing yet. Press {key} on a device page and drag its knobs.");
+        let text = told!("Nothing yet. Press {key} on a device page and drag its knobs.", key);
         let text = fit(d, &text, 11., w - 24.);
         d.center(x + w / 2., y + h / 2. + 6., 11., &text, DIM);
         return;
@@ -1004,7 +1005,7 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
     let first = (at + 1)
         .saturating_sub(rows)
         .min(lines.len().saturating_sub(rows));
-    let count = format!("{} of {}", at + 1, lines.len());
+    let count = told!("{at} of {lines}", at = at + 1, lines = lines.len());
     d.right(x + w - 10., y + 12., 10., &count, DIM);
     for (k, l) in lines.iter().skip(first).take(rows).enumerate() {
         let ry = y + 23. + k as f32 * row;
@@ -1023,7 +1024,7 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
         };
         let mut name = l.name.clone();
         if let Some(o) = l.output {
-            name = format!("{o}: {name}");
+            name = told!("{o}: {name}", o, name);
         }
         if let Some(quick) = l.quick {
             let how = if quick {
@@ -1031,10 +1032,10 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
             } else {
                 "every 16 frames"
             };
-            name = format!("{name}, {how}");
+            name = told!("{name}, {how}", name, how);
         }
         if l.around == Some(true) {
-            name = format!("{name}, comes round");
+            name = told!("{name}, comes round", name);
         }
         let name = fit(d, &name, 11., from - x - 18.);
         d.text(x + 10., cy, 11., &name, ink);
@@ -1059,7 +1060,7 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
         d.rect(middle, ry + 2., 1., 14., 0., FAINT);
         // In the half that is left free.
         let side = if l.amount < 0. { 0.75 } else { 0.25 };
-        d.center(from + bar * side, cy, 10., &percent(l.amount), TEXT);
+        d.center(from + bar * side, cy, 10., percent(l.amount), TEXT);
         put(d, Part::Amount(l.id), from, ry, bar, row - 3.);
         let a = Action::Sway(Part::Switch(l.id));
         key(d, switch, ry + 1., 28., 16., l.on, LIT, heat(v, a));

@@ -5,6 +5,7 @@
 //! one callback, so what goes out and what comes in are in step by themselves.
 //! The client stays there while nothing plays, for others to connect to. When
 //! the server ends, the rig is told and looks for it again until it is back.
+use crate::lang::say;
 use super::{
     ports::MOST,
     rig::{Health, Home, Intake, Open, Outlet, Parts, Shape, System, To},
@@ -70,13 +71,13 @@ impl Server {
         if let Some(calls) = self.calls {
             return Ok(calls);
         }
-        let calls = Calls::load().map_err(|e| anyhow!("{e}"))?;
+        let calls = Calls::load().map_err(|e| anyhow!("{e}", e))?;
         self.calls = Some(calls);
         Ok(calls)
     }
 }
 fn visit(calls: Calls) -> Result<Visit> {
-    Visit::new(calls, NAME).map_err(|e| anyhow!("{e}"))
+    Visit::new(calls, NAME).map_err(|e| anyhow!("{e}", e))
 }
 fn wanted(cards: usize, chosen: u16) -> usize {
     match chosen {
@@ -91,7 +92,7 @@ pub fn count(input: bool, config: &AudioConfig) -> Result<usize> {
     if chosen > 0 {
         return Ok(wanted(0, chosen));
     }
-    let calls = Calls::load().map_err(|e| anyhow!("{e}"))?;
+    let calls = Calls::load().map_err(|e| anyhow!("{e}", e))?;
     let (outs, ins) = visit(calls)?.cards();
     Ok(wanted(if input { ins.len() } else { outs.len() }, 0))
 }
@@ -105,7 +106,7 @@ fn names(word: &str, side: &Side, count: usize) -> Vec<String> {
 }
 impl System for Server {
     fn name(&self) -> String {
-        "the JACK server".into()
+        say("the JACK server").into()
     }
     fn duplex(&self) -> bool {
         true
@@ -134,7 +135,7 @@ impl System for Server {
                 &names("in", parts.inputs, ins),
                 halves,
             )
-            .map_err(|e| anyhow!("{e}"))?;
+            .map_err(|e| anyhow!("{e}", e))?;
         let late = client.latency();
         parts.health.late_out.store(late.0, Relaxed);
         parts.health.late_in.store(late.1, Relaxed);
@@ -170,7 +171,7 @@ impl System for Server {
         let buffer = news.buffer.load(Relaxed);
         if std::mem::replace(&mut self.buffer, buffer) != buffer {
             client.remeasure();
-            return Some(format!("The server's buffer is now {buffer} samples"));
+            return Some(told!("The server's buffer is now {buffer} samples", buffer));
         }
         None
     }

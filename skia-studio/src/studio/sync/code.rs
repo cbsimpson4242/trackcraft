@@ -171,7 +171,7 @@ impl Stamp {
             frame,
         } = self;
         let mark = if rate == Rate::Drop { ';' } else { ':' };
-        format!("{hour:02}:{minute:02}:{second:02}{mark}{frame:02}")
+        told!("{hour:02}:{minute:02}:{second:02}{mark}{frame:02}", hour, minute, second, mark, frame)
     }
     /// The number `k` of the eight short messages.
     pub fn piece(self, rate: Rate, k: u8) -> [u8; 2] {

@@ -7,7 +7,7 @@ use crate::audio::exact::Exact;
 pub const FIRST: usize = flavours::FIRST + flavours::NEW.len();
 #[rustfmt::skip]
 pub const NEW: [Model; 1] = [
-    model(48., 520., 1.27, [("Sweep", 50.), ("Fold", 50.), ("Fold time", 40.), ("Drive", 20.), ("Rumble", 35.), ("Grit", 25.)]),
+    model(48., 520., 1.27, [("Sweep", 50.), (crate::lang::twice::WAVE_FOLD, 50.), ("Fold time", 40.), ("Drive", 20.), ("Rumble", 35.), ("Grit", 25.)]),
 ];
 /// Turns that a full fold bends the wave by at its start, which is a little
 /// over three times around the sine.

@@ -34,7 +34,8 @@ fn number(text: &str) -> Option<(f64, &str)> {
 /// The part of a shown value that is a number, times a thousand where its unit
 /// says so.
 fn worth(text: &str) -> Option<f64> {
-    let (n, unit) = number(text)?;
+    let text = lang::typed(text);
+    let (n, unit) = number(&text)?;
     let unit = unit.to_lowercase();
     let left = unit.starts_with('l') || unit == "a";
     let big = unit.starts_with("khz") || unit == "k" || unit == "s";
@@ -45,7 +46,7 @@ fn worth(text: &str) -> Option<f64> {
     })
 }
 /// The place of a typed value in the range of a setting.
-pub(super) fn parse(scale: &Scale, text: &str) -> Option<f32> {
+pub(in crate::studio) fn parse(scale: &Scale, text: &str) -> Option<f32> {
     let text = text.trim();
     let low = text.to_lowercase();
     if low.is_empty() {
@@ -136,9 +137,9 @@ pub(super) struct Asked {
 /// A number within the range of a parameter whose plug-in does not help.
 fn plain(scale: &Scale, text: &str) -> Result<f32> {
     let (low, high) = (scale.plain(0.), scale.plain(1.));
-    let v = number(text).filter(|n| n.1.is_empty()).map(|n| n.0);
+    let v = number(&lang::typed(text)).filter(|n| n.1.is_empty()).map(|n| n.0);
     let v = v.filter(|v| (low..=high).contains(v));
-    let v = v.with_context(|| format!("“{text}” means nothing here. {low} to {high} do"))?;
+    let v = v.with_context(|| told!("“{text}” means nothing here. {low} to {high} do", text = own(text), low, high))?;
     Ok(scale.norm(v))
 }
 
@@ -146,6 +147,7 @@ impl Studio {
     /// "5.1.1" is a bar with beat and sixteenth, "12.5 s" seconds.
     fn strand_when(&self, text: &str) -> Option<u64> {
         let text = text.trim().to_lowercase();
+        let text = lang::typed(&text);
         let secs = text.strip_suffix("ms").map(|t| (t, 0.001));
         let secs = secs.or_else(|| text.strip_suffix('s').map(|t| (t, 1.)));
         if let Some((n, unit)) = secs {
@@ -190,14 +192,14 @@ impl Studio {
                 let p = i.map_or(None, |i| points.get(i)).copied();
                 let p = p.context("This point is gone")?;
                 let n = times.len();
-                let text = format!(
-                    "{} @ {:.5} s",
-                    self.strand_value(place.owner, &place.param, p.value),
-                    at as f64 / RATE as f64
+                let text = told!(
+                    "{strand_value} @ {what:.5} s",
+                    strand_value = self.strand_value(place.owner, &place.param, p.value),
+                    what = at as f64 / RATE as f64
                 );
                 let title = match n {
-                    1 => "Value and time of this point".into(),
-                    n => format!("Value of {n} points, and time of the first"),
+                    1 => say("Value and time of this point").into(),
+                    n => told!("Value of {n} points, and time of the first", n),
                 };
                 let note = "Such as -6 dB @ 5.1.1 or @ 12.5 s. Either part can be left out";
                 self.enter(What::Strand(ask), &title, text, note);
@@ -209,13 +211,13 @@ impl Studio {
             }
             Ask::Range => {
                 if let Some(why) = self.strand_range_refusal(false) {
-                    anyhow::bail!(why);
+                    bail!(why);
                 }
                 let all = self.strand_spreads();
-                let title = format!("Random range of {}", arrange::count(all.len(), "point"));
+                let title = told!("Random range of {what}", what = arrange::count(all.len(), "point"));
                 let (text, mixed) =
                     inspector::agree(all.into_iter(), |s| super::super::dice::show(*s));
-                let text = if mixed || text == "None" { String::new() } else { text };
+                let text = if mixed || text == say("None") { String::new() } else { text };
                 let note = "Percent of the setting to both sides, such as 10. 0 takes it away";
                 self.enter(What::Strand(ask), &title, text, note);
             }
@@ -266,7 +268,7 @@ impl Studio {
             false => {
                 let low = scale.show(0.);
                 let v = parse(&scale, value);
-                Some(v.with_context(|| format!("Type a value from {low} to {}", scale.show(1.)))?)
+                Some(v.with_context(|| told!("Type a value from {low} to {show}", low, show = scale.show(1.)))?)
             }
         };
         let at = match when.filter(|t| !t.is_empty()) {
@@ -276,7 +278,7 @@ impl Studio {
                 Some(at.context("Type a time such as 5.1.1 or 12.5 s")?)
             }
         };
-        let same = |at: &u64| format!("{:.5}", *at as f64 / RATE as f64);
+        let same = |at: &u64| told!("{what:.5}", what = *at as f64 / RATE as f64);
         let at = at.filter(|at| same(at) != same(&first));
         if let Some((uid, id)) = asks {
             // Only the plug-in knows what its words mean. It answers later.
@@ -295,7 +297,7 @@ impl Studio {
             };
             i.order(live::Job::Mean(id, value.into()));
             self.arrange.strands.asked = Some(asked);
-            self.status = format!("Asking {} what that means", i.label);
+            self.status = said!("Asking {label} what that means", label = i.label);
             return Ok(());
         }
         self.strand_put(&Place::new(owner, param), &times, v, at)

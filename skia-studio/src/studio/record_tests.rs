@@ -676,7 +676,7 @@ fn letters_and_drawn_keys_are_recorded_onto_armed_tracks() -> Result<()> {
     r.arm(&[0])?;
     let e = r
         .toggle_record()
-        .map_or_else(|e| format!("{e:#}"), |()| r.status.clone());
+        .map_or_else(|e| format!("{e:#}"), |()| r.status.to_string());
     assert!(e.contains("letters") || e.contains("MIDI"), "{e}");
     Ok(())
 }

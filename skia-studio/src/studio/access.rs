@@ -154,7 +154,7 @@ impl Studio {
             _ => "",
         };
         let what = say::list([n.name.as_str(), on, &n.value]);
-        let text = format!("{what}.\n{}", n.about);
+        let text = told!("{what}.\n{about}", what, about = n.about);
         let wake = self.access.wake.clone();
         let wake = move || {
             if let Some(w) = &wake {
@@ -162,7 +162,7 @@ impl Studio {
             }
         };
         self.access.spoken = Some(speech::say(voice, self.access.calls, text, wake));
-        self.status = format!("Said: {what}");
+        self.status = said!("Said: {what}", what);
         Ok(())
     }
     /// Do what was asked for, one thing for each picture, as the next one may
@@ -174,8 +174,8 @@ impl Studio {
             Some(how) => {
                 self.access.spoken = None;
                 if let Ok(Err(e)) = how {
-                    self.status = format!("{e:#}");
-                    self.access_fail(&format!("{e:#}"));
+                    self.status = said!("{e:#}", e);
+                    self.access_fail(&told!("{e:#}", e));
                     return true;
                 }
             }
@@ -190,9 +190,9 @@ impl Studio {
             return false;
         };
         let done = self.access_do(ask.id, ask.deed);
-        let done = done.map_err(|e| format!("{e:#}"));
+        let done = done.map_err(|e| told!("{e:#}", e));
         if let Err(e) = &done {
-            self.status = e.clone();
+            self.status = e.clone().into();
             self.access_fail(e);
         }
         self.access.done.push((ask.ticket, done));
@@ -274,11 +274,11 @@ impl Studio {
         let d = &self.desk;
         let found = |text: &str, n: usize, first: Option<String>| match (text, n) {
             ("", _) => String::new(),
-            (_, 0) => "Nothing found".into(),
-            (_, n) => format!(
-                "{}, {}",
-                say::count(n, "result"),
-                say::line(&first.unwrap_or_default())
+            (_, 0) => say("Nothing found").into(),
+            (_, n) => told!(
+                "{what}, {with}",
+                what = say::count(n, "result"),
+                with = say::line(&first.unwrap_or_default())
             ),
         };
         if let Some(p) = &d.palette {
@@ -306,7 +306,7 @@ impl Studio {
             return found(
                 &b.filter.text,
                 b.count(),
-                first.map(|x| x.about.name.clone()),
+                first.map(|x| x.called().to_string()),
             );
         }
         if let Some(p) = &self.patch.popup {

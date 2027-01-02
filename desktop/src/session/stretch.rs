@@ -71,7 +71,7 @@ impl Mode {
             Self::Slice => "Slice",
             Self::Mix => "Mix",
             Self::Voice => "Voice",
-            Self::Light => "Light",
+            Self::Light => crate::lang::twice::arm::STRETCH_LIGHT,
             Self::Cycle => "Cycle",
             Self::Hits => "Hits",
         }

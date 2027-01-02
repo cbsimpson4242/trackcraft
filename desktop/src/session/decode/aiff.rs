@@ -2,7 +2,8 @@
 //! AIFF and AIFF-C with uncompressed audio.
 use super::{Hint, Info, Input, Pcm, Raw, MAX_CHANNELS};
 use crate::audio::exact::Exact;
-use anyhow::{ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use std::io::SeekFrom;
 
 const MAX_CHUNKS: usize = 4096;
@@ -35,8 +36,8 @@ fn common(b: &[u8], compressed: bool) -> Result<Option<Common>> {
     let rate = extended(&b[8..18]);
     ensure!(
         (1..=MAX_CHANNELS).contains(&channels),
-        "AIFF files with 1 to {MAX_CHANNELS} channels can be read"
-    );
+        "AIFF files with 1 to {MAX_CHANNELS} channels can be read",
+        MAX_CHANNELS);
     ensure!(
         rate.is_finite() && (1. ..=1e7).contains(&rate),
         "The AIFF sample rate is damaged"
@@ -49,8 +50,8 @@ fn common(b: &[u8], compressed: bool) -> Result<Option<Common>> {
     let whole = || -> Result<Pcm> {
         ensure!(
             (1..=32).contains(&bits),
-            "AIFF with {bits} bits per sample is not supported"
-        );
+            "AIFF with {bits} bits per sample is not supported",
+            bits);
         Ok(match bits.div_ceil(8) {
             1 => Pcm::S8,
             n => Pcm::Int(n.into()),

@@ -333,22 +333,28 @@ impl Browser {
         let from = self.found.as_ref().map(|f| &f.from);
         let text = match (self.count(), from.map_or(0, |f| f.items.len())) {
             (n, all) if n == all => super::arrange::count(n, "result"),
-            (n, all) => format!("{n} of {all}"),
+            (n, all) => told!("{n} of {all}", n, all),
         };
         let text = match from.is_some_and(|f| f.limited) {
-            true => text + ", more files are not listed",
+            true => text + say(", more files are not listed"),
             false => text,
         };
         match from.map_or(0, |f| f.skipped) {
             0 => text,
-            1 => text + ", 1 folder was left out",
-            n => format!("{text}, {n} folders were left out"),
+            1 => text + say(", 1 folder was left out"),
+            n => told!("{text}, {n} folders were left out", text, n),
         }
     }
     /// Folders are still being read.
     pub fn busy(&self) -> bool {
         let found = self.found.as_ref();
         found.is_none_or(|f| f.from.busy)
+    }
+    /// The names of the program's own things are in another language now.
+    pub(super) fn words(&self) {
+        if let Some(l) = &self.library {
+            l.words();
+        }
     }
     pub(super) fn catalogue(&self) -> Arc<lib::Catalogue> {
         let library = self.library.as_ref();
@@ -450,7 +456,7 @@ impl Studio {
                     self.browser.notes = Some(path);
                 }
                 // Nothing is written over it, and it goes on in memory.
-                Err(e) => self.status = format!("{e:#}"),
+                Err(e) => self.status = said!("{e:#}", e),
             }
         }
         self.browser_start();
@@ -504,7 +510,7 @@ impl Studio {
     // ------------------------------------------------------------- settings
 
     pub(super) fn folder_text(folder: Option<&PathBuf>) -> String {
-        folder.map_or("None".into(), |p| lib::stem(p))
+        folder.map_or(say("None").into(), |p| lib::stem(p))
     }
     /// The controls on the settings page.
     pub(super) fn library_wish(&mut self, name: &str, d: i32) -> Result<()> {
@@ -539,7 +545,7 @@ impl Studio {
                     s.browser.folders.pop();
                 });
                 self.browser_moved();
-                self.status = format!("{} is no part of the browser now", lib::stem(last));
+                self.status = said!("{what} is no part of the browser now", what = lib::stem(last));
             }
             "Creator" => {
                 let note = "It is written into presets that you save. Nothing leaves it out";
@@ -549,7 +555,7 @@ impl Studio {
             "Hear at once" => return self.wish(Key::Auto),
             "Samples in tempo" => return self.wish(Key::Fit),
             "Keep mappings" => return self.wish(Key::Keep),
-            _ => anyhow::bail!("Control changed"),
+            _ => bail!("Control changed"),
         }
         Ok(())
     }
@@ -577,13 +583,13 @@ impl Studio {
         let folder = folder.filter(|f| Some(f) != self.browser.usual.as_ref());
         if let Some(f) = &folder {
             std::fs::create_dir_all(f)
-                .with_context(|| format!("{} cannot be used", f.display()))?;
+                .with_context(|| told!("{what} cannot be used", what = f.display()))?;
         }
         self.prefer(|s| s.browser.library = folder);
         self.browser_moved();
         self.status = match self.library_folder() {
-            Some(f) => format!("Presets are kept in {}", f.display()),
-            None => "Presets have no folder now".into(),
+            Some(f) => said!("Presets are kept in {what}", what = f.display()),
+            None => say("Presets have no folder now").into(),
         };
         Ok(())
     }
@@ -591,15 +597,15 @@ impl Studio {
         let folder = Self::folder_of(text)?;
         ensure!(
             folder.is_dir(),
-            "There is no folder at {}",
-            folder.display()
+            "There is no folder at {folder}",
+            folder = folder.display()
         );
         let set = &self.prefs.set.browser;
         ensure!(
             !set.folders.contains(&folder),
             "This folder is there already"
         );
-        self.status = format!("{} added to the browser", folder.display());
+        self.status = said!("{folder} added to the browser", folder = folder.display());
         self.prefer(|s| s.browser.folders.push(folder));
         self.browser_moved();
         Ok(())
@@ -607,8 +613,8 @@ impl Studio {
     pub(super) fn creator_set(&mut self, text: &str) -> Result<()> {
         self.prefer(|s| s.browser.creator = text.trim().into());
         self.status = match text.trim() {
-            "" => "New presets name nobody".into(),
-            name => format!("New presets are by {name}"),
+            "" => say("New presets name nobody").into(),
+            name => said!("New presets are by {name}", name = own(name)),
         };
         Ok(())
     }
@@ -733,7 +739,7 @@ impl Studio {
         }
         (b.shown, b.keys, b.goal, b.carry) = (None, false, None, None);
         b.inside = None;
-        self.status = "Browser closed".into();
+        self.status = say("Browser closed").into();
         Ok(())
     }
     /// Another project comes on show, or the program ends.
@@ -774,7 +780,7 @@ impl Studio {
         self.browser_ask();
     }
     /// The same question about a list that has changed.
-    fn browser_again(&mut self) {
+    pub(super) fn browser_again(&mut self) {
         let id = self.browser.item().map(|i| i.id.clone());
         self.browser.stay = self.browser.stay.take().or(id);
         self.browser_ask();
@@ -861,7 +867,7 @@ impl Studio {
             // It may be long, so it is read when somebody asks for it.
             self.hear_stop();
             self.browser.heard = Some(item.id.clone());
-            self.status = format!("{}   •   A key or its button plays the beginning", item.about.name);
+            self.status = said!("{name}   •   A key or its button plays the beginning", name = item.called());
             return Ok(());
         }
         match tries {
@@ -1029,14 +1035,14 @@ impl Studio {
                 let tried = self.trial_on();
                 self.browser_close()?;
                 self.status = match tried {
-                    true => "Cancelled   •   The device is as it was".into(),
-                    false => "Cancelled".into(),
+                    true => say("Cancelled   •   The device is as it was").into(),
+                    false => say("Cancelled").into(),
                 };
             }
             Key::Close => {
                 self.browser.keys = false;
                 self.hear_stop();
-                self.status = "Keys go to the project   •   The browser stays open".into();
+                self.status = say("Keys go to the project   •   The browser stays open").into();
             }
             Key::Erase => {
                 if fresh {
@@ -1052,7 +1058,7 @@ impl Studio {
                     g.narrow(&mut self.browser.filter);
                 }
                 self.browser_asks_anew();
-                self.status = "The search and all filters are cleared".into();
+                self.status = say("The search and all filters are cleared").into();
             }
             Key::Hear => return self.hear_toggle(),
             Key::Mark => {
@@ -1066,7 +1072,7 @@ impl Studio {
                 self.browser_step();
                 self.browser.settled = None;
                 self.status =
-                    format!("{n} marked   •   Descriptions and collections change together");
+                    said!("{n} marked   •   Descriptions and collections change together", n);
             }
             Key::Favorite => return self.browser_favorite(),
             Key::Describe if columns && self.browser.focus == 0 => return self.collection_rename(),
@@ -1077,7 +1083,7 @@ impl Studio {
                 let at = at.unwrap_or(0) as i32 + d;
                 self.browser.order = all[at.rem_euclid(all.len() as i32) as usize];
                 self.browser_asks_anew();
-                self.status = format!("Sorted by {}", self.browser.order.name().to_lowercase());
+                self.status = said!("Sorted by {order}", order = lang::lower(self.browser.order.name()));
             }
             Key::Auto | Key::Fit | Key::Level(_) | Key::Keep => return self.wish(k),
             Key::Swap => {
@@ -1134,7 +1140,7 @@ impl Studio {
                     s.browser.level = next.clamp(0, LOUDEST as i32) as u8;
                 });
                 self.hear_level();
-                self.status = format!("Preview level {}%", self.prefs.set.browser.level);
+                self.status = said!("Preview level {level}%", level = self.prefs.set.browser.level);
             }
             Key::Keep => {
                 self.prefer(|s| s.browser.keep = !s.browser.keep);
@@ -1158,8 +1164,8 @@ impl Studio {
         self.browser.filter.toggle(Facet::ALL[k], &name);
         self.browser_asks_anew();
         self.status = match self.browser.filter.count() {
-            0 => "No filters".into(),
-            n => arrange::count(n, "filter"),
+            0 => say("No filters").into(),
+            n => arrange::count(n, "filter").into(),
         };
         Ok(())
     }
@@ -1174,12 +1180,12 @@ impl Studio {
             }
         });
         let name = match &all[..] {
-            [one] => one.about.name.clone(),
+            [one] => one.called().to_string(),
             all => arrange::count(all.len(), "result"),
         };
         self.status = match on {
-            true => format!("{name} added to favorites"),
-            false => format!("{name} removed from favorites"),
+            true => said!("{name} added to favorites", name),
+            false => said!("{name} removed from favorites", name),
         };
         Ok(())
     }
@@ -1196,14 +1202,14 @@ impl Studio {
         let path = path.context("Only presets in your own library can be deleted here")?;
         if self.browser.sure.take().as_ref() != Some(&item.id) {
             self.browser.sure = Some(item.id.clone());
-            self.status = format!(
-                "Delete {} for good? The same again does it",
-                item.about.name
+            self.status = said!(
+                "Delete {name} for good? The same again does it",
+                name = item.called()
             );
             return Ok(());
         }
         std::fs::remove_file(path)
-            .with_context(|| format!("{} is still there", item.about.name))?;
+            .with_context(|| told!("{name} is still there", name = item.called()))?;
         self.browser.note(|book| {
             book.marks.remove(&item.id);
             book.collections.iter_mut().for_each(|c| {
@@ -1213,7 +1219,7 @@ impl Studio {
         });
         self.library_look(vec![path.to_owned()]);
         self.defaults_read();
-        self.status = format!("{} deleted", item.about.name);
+        self.status = said!("{name} deleted", name = item.called());
         Ok(())
     }
 

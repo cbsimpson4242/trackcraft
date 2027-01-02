@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use crate::lang::own;
 use super::*;
 use crate::session::{
     elastic::Warp,
@@ -358,7 +359,7 @@ impl<'a> Export<'a> {
                 let role = if fed { "submix" } else { "effect" };
                 (b.name.clone(), None, "audio", role)
             }
-            Node::Group(g) => (format!("Group {g}"), None, "audio", "submix"),
+            Node::Group(g) => (told!("Group {g}", g), None, "audio", "submix"),
         };
         // Folders say something about themselves through their bus.
         let (off, comment) = match n {
@@ -411,15 +412,16 @@ impl<'a> Export<'a> {
         let away = matches!(output, Output::Off | Output::Port(_));
         let to = to.or_else(|| (!away).then(|| MASTER.into()));
         if let Output::Port(jack) = output {
-            self.report.rough(format!(
-                "{name:?} plays to outputs {} of the audio device. Other programs may send it to the master",
-                jack.label()
+            self.report.rough(told!(
+                "{name:?} plays to outputs {jack} of the audio device. Other programs may send it to the master",
+                name,
+                jack = jack.label()
             ));
         }
         if output == Output::Off {
-            self.report.rough(format!(
-                "{name:?} has no output here. Other programs may send it to the master"
-            ));
+            self.report.rough(told!(
+                "{name:?} has no output here. Other programs may send it to the master",
+                name));
         }
         let solo = match n {
             Node::Track(i) => s.tracks[i].lane.solo,
@@ -582,25 +584,25 @@ impl<'a> Export<'a> {
                 }
             }
             if !ops.is_empty() {
-                self.report.rough(format!(
-                    "Chance, repeats and conditions of notes on {:?} are kept for TrackCraft. \
+                self.report.rough(told!(
+                    "Chance, repeats and conditions of notes on {name:?} are kept for TrackCraft. \
                      Other programs always play them",
-                    t.lane.name
+                    name = t.lane.name
                 ));
             }
         }
         if !t.lane.carried().is_empty() {
-            self.report.rough(format!(
-                "Event curves on {:?} are kept for TrackCraft. Other programs play its notes and \
+            self.report.rough(told!(
+                "Event curves on {name:?} are kept for TrackCraft. Other programs play its notes and \
                  events without them",
-                t.lane.name
+                name = t.lane.name
             ));
         }
         let stacked = clips.iter().chain(slots.iter().flatten().flatten());
         if stacked.into_iter().any(|c| c.takes.is_some()) {
-            self.report.rough(format!(
-                "The takes of clips on {:?} are kept for TrackCraft. Other programs play the comp",
-                t.lane.name
+            self.report.rough(told!(
+                "The takes of clips on {name:?} are kept for TrackCraft. Other programs play the comp",
+                name = t.lane.name
             ));
         }
         self.exact.tracks.insert(
@@ -639,9 +641,9 @@ impl<'a> Export<'a> {
     fn tell_past(&mut self, t: &Track) {
         if t.lane.all_clips().any(|c| c.past) {
             let name = &t.lane.name;
-            self.report.rough(format!(
-                "Clips on {name:?} come in behind its devices. In other programs they go through them"
-            ));
+            self.report.rough(told!(
+                "Clips on {name:?} come in behind its devices. In other programs they go through them",
+                name));
         }
     }
     fn tape(&mut self, t: &Track) -> Option<Box<Tape>> {
@@ -649,15 +651,15 @@ impl<'a> Export<'a> {
         let name = &t.lane.name;
         let all = || t.lane.all_clips();
         if all().any(Clip::linked) {
-            self.report.rough(format!(
+            self.report.rough(told!(
                 "Linked clips on {name:?} are linked in TrackCraft. For other programs each is a \
-                 clip of its own"
-            ));
+                 clip of its own",
+                name));
         }
         if all().any(Clip::rings) {
-            self.report.rough(format!(
-                "Notes on {name:?} that ring on behind their clip end with it in other programs"
-            ));
+            self.report.rough(told!(
+                "Notes on {name:?} that ring on behind their clip end with it in other programs",
+                name));
         }
         let clips = t.lane.clips.iter().zip(t.clip_ends());
         Some(Box::new(Tape {
@@ -1034,9 +1036,10 @@ impl<'a> Export<'a> {
                 Owner::Clip(..) | Owner::Slot(..) => continue,
             };
             let Some(target) = names.param(&param).map(String::from) else {
-                self.report.lost(format!(
-                    "Automation on {name:?} of {:?}, which is no longer there",
-                    c.label
+                self.report.lost(told!(
+                    "Automation on {name:?} of {label:?}, which is no longer there",
+                    name = own(name),
+                    label = own(&c.label)
                 ));
                 continue;
             };
@@ -1210,10 +1213,10 @@ impl<'a> Export<'a> {
             let map = s.sections();
             let here = map.iter().filter(|x| x.frame < c.end() && x.end > c.start);
             if c.flow.is_none() && even.is_none() && here.clone().any(|x| x.bpm != map[0].bpm) {
-                self.report.rough(format!(
-                    "Loops on {:?} keep their tempo where that of the project changes. Other \
+                self.report.rough(told!(
+                    "Loops on {name:?} keep their tempo where that of the project changes. Other \
                      programs may follow it",
-                    t.lane.name
+                    name = t.lane.name
                 ));
             }
         }
@@ -1324,9 +1327,10 @@ impl<'a> Export<'a> {
         lines.into_iter().for_each(|l| self.shade(l));
         for x in curves {
             let Some(target) = self.tracks[i].param(&x.param).map(String::from) else {
-                self.report.lost(format!(
-                    "Automation in a clip on {:?} of {:?}, which is no longer there",
-                    t.lane.name, x.label
+                self.report.lost(told!(
+                    "Automation in a clip on {name:?} of {label:?}, which is no longer there",
+                    name = t.lane.name,
+                    label = x.label
                 ));
                 continue;
             };
@@ -1427,9 +1431,9 @@ impl<'a> Export<'a> {
                 .rough("Swing is written into the times of the notes");
         }
         if !seq.fx.is_empty() {
-            self.report.rough(format!(
-                "Note effects on {:?} are TrackCraft devices. Other programs play the plain notes",
-                t.lane.name
+            self.report.rough(told!(
+                "Note effects on {name:?} are TrackCraft devices. Other programs play the plain notes",
+                name = t.lane.name
             ));
         }
     }

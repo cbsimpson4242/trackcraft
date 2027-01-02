@@ -151,16 +151,17 @@ impl ScaleFile {
             .context("Not a Scala scale file")?;
         ensure!(
             (1..=Self::MOST).contains(&count),
-            "A scale needs 1 to {} notes, this one has {count}",
-            Self::MOST
+            "A scale needs 1 to {what} notes, this one has {count}",
+            what = Self::MOST,
+            count
         );
         let mut steps = vec![];
         for i in 1..=count {
             let line = lines
                 .next()
-                .with_context(|| format!("Note {i} is missing"))?;
+                .with_context(|| told!("Note {i} is missing", i))?;
             let word = line.split_whitespace().next().unwrap_or_default();
-            let cents = Self::pitch(word).with_context(|| format!("Note {i} is no pitch"))?;
+            let cents = Self::pitch(word).with_context(|| told!("Note {i} is no pitch", i))?;
             steps.push((cents * 1000.).round() as i32);
         }
         let name = name.chars().filter(|c| !c.is_control()).take(80).collect();

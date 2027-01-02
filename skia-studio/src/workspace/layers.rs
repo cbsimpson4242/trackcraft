@@ -220,6 +220,6 @@ pub(super) fn sounds(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area) {
     let names = all.iter().map(|c| v.session.tracks[c.0].lane.name.as_str());
     let mut names: Vec<_> = names.collect();
     names.dedup();
-    let label = fit(d, &names.join(", "), 9., 48.);
+    let label = fit(d, names.join(", "), 9., 48.);
     d.text(14., a.y + a.h / 2., 9., &label, MID);
 }

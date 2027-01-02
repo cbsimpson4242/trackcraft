@@ -207,9 +207,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     if p.name.is_empty() {
         let body = "Click Add curve to choose a parameter.";
         let title = match (&p.whole, p.bus) {
-            (Some(_), _) => "This automation clip has no curves yet",
-            (_, true) => "This bus has no curves yet",
-            _ => "This clip has no curves of its own yet",
+            (Some(_), _) => say("This automation clip has no curves yet"),
+            (_, true) => say("This bus has no curves yet"),
+            _ => say("This clip has no curves of its own yet"),
         };
         empty_at(d, x, w - x, y, h, title, body);
         return;
@@ -235,7 +235,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     };
     graph(d, v, p, &e, &axis, (i, t), y, h);
 }
-fn empty_at(d: &mut Draw<'_>, x: f32, w: f32, y: f32, h: f32, title: &str, body: &str) {
+fn empty_at(d: &mut Draw<'_>, x: f32, w: f32, y: f32, h: f32, title: impl Show, body: impl Show) {
+    let title = &title.said();
+    let body = &body.said();
     d.rect(x, y, w, h, 0., WELL);
     d.center(x + w / 2., y + h / 2. - 9., 14., title, TEXT);
     d.center(x + w / 2., y + h / 2. + 12., 11., body, MID);
@@ -270,9 +272,9 @@ fn cap(
         d.rect(x + 4., y + 5., 3., h - 9., 1., HOT);
     }
     let (cy, left, inner) = (y + h / 2., x + 11., w - 19.);
-    let value = fit(d, value, 11., inner - 8.);
+    let value = fit(d, known(value), 11., inner - 8.);
     let used = d.measure(&value, 11.);
-    let title = fit(d, title, 11., (inner - used - 8.).max(0.));
+    let title = fit(d, known(title), 11., (inner - used - 8.).max(0.));
     let ink = match (enabled, lit) {
         (false, _) => FAINT,
         (true, true) => HOT,
@@ -325,7 +327,7 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
         (
             Control::Mode,
             "Mode",
-            MODES[p.mode.min(MODES.len() - 1)].into(),
+            say(MODES[p.mode.min(MODES.len() - 1)]).into(),
             Control::Learn,
             "MIDI",
             p.learn.clone(),
@@ -333,7 +335,7 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
         (
             Control::Kind,
             "Kind",
-            crate::session::layers::kind_name(p.kind).into(),
+            say(crate::session::layers::kind_name(p.kind)).into(),
             Control::Flatten,
             "Flatten",
             String::new(),
@@ -462,7 +464,7 @@ fn chooser(d: &mut Draw<'_>, v: &View<'_>, p: &Page, c: &Chooser, x: f32, y: f32
     let caret = x + 11. + d.measure(&typed, 12.);
     d.caret(d.px(caret), y + 12., 14.);
     let count = c.items.len();
-    let text = format!("{count} parameters of {}", p.owner);
+    let text = told!("{count} parameters of {owner}", count, owner = p.owner);
     let room = w - field - 14. - 92.;
     let text = fit(d, &text, 11., room);
     d.text(x + field + 14., cy, 11., &text, MID);
@@ -599,7 +601,7 @@ fn graph(
         if text != last {
             // Long numbers give up their space before anything else.
             let wide = d.measure(&text, 10.) > 48.;
-            let text = if text == "No change" {
+            let text = if text == say("No change") {
                 "±0".into()
             } else if wide {
                 text.trim_end_matches(" BPM").replace(' ', "")
@@ -703,7 +705,7 @@ fn graph(
         (_, true) => "   No points yet",
         _ => "",
     };
-    let text = fit(d, &format!("{}{state}", p.name), 11., w * 0.6);
+    let text = fit(d, &told!("{name}{state}", name = p.name, state), 11., w * 0.6);
     let tw = d.measure(&text, 11.) + 18.;
     d.bezel(
         x + 8.,

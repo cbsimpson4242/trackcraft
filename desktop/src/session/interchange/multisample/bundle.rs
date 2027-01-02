@@ -100,7 +100,7 @@ pub(super) fn read(path: &Path, progress: &Progress) -> Result<Sound> {
         bank.push(done.parts.pop().context("A sample is empty")?.media);
     }
     let mut report = Report::default();
-    report.kept(format!("{} zones", mapping.sound.zones.len()));
+    report.kept(told!("{zones} zones", zones = mapping.sound.zones.len()));
     Ok(Sound {
         patch: mapping.sound,
         bank,

@@ -7,6 +7,7 @@
 //! a project names is run, and no path leads out of the archive or the folder
 //! that the user chose.
 use super::{stretch::Progress, *};
+use crate::lang::Show;
 use std::fmt;
 
 mod als;
@@ -113,22 +114,22 @@ impl Report {
             false => self.2 += 1,
         }
     }
-    pub fn kept(&mut self, text: impl Into<String>) {
-        self.add(Fate::Kept, text.into());
+    pub fn kept(&mut self, text: impl Show) {
+        self.add(Fate::Kept, text.show().into_owned());
     }
-    pub fn rough(&mut self, text: impl Into<String>) {
-        self.add(Fate::Approximated, text.into());
+    pub fn rough(&mut self, text: impl Show) {
+        self.add(Fate::Approximated, text.show().into_owned());
     }
-    pub fn lost(&mut self, text: impl Into<String>) {
-        self.add(Fate::Dropped, text.into());
+    pub fn lost(&mut self, text: impl Show) {
+        self.add(Fate::Dropped, text.show().into_owned());
     }
     pub fn count(&self, fate: Fate) -> usize {
         self.0.iter().filter(|l| l.0 == fate).count()
     }
     /// Say something of one of many names.
-    fn of(&mut self, fate: Fate, what: impl Into<String>, name: impl Into<String>) {
+    fn of(&mut self, fate: Fate, what: impl Show, name: impl Into<String>) {
         const SHOWN: usize = 6;
-        let (what, name) = (what.into(), name.into());
+        let (what, name) = (what.show().into_owned(), name.into());
         let known = |g: &&mut Group| g.fate == fate && g.what == what;
         let Some(g) = self.1.iter_mut().find(known) else {
             if self.1.len() == Self::MOST {
@@ -156,7 +157,7 @@ impl Report {
         for g in std::mem::take(&mut self.1) {
             let more = match g.count - g.names.len() {
                 0 => String::new(),
-                n => format!(" and {n} more"),
+                n => told!(" and {n} more", n),
             };
             let text = format!("{}: {}{more}", g.what, g.names.join(", "));
             self.add(g.fate, text);
@@ -164,17 +165,16 @@ impl Report {
         self.0.sort_by_key(|l| l.0);
         let more = std::mem::take(&mut self.2);
         if more > 0 {
-            let text = format!("{more} more things that this report has no room for");
+            let text = told!("{more} more things that this report has no room for", more);
             self.0.push((Fate::Dropped, text));
         }
     }
     /// What a finished project holds.
     fn contents(&mut self, s: &Session) {
         let mut parts = vec![];
-        let mut say = |n: usize, one: &str, many: &str| match n {
+        let mut say = |n: usize, one: &'static str, many: &'static str| match n {
             0 => {}
-            1 => parts.push(format!("1 {one}")),
-            n => parts.push(format!("{n} {many}")),
+            n => parts.push(crate::lang::several(n, one, many, &[("n", &n)])),
         };
         let lanes = || s.tracks.iter().map(|t| &t.lane);
         let slots = lanes().flat_map(|l| l.slots.iter().flatten().flatten());
@@ -183,33 +183,34 @@ impl Report {
                 + usize::from(!l.automation.is_empty())
                 + usize::from(!l.pan_curve.is_empty())
         });
-        say(s.tracks.len(), "track", "tracks");
-        say(lanes().map(|l| l.clips.len()).sum(), "clip", "clips");
-        say(slots.count(), "launcher clip", "launcher clips");
+        say(s.tracks.len(), "{n} track", "{n} tracks");
+        say(lanes().map(|l| l.clips.len()).sum(), "{n} clip", "{n} clips");
+        say(slots.count(), "{n} launcher clip", "{n} launcher clips");
         let swept = s.swept().map(|r| launcher::sweeps::filled(s.sweeps(r)).count());
-        let (one, many) = ("automation clip in a slot", "automation clips in slots");
+        let (one, many) = ("{n} automation clip in a slot", "{n} automation clips in slots");
         say(swept.sum(), one, many);
-        say(s.folders.len(), "folder", "folders");
-        say(s.routing.buses.len(), "bus", "buses");
-        say(curves.sum(), "automation curve", "automation curves");
+        say(s.folders.len(), "{n} folder", "{n} folders");
+        say(s.routing.buses.len(), "{n} bus", "{n} buses");
+        say(curves.sum(), "{n} automation curve", "{n} automation curves");
         say(
             s.markers.len(),
-            "tempo or meter change",
-            "tempo and meter changes",
+            "{n} tempo or meter change",
+            "{n} tempo and meter changes",
         );
-        say(s.cues.len(), "marker", "markers");
-        self.kept(format!("{} BPM, {}", s.bpm, parts.join(", ")));
+        say(s.cues.len(), "{n} marker", "{n} markers");
+        self.kept(told!("{bpm} BPM, {parts}", bpm = s.bpm, parts = parts.join(", ")));
         self.sort();
     }
 }
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (fate, text) in &self.0 {
-            writeln!(f, "{}: {text}", fate.name())?;
+            writeln!(f, "{}: {text}", crate::lang::say(fate.name()))?;
         }
         Ok(())
     }
 }
+shows!(Report);
 
 /// A project that was read from a file.
 pub struct Imported {

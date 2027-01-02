@@ -3,7 +3,7 @@
 //! `{project} - {marker} {take}`. What a field has nothing to say about is
 //! left out, together with the dash or space beside it.
 use super::Spec;
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use std::{collections::HashMap, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,8 +110,8 @@ impl Scheme {
                 .find(|f| f.name().eq_ignore_ascii_case(word));
             ensure!(
                 field.is_some(),
-                "Fields are {}",
-                Field::ALL.map(|f| format!("{{{}}}", f.name())).join(" ")
+                "Fields are {what}",
+                what = Field::ALL.map(|f| format!("{{{}}}", f.name())).join(" ")
             );
             parts.extend(field.map(Part::Field));
             rest = &rest[end.map_or(rest.len(), |e| e + 1)..];
@@ -167,7 +167,7 @@ impl Scheme {
         }
         let name = clean(&out, (LONGEST, BYTES));
         match name.is_empty() {
-            true => "Untitled".into(),
+            true => crate::lang::say("Untitled").into(),
             false => name,
         }
     }

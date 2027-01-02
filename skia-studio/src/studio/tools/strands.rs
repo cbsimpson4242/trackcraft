@@ -94,7 +94,7 @@ impl Studio {
                 let Some(from) = self.hands.began.take().filter(|f| *f != at) else {
                     self.hands.began = Some(at);
                     self.status =
-                        "Marking begins here   •   Move the playhead and use the tool again".into();
+                        say("Marking begins here   •   Move the playhead and use the tool again").into();
                     return Ok(());
                 };
                 self.strand_mark_between((from.min(at), from.max(at)), second)
@@ -141,11 +141,11 @@ impl Studio {
             each.try_for_each(|(o, p)| s.rub_blocks(*o, p, span).map(drop))
         };
         if !self.strand_apply_with("Erase part of automation", None, edits, rub)? {
-            self.status = "Nothing to erase here".into();
+            self.status = say("Nothing to erase here").into();
             return Ok(());
         }
         self.arrange.strands.chosen.clear();
-        self.status = "Part of the curve erased   •   Ctrl+Z to undo".into();
+        self.status = say("Part of the curve erased   •   Ctrl+Z to undo").into();
         Ok(())
     }
 
@@ -188,7 +188,7 @@ impl Studio {
             Time::Again(1) => l.mark = Some((b, b + len)),
             _ => {}
         }
-        self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.status = said!("{label}   •   Ctrl+Z to undo", label = lang::known(label));
         self.arrange.strands.kept = locked;
         Ok(())
     }

@@ -10,6 +10,7 @@
 //!
 //! While the song plays the port is a part of its output, so that a preview can
 //! begin exactly on a beat. Otherwise it has a place of its own on the device.
+use crate::lang::say;
 use super::{performance::Clock, *};
 use session::launcher::{rounds::line_after, Quantum};
 use std::sync::Mutex;
@@ -264,7 +265,7 @@ impl Booth {
             return Phase::Idle;
         };
         if self.lost() {
-            return Phase::Failed("The audio output was interrupted".into());
+            return Phase::Failed(say("The audio output was interrupted").into());
         }
         let phase = act.phase.lock().map(|p| p.clone()).unwrap_or_default();
         match act.ended.load(Relaxed) && phase == Phase::Sounding {

@@ -6,7 +6,8 @@
 //! with a name are in `keymap/sets.rs`.
 use super::commands::{registry, Command, Context, Registry};
 use crate::session;
-use anyhow::{ensure, Context as _, Result};
+use crate::lang::{say, twice, Context as _, Show};
+use anyhow::Result;
 use sdl2::keyboard::{Keycode as K, Mod};
 use serde_json::{json, Map, Value};
 use std::{
@@ -35,22 +36,22 @@ pub struct Chord {
 }
 /// Keys without a printable character. Names are stored in the shortcut file.
 const NAMES: [(K, &str); 64] = [
-    (K::SPACE, "Space"),
+    (K::SPACE, twice::KEY_SPACE),
     (K::RETURN, "Enter"),
     (K::KP_ENTER, "Keypad Enter"),
     (K::TAB, "Tab"),
     (K::ESCAPE, "Esc"),
     (K::BACKSPACE, "Backspace"),
-    (K::DELETE, "Delete"),
-    (K::INSERT, "Insert"),
-    (K::HOME, "Home"),
-    (K::END, "End"),
+    (K::DELETE, twice::KEY_DELETE),
+    (K::INSERT, twice::KEY_INSERT),
+    (K::HOME, twice::KEY_HOME),
+    (K::END, twice::KEY_END),
     (K::PAGEUP, "Page Up"),
     (K::PAGEDOWN, "Page Down"),
-    (K::LEFT, "Left"),
-    (K::RIGHT, "Right"),
-    (K::UP, "Up"),
-    (K::DOWN, "Down"),
+    (K::LEFT, twice::KEY_LEFT),
+    (K::RIGHT, twice::KEY_RIGHT),
+    (K::UP, twice::KEY_UP),
+    (K::DOWN, twice::KEY_DOWN),
     (K::F1, "F1"),
     (K::F2, "F2"),
     (K::F3, "F3"),
@@ -177,6 +178,28 @@ impl Chord {
         self.mods & (CTRL | ALT) == 0 && (self.letter().is_some() || self.key == K::SPACE || keypad)
     }
 }
+/// As the keys are called where the language is spoken. Files have the names
+/// that `Display` gives.
+impl Show for Chord {
+    fn show(&self) -> std::borrow::Cow<'_, str> {
+        let mut text = String::new();
+        for (bit, name) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+")] {
+            if self.mods & bit != 0 {
+                text += say(name);
+            }
+        }
+        match NAMES.iter().find(|n| n.0 == self.key) {
+            Some(n) => text += say(n.1),
+            None => text += &Chord { mods: 0, ..*self }.to_string(),
+        }
+        text.into()
+    }
+}
+impl Chord {
+    pub fn label(&self) -> String {
+        self.show().into_owned()
+    }
+}
 impl fmt::Display for Chord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (bit, name) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+")] {
@@ -199,25 +222,31 @@ impl fmt::Display for Chord {
         }
     }
 }
+/// A key with Ctrl as the tool pages write it, such as "Ctrl D".
+pub fn with_ctrl(key: char) -> String {
+    format!("{} {key}", say("Ctrl+").trim_end_matches('+'))
+}
 /// Several keys in few words: "Ctrl+Left / Right", "Arrows", "A, B".
 pub fn brief(chords: &[Chord]) -> String {
     let Some(first) = chords.first() else {
         return String::new();
     };
-    let plain = |c: &Chord| Chord { mods: 0, ..*c }.to_string();
+    let plain = |c: &Chord| Chord { mods: 0, ..*c }.label();
     if chords.len() == 1 || chords.iter().any(|c| c.mods != first.mods) {
-        let all: Vec<_> = chords.iter().map(Chord::to_string).collect();
+        let all: Vec<_> = chords.iter().map(Chord::label).collect();
         return all.join(", ");
     }
-    let held = first.to_string();
+    let held = first.label();
     let held = held.strip_suffix(&plain(first)).unwrap_or_default();
     let arrows = [K::LEFT, K::RIGHT, K::UP, K::DOWN];
     if chords.len() == 4 && arrows.iter().all(|k| chords.iter().any(|c| c.key == *k)) {
-        return format!("{held}Arrows");
+        return format!("{held}{}", say("Arrows"));
     }
     let all: Vec<_> = chords.iter().map(plain).collect();
     match all.as_slice() {
-        [a, b] if a == "Page Up" && b == "Page Down" => format!("{held}Page Up / Down"),
+        [_, _] if chords[0].key == K::PAGEUP && chords[1].key == K::PAGEDOWN => {
+            format!("{held}{}", say("Page Up / Down"))
+        }
         _ if held.is_empty() => all.join(", "),
         _ => format!("{held}{}", all.join(" / ")),
     }
@@ -313,9 +342,9 @@ impl Keymap {
         let value = data.and_then(|d| serde_json::from_slice::<Value>(&d).ok());
         let Some(Value::Object(keys)) = value.as_ref().and_then(|v| v.get("keys")) else {
             self.keep = true;
-            return Some(format!(
-                "Shortcuts file unreadable, defaults in use: {}",
-                path.display()
+            return Some(told!(
+                "Shortcuts file unreadable, defaults in use: {path}",
+                path = path.display()
             ));
         };
         let of = |name: &str| value.as_ref().and_then(|v| v.get(name));
@@ -326,7 +355,7 @@ impl Keymap {
         (self.own, self.stale) = (read.own, read.stale);
         self.keep = newer || read.bad > 0;
         let bad = read.bad;
-        (bad > 0).then(|| format!("Skipped {bad} shortcuts that could not be read"))
+        (bad > 0).then(|| told!("Skipped {bad} shortcuts that could not be read", bad))
     }
     /// Take from a file whatever this version can use.
     fn understand(keys: &Map<String, Value>) -> Read {
@@ -384,7 +413,7 @@ impl Keymap {
     /// First key of an action, or nothing.
     pub fn label(&self, id: &str) -> String {
         let keys = registry().find(id).map_or(&[][..], |i| self.keys(i));
-        keys.first().map_or(String::new(), Chord::to_string)
+        keys.first().map_or(String::new(), Chord::label)
     }
     /// First keys of several actions, shortened.
     pub fn labels(&self, ids: &[&str]) -> String {
@@ -455,13 +484,13 @@ impl Keymap {
         self.refresh();
         let c = &registry().list[i];
         if let Some(why) = refuse(c, chord).or_else(|| muffled(c, chord)) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         let old = self.live[i].clone();
         ensure!(
             !add || old.contains(&chord) || old.len() < MOST,
-            "An action has at most {MOST} keys"
-        );
+            "An action has at most {MOST} keys",
+            MOST);
         // The row of modulators can meet the same key on several pages.
         while let Some(other) = self.rival(i, chord) {
             if clash == Clash::Ask {
@@ -493,7 +522,7 @@ impl Keymap {
     pub fn clear(&mut self, i: usize) -> Result<()> {
         self.refresh();
         if let Some(why) = locked(&registry().list[i]) {
-            anyhow::bail!("{why}");
+            bail!("{why}", why);
         }
         self.put(i, vec![]);
         self.save()
@@ -578,7 +607,7 @@ impl Keymap {
         self.unsaved = result.is_err();
         result.with_context(|| {
             let path = path.display();
-            format!("Shortcut changed until you close TrackCraft, but not saved in {path}")
+            told!("Shortcut changed until you close TrackCraft, but not saved in {path}", path)
         })?;
         kept
     }
@@ -590,22 +619,23 @@ impl Keymap {
             let all: Vec<_> = self.keys(i).iter().map(|k| clean(&k.to_string())).collect();
             all.join(", ")
         };
-        let mut out = String::from("# TrackCraft shortcuts\n\n");
-        out += "Left click raises a control on a tool page and right click lowers it. ";
-        out += "Tab moves the focus, Enter raises and Shift+Enter lowers.\n";
+        let mut out = told!(
+            "# TrackCraft shortcuts\n\nLeft click raises a control on a tool page and right click lowers it. \
+             Tab moves the focus, Enter raises and Shift+Enter lowers.\n"
+        );
         let mut last = "";
         for (i, c) in reg.list.iter().enumerate() {
             if c.category != last {
                 last = c.category;
-                out += &format!("\n## {last}\n\n| Action | Keys | Where | What it does |\n");
+                out += &told!("\n## {last}\n\n| Action | Keys | Where | What it does |\n", last);
                 out += "| --- | --- | --- | --- |\n";
             }
-            out += &format!(
-                "| {} | {} | {} | {} |\n",
-                clean(&c.name),
-                keys(i),
-                clean(c.context.name()),
-                clean(&c.about),
+            out += &told!(
+                "| {clean} | {keys} | {clean2} | {clean3} |\n",
+                clean = clean(&c.name.text()),
+                keys = keys(i),
+                clean2 = clean(c.context.name()),
+                clean3 = clean(&c.about.text()),
             );
         }
         out

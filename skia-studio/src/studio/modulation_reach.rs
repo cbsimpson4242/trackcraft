@@ -33,7 +33,7 @@ impl Studio {
                 self.commit(base);
                 self.saying = None;
                 self.rebuild()?;
-                self.status = format!("{label}   •   Ctrl+Z to undo");
+                self.status = said!("{label}   •   Ctrl+Z to undo", label = known(label));
                 Ok(out)
             }
             Err(e) => {
@@ -53,7 +53,7 @@ impl Studio {
         let at = homes.iter().position(|h| h.0 == home);
         let at = at.context("This device takes no modulators")?;
         let mine = self.fresh_modulator(kind);
-        self.mover_change(&format!("Add {}", kind.name()), |s| {
+        self.mover_change(&told!("Add {kind}", kind = kind.name()), |s| {
             model::settle_in(s, owner, way, home);
             // Its identity may have been given just now.
             let homes = model::homes_in(s, owner, way);

@@ -127,14 +127,14 @@ fn all() -> Vec<New> {
 }
 fn category(new: New) -> String {
     match new {
-        New::Layer => "Chain".into(),
-        New::Plugin => "Plug-in".into(),
-        New::Rig(_) => "Instrument container".into(),
-        New::Instrument(_) => "Instrument".into(),
-        New::Notes(k) if k.holds() => "Note container".into(),
-        New::Notes(_) => "Note effect".into(),
+        New::Layer => say("Chain").into(),
+        New::Plugin => say("Plug-in").into(),
+        New::Rig(_) => say("Instrument container").into(),
+        New::Instrument(_) => say("Instrument").into(),
+        New::Notes(k) if k.holds() => say("Note container").into(),
+        New::Notes(_) => say("Note effect").into(),
         New::Module(k) => match catalog::family(k) {
-            _ if holds(k) => "Effect container".into(),
+            _ if holds(k) => say("Effect container").into(),
             f => catalog::FAMILIES[f].0.into(),
         },
     }
@@ -220,7 +220,7 @@ impl Studio {
     }
     pub fn tree_leave(&mut self) -> Result<()> {
         self.nest.focus = false;
-        self.status = "Keys go to the arrangement".into();
+        self.status = say("Keys go to the arrangement").into();
         self.arrange.focus = true;
         Ok(())
     }
@@ -330,7 +330,7 @@ impl Studio {
             Ok(false) => {}
             Err(e) => {
                 self.nest.turn = None;
-                self.status = format!("{e:#}");
+                self.status = said!("{e:#}", e);
                 return true;
             }
         }
@@ -362,7 +362,7 @@ impl Studio {
             return Ok(());
         }
         let Some((to, ..)) = h.to else {
-            self.status = "It does not fit there".into();
+            self.status = say("It does not fit there").into();
             return Ok(());
         };
         let rows = self.chosen_devices();
@@ -561,9 +561,9 @@ impl Studio {
     pub(in crate::studio) fn nest_entries(&self, why: Option<&'static str>) -> Vec<Entry> {
         let to = self.nest.wants;
         let line = |(i, new): (usize, New)| Entry {
-            name: title(new).into(),
+            name: say(title(new)).into(),
             category: category(new),
-            about: about(new).into(),
+            about: say(about(new)).into(),
             keys: String::new(),
             why: why.or_else(|| {
                 let track = !self.on_bus();
@@ -616,35 +616,35 @@ impl Studio {
     pub fn nest_about(&self, part: Part) -> String {
         let row = |i: usize| self.tree().get(i).map_or(String::new(), |r| r.name.clone());
         match part {
-            Part::List => "Devices in the order the sound takes. The wheel scrolls".into(),
-            Part::Row(i) if self.tab != Tab::Devices => format!("{}: open its page", row(i)),
+            Part::List => say("Devices in the order the sound takes. The wheel scrolls").into(),
+            Part::Row(i) if self.tab != Tab::Devices => told!("{row}: open its page", row = row(i)),
             Part::Row(i) => {
                 // The key as it is now, if there is one.
                 let key = commands::registry().find("nest.focus");
                 let key = key.and_then(|k| self.desk.map.keys(k).first());
-                let key = key.map(|k| format!(". {k} gives the list the keys"));
-                format!(
-                    "{}: drag to move, twice opens it{}",
-                    row(i),
-                    key.unwrap_or_default()
+                let key = key.map(|k| told!(". {k} gives the list the keys", k));
+                told!(
+                    "{row}: drag to move, twice opens it{key}",
+                    row = row(i),
+                    key = key.unwrap_or_default()
                 )
             }
-            Part::Fold(i) => format!("Show or hide what is in {}", row(i)),
-            Part::Power(i) => format!("Turn {} on or off", row(i)),
-            Part::Do(b) => b.about().into(),
-            Part::PadAdd => "Give this pad a chain, or put one more device into it".into(),
+            Part::Fold(i) => told!("Show or hide what is in {row}", row = row(i)),
+            Part::Power(i) => told!("Turn {row} on or off", row = row(i)),
+            Part::Do(b) => say(b.about()).into(),
+            Part::PadAdd => say("Give this pad a chain, or put one more device into it").into(),
             Part::Strip(i, k) => {
                 let name = self.strips().into_iter().nth(i).map(|s| s.name);
                 let name = name.unwrap_or_default();
                 match k {
-                    Knob::Name => format!("{name}: click to choose"),
-                    Knob::Level => format!("{name}: drag the level, right-click resets"),
-                    Knob::Pan => format!("{name}: drag the place, right-click centres it"),
-                    Knob::Mute => format!("{name}: mute"),
-                    Knob::Solo => format!("{name}: solo"),
+                    Knob::Name => told!("{name}: click to choose", name),
+                    Knob::Level => told!("{name}: drag the level, right-click resets", name),
+                    Knob::Pan => told!("{name}: drag the place, right-click centres it", name),
+                    Knob::Mute => told!("{name}: mute", name),
+                    Knob::Solo => told!("{name}: solo", name),
                 }
             }
-            Part::Pad => "Drag to mix the four corners".into(),
+            Part::Pad => say("Drag to mix the four corners").into(),
         }
     }
     /// The address behind a part, to be automated or modulated.

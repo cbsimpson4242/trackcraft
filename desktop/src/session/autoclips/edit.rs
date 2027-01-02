@@ -354,7 +354,7 @@ impl Session {
     ) -> Result<Place> {
         ensure!(from < to, "Mark some time first");
         if let Some(why) = auto::fixed(self, owner, param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let mut points = auto::points(self, owner, param).unwrap_or_default();
         let empty = points.is_empty();
@@ -502,7 +502,7 @@ impl Session {
     /// one that has the same content, if there is any.
     pub fn lay_block(&mut self, to: &Place, mut b: Block, linked: bool) -> Result<()> {
         if let Some(why) = auto::fixed(self, to.owner, &to.param) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let was = std::mem::take(&mut b.link);
         if linked {
@@ -545,7 +545,7 @@ impl Session {
         for p in all {
             let to = to(p).context("There is no lane for it there")?;
             if let Some(why) = auto::fixed(self, to.owner, &to.param) {
-                anyhow::bail!(why);
+                bail!(why);
             }
             let h = self.held(p.owner, &p.param);
             let i = h.and_then(|h| h.at(p.at));

@@ -3,7 +3,8 @@
 //! round lies in the recording, which of them plays on, and the marks that say
 //! how good a take is.
 use super::{Place, Takes, MAX_TAKES};
-use anyhow::{ensure, Context, Result};
+use crate::lang::{say, Context};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 /// The best mark of a take.
@@ -40,9 +41,9 @@ impl Rounds {
     }
     pub fn name(self) -> String {
         match self {
-            Self::One => "1 round".into(),
-            Self::Count(n) => format!("{n} rounds"),
-            Self::Open => "Until stopped".into(),
+            Self::One => say("1 round").into(),
+            Self::Count(n) => told!("{n} rounds", n),
+            Self::Open => say("Until stopped").into(),
         }
     }
     /// The number of them, if it is known.
@@ -117,7 +118,7 @@ impl Takes {
 impl super::Session {
     /// Say how good a take is. Nothing sounds different.
     pub fn mark_take(&mut self, track: usize, p: Place, k: usize, mark: u8) -> Result<()> {
-        ensure!(mark <= MARKS, "A take has up to {MARKS} marks");
+        ensure!(mark <= MARKS, "A take has up to {MARKS} marks", MARKS);
         let t = self.tracks.get_mut(track).context("Select a clip")?;
         let c = t.lane.at_place_mut(p).context("Select a clip")?;
         let takes = c.takes.as_mut().context("This clip has no takes")?;

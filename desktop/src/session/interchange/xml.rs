@@ -5,7 +5,8 @@
 //! of entity but the five that XML always has, so a file cannot grow while it
 //! is read or name other files. Elements stand in one list, which keeps large
 //! documents affordable and makes depth harmless.
-use anyhow::{bail, ensure, Context, Result};
+use crate::lang::{known, Context};
+use anyhow::Result;
 use std::{borrow::Cow, ops::Range};
 
 const MAX_DEPTH: usize = 512;
@@ -94,7 +95,7 @@ impl<'a> Parser<'a> {
             .iter()
             .filter(|b| **b == b'\n')
             .count();
-        bail!("Damaged XML on line {}: {what}", line + 1)
+        bail!("Damaged XML on line {line}: {what}", line = line + 1, what = known(what))
     }
     fn rest(&self) -> &'a str {
         &self.s[self.at..]

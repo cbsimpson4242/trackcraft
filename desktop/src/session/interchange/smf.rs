@@ -2,6 +2,7 @@
 //! Standard MIDI files with everything around the notes: tempo and meter,
 //! names, markers, programs, controllers, and what single notes do while they
 //! sound. `midi.rs` keeps the plain reader and writer for single sequences.
+use crate::lang::say;
 use super::{
     super::{
         expression::{Lane as Move, Trail},
@@ -305,10 +306,10 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
         .read_to_end(&mut data)?;
     ensure!(
         data.len() as u64 <= MAX_FILE,
-        "Choose a MIDI file up to {} MiB",
-        MAX_FILE >> 20
+        "Choose a MIDI file up to {what} MiB",
+        what = MAX_FILE >> 20
     );
-    let file = Smf::parse(&data).map_err(|e| anyhow::anyhow!("Invalid MIDI: {e}"))?;
+    let file = Smf::parse(&data).map_err(|e| anyhow!("Invalid MIDI: {e}", e))?;
     ensure!(
         file.header.format != Format::Sequential,
         "Select type 0 or 1 MIDI. Type 2 holds separate songs"
@@ -470,7 +471,7 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
             }
             let own = match (many, name.is_empty()) {
                 (false, _) => name.clone(),
-                (true, true) => format!("Channel {}", number + 1),
+                (true, true) => told!("Channel {number}", number = number + 1),
                 (true, false) => format!("{name} {}", number + 1),
             };
             strips.push((own, number, c));
@@ -489,9 +490,9 @@ fn parse(path: &Path, split: Split, zones: Option<Zones>) -> Result<Parsed> {
     let alone = strips.len() == 1;
     for (name, number, mut c) in strips {
         let name = match name.as_str() {
-            "" if number == 9 => format!("Drums {stem}"),
+            "" if number == 9 => told!("Drums {stem}", stem),
             "" if alone => stem.clone(),
-            "" => format!("Channel {}", number + 1),
+            "" => told!("Channel {number}", number = number + 1),
             _ => name,
         };
         let mut strip = Strip::new(song::clean(&name));
@@ -645,16 +646,16 @@ fn message_in(c: &mut Channel, at: f64, m: LiveMidi, report: &mut Report) {
                 n if goal(n).is_some() => c.moves.entry(n).or_default().push((at, value)),
                 n => {
                     let name = match n {
-                        1 => "modulation wheel".into(),
-                        2 => "breath".into(),
-                        5 | 65 => "glide".into(),
-                        91 => "reverb".into(),
-                        93 => "chorus".into(),
-                        n => format!("controller {n}"),
+                        1 => say("modulation wheel").into(),
+                        2 => say("breath").into(),
+                        5 | 65 => say("glide").into(),
+                        91 => say("reverb").into(),
+                        93 => say("chorus").into(),
+                        n => told!("controller {n}", n),
                     };
-                    report.lost(format!(
-                        "Movements of the {name}, which nothing here follows"
-                    ));
+                    report.lost(told!(
+                        "Movements of the {name}, which nothing here follows",
+                        name));
                 }
             }
         }
@@ -701,7 +702,7 @@ pub fn read_as(
             report.rough("Tempo changes in the file were not used. Notes follow the project");
         } else if let Some(own) = first.filter(|b| s.bpm != *b) {
             let own = (own * 100.).round() / 100.;
-            report.rough(format!("The file says {own} BPM. Notes follow the project"));
+            report.rough(told!("The file says {own} BPM. Notes follow the project", own));
         }
         if song
             .meter
@@ -727,11 +728,11 @@ pub fn read_as(
     base.tracks.iter_mut().for_each(|t| t.lane.slots = None);
     let notes = base.tracks.iter().flat_map(|t| &t.lane.sequence);
     let notes: usize = notes.map(|q| q.notes.len()).sum();
-    let mut held = format!("{} tracks with {notes} notes", base.tracks.len());
+    let mut held = told!("{tracks} tracks with {notes} notes", tracks = base.tracks.len(), notes);
     match base.cues.len() {
         0 => {}
-        1 => held += " and 1 marker",
-        n => held += &format!(" and {n} markers"),
+        1 => held += say(" and 1 marker"),
+        n => held += &told!(" and {n} markers", n),
     }
     report.kept(held);
     report.sort();
@@ -1029,7 +1030,7 @@ pub(super) fn bytes(
     let keys: Vec<_> = keys
         .filter(|m| m.frame > 0 || m.key.is_some())
         .map(|m| {
-            let label = m.key.map_or("none".into(), |k| k.label());
+            let label = m.key.map_or(say("none").into(), |k| k.told());
             (tick(m.frame), m.key, format!("{KEY}{label}"))
         })
         .collect();
@@ -1164,16 +1165,17 @@ pub(super) fn bytes(
     let count = parts;
     ensure!(count > 0, "Add notes before exporting MIDI");
     for (name, lanes) in rich {
-        report.lost(format!(
-            "The {lanes} of single notes on {name:?}, which MIDI has no messages for"
-        ));
+        report.lost(told!(
+            "The {lanes} of single notes on {name:?}, which MIDI has no messages for",
+            lanes,
+            name));
     }
     if zoned > 0 {
-        report.kept(format!(
-            "{zoned} of them with bends, pressure and timbre of single notes, as MPE"
-        ));
+        report.kept(told!(
+            "{zoned} of them with bends, pressure and timbre of single notes, as MPE",
+            zoned));
     }
-    report.kept(format!("{count} tracks of notes with tempo and meter"));
+    report.kept(told!("{count} tracks of notes with tempo and meter", count));
     report.sort();
     let mut out = vec![];
     file.write_std(&mut out)?;

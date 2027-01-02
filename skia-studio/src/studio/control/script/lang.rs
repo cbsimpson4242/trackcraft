@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Reads a script. Names are looked up here, once, so whatever is misspelt is
 //! told with its line when the file is loaded and not in the middle of a song.
+use crate::lang::{own, say};
 use super::{
     super::places::{self, Aspect, Place},
     tables::{self, Func},
@@ -37,6 +38,7 @@ impl std::fmt::Display for Tok {
         }
     }
 }
+crate::shows!(Tok);
 const SIGNS: [&str; 24] = [
     "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "=", "<", ">", "+", "-", "*", "/", "%", "(",
     ")", "[", "]", ",", ".", ":", "&",
@@ -57,7 +59,7 @@ fn tokens(no: u32, line: &str, out: &mut Vec<Tok>) -> Res<()> {
             let mut chars = rest[1..].char_indices();
             loop {
                 match chars.next() {
-                    None => return bad("This text has no closing \"".into()),
+                    None => return bad(crate::lang::say("This text has no closing \"").into()),
                     Some((at, '"')) => {
                         rest = &rest[at + 2..];
                         break;
@@ -65,7 +67,7 @@ fn tokens(no: u32, line: &str, out: &mut Vec<Tok>) -> Res<()> {
                     Some((_, '\\')) => match chars.next() {
                         Some((_, 'n')) => text.push('\n'),
                         Some((_, x @ ('"' | '\\'))) => text.push(x),
-                        _ => return bad("After \\ comes n, \" or another \\".into()),
+                        _ => return bad(crate::lang::say("After \\ comes n, \" or another \\").into()),
                     },
                     Some((_, x)) => text.push(x),
                 }
@@ -84,7 +86,7 @@ fn tokens(no: u32, line: &str, out: &mut Vec<Tok>) -> Res<()> {
             };
             let plain = word.starts_with("0x") || !word.contains(['e', 'E']);
             let Some(n) = n.filter(|_| plain) else {
-                return bad(format!("{word} is not a number"));
+                return bad(told!("{word} is not a number", word = own(word)));
             };
             out.push(Tok::Num(n));
             rest = &rest[end..];
@@ -99,7 +101,7 @@ fn tokens(no: u32, line: &str, out: &mut Vec<Tok>) -> Res<()> {
             continue;
         }
         let Some(sign) = SIGNS.iter().find(|s| rest.starts_with(**s)) else {
-            return bad(format!("{c} means nothing here"));
+            return bad(told!("{c} means nothing here", c));
         };
         out.push(Tok::Sign(sign));
         rest = &rest[sign.len()..];
@@ -515,7 +517,7 @@ fn free(line: u32, name: &str) -> Res<()> {
     };
     Err(Fault::new(
         line,
-        format!("{name} is {what}. Choose another name"),
+        told!("{name} is {what}. Choose another name", name = own(name), what),
     ))
 }
 fn opens(word: &str) -> bool {
@@ -545,7 +547,7 @@ struct Reader<'a, 'b> {
     slots: &'b mut usize,
 }
 impl<'a> Reader<'a, '_> {
-    fn bad<T>(&self, text: impl Into<String>) -> Res<T> {
+    fn bad<T>(&self, text: impl Into<crate::lang::Said>) -> Res<T> {
         Err(Fault::new(self.line.no, text))
     }
     fn peek(&self) -> Option<&'a Tok> {
@@ -563,55 +565,52 @@ impl<'a> Reader<'a, '_> {
     }
     fn found(&self) -> String {
         self.peek()
-            .map_or("the end of the line".into(), Tok::to_string)
+            .map_or(say("the end of the line").into(), Tok::to_string)
     }
     fn need(&mut self, s: &str) -> Res<()> {
         if self.sign(s) {
             return Ok(());
         }
-        self.bad(format!("Expected {s} and found {}", self.found()))
+        self.bad(told!("Expected {s} and found {what}", s = own(s), what = self.found()))
     }
     fn need_word(&mut self, w: &str) -> Res<()> {
         if self.word(w) {
             return Ok(());
         }
-        self.bad(format!("Expected {w} and found {}", self.found()))
+        self.bad(told!("Expected {w} and found {what}", w = own(w), what = self.found()))
     }
-    fn name(&mut self, what: &str) -> Res<&'a str> {
+    fn name(&mut self, what: &'static str) -> Res<&'a str> {
         match self.peek() {
             Some(Tok::Name(n)) => {
                 self.at += 1;
                 Ok(n)
             }
-            _ => self.bad(format!("Expected {what} and found {}", self.found())),
+            _ => self.bad(told!("Expected {what} and found {other}", what, other = self.found())),
         }
     }
-    fn text(&mut self, what: &str) -> Res<&'a str> {
+    fn text(&mut self, what: &'static str) -> Res<&'a str> {
         match self.peek() {
             Some(Tok::Text(n)) => {
                 self.at += 1;
                 Ok(n)
             }
-            _ => self.bad(format!(
-                "Expected {what} in quotation marks and found {}",
-                self.found()
-            )),
+            _ => self.bad(told!("Expected {what} in quotation marks and found {other}", what, other = self.found())),
         }
     }
-    fn number(&mut self, what: &str) -> Res<f64> {
+    fn number(&mut self, what: &'static str) -> Res<f64> {
         let minus = self.sign("-");
         match self.peek() {
             Some(Tok::Num(n)) => {
                 self.at += 1;
                 Ok(if minus { -n } else { *n })
             }
-            _ => self.bad(format!("Expected {what} and found {}", self.found())),
+            _ => self.bad(told!("Expected {what} and found {other}", what, other = self.found())),
         }
     }
     fn end(&self) -> Res<()> {
         match self.peek() {
             None => Ok(()),
-            Some(t) => self.bad(format!("{t} is left over at the end of the line")),
+            Some(t) => self.bad(told!("{t} is left over at the end of the line", t)),
         }
     }
     fn local(&mut self, name: &str) -> Res<usize> {
@@ -754,7 +753,7 @@ impl<'a> Reader<'a, '_> {
                 "none" => lit(self, Value::None),
                 _ => self.named(),
             },
-            _ => self.bad(format!("Expected a value and found {}", self.found())),
+            _ => self.bad(told!("Expected a value and found {what}", what = self.found())),
         }
     }
     fn variable(&self, name: &str) -> Option<Ex> {
@@ -786,7 +785,7 @@ impl<'a> Reader<'a, '_> {
                     "down" => Part::Down,
                     "pressure" => Part::Pressure,
                     x => {
-                        return self.bad(format!("A control has value, down and pressure, not {x}"))
+                        return self.bad(told!("A control has value, down and pressure, not {x}", x = own(x)))
                     }
                 }
             } else {
@@ -794,7 +793,7 @@ impl<'a> Reader<'a, '_> {
             };
             return Ok(self.of(Ex::Control(i, at.map(Box::new), part)));
         }
-        self.bad(format!("There is nothing called {name}{}", self.near(name)))
+        self.bad(told!("There is nothing called {name}{what}", name = own(name), what = self.near(name)))
     }
     /// The number in brackets behind a row. One that is none has none.
     fn element(&mut self, name: &str, count: usize) -> Res<Option<Expr>> {
@@ -802,9 +801,7 @@ impl<'a> Reader<'a, '_> {
             return Ok(None);
         }
         if !self.sign("[") {
-            return self.bad(format!(
-                "Say which one of {name}: {name}[1] to {name}[{count}]"
-            ));
+            return self.bad(told!("Say which one of {name}: {name}[1] to {name}[{count}]", name = own(name), count));
         }
         let at = self.expr()?;
         self.need("]")?;
@@ -825,7 +822,7 @@ impl<'a> Reader<'a, '_> {
             // Its first word is the name of a table and no variable.
             let table = self.name("the name of a table of colors")?;
             let Some(i) = self.k.colors.iter().position(|c| c == table) else {
-                return self.bad(format!("There is no table of colors called {table}"));
+                return self.bad(told!("There is no table of colors called {table}", table = own(table)));
             };
             self.need(",")?;
             let color = self.expr()?;
@@ -836,21 +833,15 @@ impl<'a> Reader<'a, '_> {
         if let Some(i) = self.k.own.iter().position(|o| o.0 == name) {
             let takes = self.k.own[i].1;
             if args.len() != takes {
-                return self.bad(format!(
-                    "{name} takes {takes} values and gets {}",
-                    args.len()
-                ));
+                return self.bad(told!("{name} takes {takes} values and gets {what}", name = own(name), takes, what = args.len()));
             }
             return Ok(self.of(Ex::Own(i, args)));
         }
         let Some(f) = tables::function(name) else {
-            return self.bad(format!(
-                "There is no function called {name}{}",
-                self.near(name)
-            ));
+            return self.bad(told!("There is no function called {name}{what}", name = own(name), what = self.near(name)));
         };
         if !(f.least..=f.most).contains(&args.len()) {
-            return self.bad(format!("{name} is written {}", f.form));
+            return self.bad(told!("{name} is written {what}", name = own(name), what = f.form));
         }
         Ok(self.of(Ex::Call(f, args)))
     }
@@ -880,7 +871,7 @@ impl<'a> Reader<'a, '_> {
         let short = places::find(&names[..names.len() - 1]);
         if let (Some(aspect), Some(place)) = (last, short) {
             if place.kind != places::Kind::Setting {
-                return self.bad(format!("{} has nothing but its value", place.script()));
+                return self.bad(told!("{what} has nothing but its value", what = place.script()));
             }
             return Ok(Path { place, at, aspect });
         }
@@ -899,23 +890,20 @@ impl<'a> Reader<'a, '_> {
         };
         let all: Vec<String> = places::all().iter().map(Place::script).collect();
         let near = closest(&written(&names), all.iter().map(String::as_str));
-        self.bad(format!("There is no place {}{near}", written(&names)))
+        self.bad(told!("There is no place {what}{near}", what = written(&names), near))
     }
     fn place(&mut self, root: &'a str) -> Res<Expr> {
         let path = self.path(root)?;
         if let places::Kind::Action(takes) = path.place.kind {
             if !self.sign("(") {
-                return self.bad(format!(
-                    "{} is something to do. Write it with ( ) behind it",
-                    path.place.script()
-                ));
+                return self.bad(told!("{what} is something to do. Write it with ( ) behind it", what = path.place.script()));
             }
             let args = self.args(")")?;
             let most = takes.split(',').filter(|t| !t.trim().is_empty()).count();
             // The key of a pressure may be left out.
             let least = if takes == "value, key" { 1 } else { most };
             if !(least..=most).contains(&args.len()) {
-                return self.bad(format!("Write {}", path.place.script()));
+                return self.bad(told!("Write {what}", what = path.place.script()));
             }
             return Ok(self.of(Ex::Act(path, args)));
         }
@@ -954,7 +942,7 @@ fn closest<'a>(name: &str, all: impl Iterator<Item = &'a str>) -> String {
     let all = all.filter(|x| x.len() > 1 && name.len() > 1);
     let best = all.map(|x| (far(name, x), x)).min();
     match best {
-        Some((n, x)) if n <= 1 + name.chars().count() / 4 => format!(". Did you mean {x}?"),
+        Some((n, x)) if n <= 1 + name.chars().count() / 4 => told!(". Did you mean {x}?", x = own(x)),
         _ => String::new(),
     }
 }
@@ -991,7 +979,7 @@ impl<'a> File<'a> {
             let Some(Tok::Name(first)) = l.toks.first() else {
                 return Err(Fault::new(
                     l.no,
-                    format!("A line cannot begin with {}", l.toks[0]),
+                    told!("A line cannot begin with {what}", what = l.toks[0]),
                 ));
             };
             let second = match l.toks.get(1) {
@@ -1001,7 +989,7 @@ impl<'a> File<'a> {
             let bad = |t: String| Err(Fault::new(l.no, t));
             if first == "end" {
                 if open.pop().is_none() {
-                    return bad("This end closes nothing".into());
+                    return bad(say("This end closes nothing").into());
                 }
                 continue;
             }
@@ -1038,7 +1026,7 @@ impl<'a> File<'a> {
                         _ => same || control || shown,
                     };
                     if twice {
-                        return bad(format!("There is something called {name} already"));
+                        return bad(told!("There is something called {name} already", name));
                     }
                     match word {
                         "let" | "setting" => k.globals.push(name),
@@ -1058,7 +1046,7 @@ impl<'a> File<'a> {
             if first == "mode" && top {
                 if let Some(name) = second {
                     if known.modes.contains(&name) {
-                        return bad(format!("There is a mode called {name} already"));
+                        return bad(told!("There is a mode called {name} already", name));
                     }
                     known.modes.push(name);
                 }
@@ -1068,7 +1056,7 @@ impl<'a> File<'a> {
             }
         }
         if let Some((no, word)) = open.last() {
-            return Err(Fault::new(*no, format!("This {word} has no end")));
+            return Err(Fault::new(*no, told!("This {word} has no end", word = own(word))));
         }
         self.known = known.into();
         Ok(())
@@ -1108,11 +1096,11 @@ impl<'a> File<'a> {
         if !matches!(&line.toks[0], Tok::Name(n) if n == "end") {
             return Err(Fault::new(
                 line.no,
-                format!("There is no if for this {}", line.toks[0]),
+                told!("There is no if for this {what}", what = line.toks[0]),
             ));
         }
         if let Some(t) = line.toks.get(1) {
-            return Err(Fault::new(line.no, format!("{t} is left over behind end")));
+            return Err(Fault::new(line.no, told!("{t} is left over behind end", t)));
         }
         Ok(out)
     }
@@ -1202,7 +1190,7 @@ impl<'a> File<'a> {
                     let call = r.call(name)?;
                     r.end()?;
                     let Ex::Own(own, args) = call.ex else {
-                        return r.bad(format!("{name} is no function of this script"));
+                        return r.bad(told!("{name} is no function of this script", name = own(name)));
                     };
                     return Ok(St::After {
                         ms,
@@ -1215,7 +1203,7 @@ impl<'a> File<'a> {
                     let name = r.name("the name of a function")?;
                     r.end()?;
                     let Some(i) = r.k.own.iter().position(|o| o.0 == name) else {
-                        return r.bad(format!("There is no function called {name}"));
+                        return r.bad(told!("There is no function called {name}", name = own(name)));
                     };
                     return plain(St::Cancel(i));
                 }
@@ -1230,7 +1218,7 @@ impl<'a> File<'a> {
                     r.end()?;
                     if !r.k.modes.iter().any(|m| m == name) {
                         let near = closest(name, r.k.modes.iter().map(String::as_str));
-                        return r.bad(format!("There is no mode called {name}{near}"));
+                        return r.bad(told!("There is no mode called {name}{near}", name = own(name), near));
                     }
                     return Ok(St::Enter(r.of(Ex::Lit(name.into()))));
                 }
@@ -1277,7 +1265,7 @@ impl<'a> File<'a> {
         r.end()?;
         match left.ex {
             Ex::Call(..) | Ex::Own(..) | Ex::Act(..) => Ok(St::Do(left)),
-            _ => r.bad(format!("{first} on a line of its own does nothing")),
+            _ => r.bad(told!("{first} on a line of its own does nothing", first = own(first))),
         }
     }
     fn branches(&mut self, on: Expr, room: &mut Room) -> Res<St> {
@@ -1389,9 +1377,7 @@ impl<'a> File<'a> {
                         "offset" => Reading::Offset,
                         "signed" => Reading::Signed,
                         x => {
-                            return r.bad(format!(
-                                "Steps are counted as twos, offset or signed, not {x}"
-                            ))
+                            return r.bad(told!("Steps are counted as twos, offset or signed, not {x}", x = own(x)))
                         }
                     };
                     if kind != Kind::Encoder {
@@ -1407,15 +1393,13 @@ impl<'a> File<'a> {
                 "takeover" => c.takeover = r.takeover()?,
                 "pressure" if kind == Kind::Pad => c.pressure = true,
                 x if tables::option(x).is_some() => {
-                    return r.bad(format!("{x} is no option of this kind of control"))
+                    return r.bad(told!("{x} is no option of this kind of control", x = own(x)))
                 }
-                x => return r.bad(format!("There is no option called {x}")),
+                x => return r.bad(told!("There is no option called {x}", x = own(x))),
             }
         }
         let Some(source) = source else {
-            return r.bad(format!(
-                "Say what {name} sends: cc, fine, note, nrpn, bend, pressure or sysex"
-            ));
+            return r.bad(told!("Say what {name} sends: cc, fine, note, nrpn, bend, pressure or sysex", name = own(name)));
         };
         c.source = source;
         let long = matches!(c.source, Source::Sysex(_));
@@ -1446,7 +1430,7 @@ impl<'a> File<'a> {
         if let Some(i) = control {
             let own = self.known.controls[i].2;
             if count > 0 && count != own {
-                return r.bad(format!("{name} is a control with another number of them"));
+                return r.bad(told!("{name} is a control with another number of them", name = crate::lang::own(name)));
             }
             count = own;
         }
@@ -1480,7 +1464,7 @@ impl<'a> File<'a> {
                 "colors" => {
                     let table = r.name("the name of a table of colors")?;
                     let Some(i) = self.known.colors.iter().position(|c| c == table) else {
-                        return r.bad(format!("There is no table of colors called {table}"));
+                        return r.bad(told!("There is no table of colors called {table}", table = own(table)));
                     };
                     s.colors = Some(i);
                 }
@@ -1495,10 +1479,10 @@ impl<'a> File<'a> {
                     let name = r.name("the name of a touch control")?;
                     let all = &self.known.controls;
                     let Some(i) = all.iter().position(|c| c.0 == name && c.1 == Kind::Touch) else {
-                        return r.bad(format!("There is no touch control called {name}"));
+                        return r.bad(told!("There is no touch control called {name}", name = own(name)));
                     };
                     if all[i].2 != count {
-                        return r.bad(format!("{name} has another number of them"));
+                        return r.bad(told!("{name} has another number of them", name = own(name)));
                     }
                     s.touch = Some(i);
                 }
@@ -1516,13 +1500,11 @@ impl<'a> File<'a> {
                     }
                     s.again = Some(n as u32);
                 }
-                x => return r.bad(format!("{x} is no option of something shown")),
+                x => return r.bad(told!("{x} is no option of something shown", x = own(x))),
             }
         }
         if s.source.is_none() && sends.is_none_or(|k| k == Kind::Message) {
-            return r.bad(format!(
-                "Say what {name} is told: cc, fine, note, nrpn, bend, pressure or sysex"
-            ));
+            return r.bad(told!("Say what {name} is told: cc, fine, note, nrpn, bend, pressure or sysex", name = own(name)));
         }
         if kind == Shows::Display && !matches!(s.source, Some(Source::Sysex(_))) {
             return r.bad("A display is told with sysex and {text} in it");
@@ -1574,7 +1556,7 @@ impl<'a> File<'a> {
             return r.bad("The first value is not one of those it can have");
         }
         if self.out.settings.len() >= SETTINGS {
-            return r.bad(format!("A script has at most {SETTINGS} settings"));
+            return r.bad(told!("A script has at most {settings} settings", settings = SETTINGS));
         }
         self.out.settings.push(s);
         Ok(())
@@ -1600,7 +1582,7 @@ impl<'a> File<'a> {
                 Some(_) => {
                     let t = r.text("a color such as \"#ff0000\"")?;
                     let Some(c) = rgb(t) else {
-                        return r.bad(format!("\"{t}\" is not a color. Write it as \"#ff0000\""));
+                        return r.bad(told!("\"{t}\" is not a color. Write it as \"#ff0000\"", t = own(t)));
                     };
                     Some(c)
                 }
@@ -1614,7 +1596,7 @@ impl<'a> File<'a> {
                 return r.bad("Channels go from 1 to 16");
             }
             if list.iter().any(|s| s.name == name) {
-                return r.bad(format!("{name} is in this table already"));
+                return r.bad(told!("{name} is in this table already", name));
             }
             list.push(Shade {
                 name,
@@ -1644,9 +1626,7 @@ impl<'a> File<'a> {
             }
         }
         if !matches!(r.peek(), Some(Tok::Sign("["))) {
-            return r.bad(format!(
-                "Say which one of {name}: {name}[1] to {name}[{count}], or {name}[i] for each"
-            ));
+            return r.bad(told!("Say which one of {name}: {name}[1] to {name}[{count}], or {name}[i] for each", name = own(name), count));
         }
         let one = r.element(name, count)?.expect("a row was counted");
         r.locals.push(String::new());
@@ -1660,7 +1640,7 @@ impl<'a> File<'a> {
         let name = r.name("the name of a control")?;
         let Some(control) = r.k.controls.iter().position(|c| c.0 == name) else {
             let near = closest(name, r.k.controls.iter().map(|c| c.0.as_str()));
-            return r.bad(format!("There is no control called {name}{near}"));
+            return r.bad(told!("There is no control called {name}{near}", name = own(name), near));
         };
         let (_, kind, count) = r.k.controls[control].clone();
         if kind == Kind::Message {
@@ -1671,7 +1651,7 @@ impl<'a> File<'a> {
         let root = r.name("a place in the program")?;
         if !places::root(root) {
             let near = closest(root, places::all().iter().map(|p| p.parts[0]));
-            return r.bad(format!("{root} is no place in the program{near}"));
+            return r.bad(told!("{root} is no place in the program{near}", root = own(root), near));
         }
         let to = r.path(root)?;
         if to.aspect == Aspect::Touch && !matches!(kind, Kind::Button | Kind::Pad | Kind::Touch) {
@@ -1680,10 +1660,7 @@ impl<'a> File<'a> {
         let action = match to.place.kind {
             places::Kind::Action("") => true,
             places::Kind::Action(_) => {
-                return r.bad(format!(
-                    "{} needs values. Use on ... pressed",
-                    to.place.script()
-                ))
+                return r.bad(told!("{what} needs values. Use on ... pressed", what = to.place.script()))
             }
             _ if !to.place.write
                 || matches!(to.aspect, Aspect::Text | Aspect::Name | Aspect::Steps) =>
@@ -1728,7 +1705,7 @@ impl<'a> File<'a> {
                     b.part = Some((a as f32, z as f32));
                 }
                 Some("step") => b.step = Some(r.expr()?),
-                _ => return r.bad(format!("{word} is no option of a binding")),
+                _ => return r.bad(told!("{word} is no option of a binding", word = own(word))),
             }
         }
         self.out.scopes[scope].binds.push(b);
@@ -1741,9 +1718,7 @@ impl<'a> File<'a> {
         let name = r.name("the name of a light or display")?;
         let Some(shown) = r.k.shown.iter().position(|c| c.0 == name) else {
             let near = closest(name, r.k.shown.iter().map(|c| c.0.as_str()));
-            return r.bad(format!(
-                "There is no light, ring, motor or display called {name}{near}"
-            ));
+            return r.bad(told!("There is no light, ring, motor or display called {name}{near}", name = own(name), near));
         };
         // Rows of a control are as long as the control's.
         let control = r.k.controls.iter().find(|c| c.0 == name);
@@ -1774,9 +1749,9 @@ impl<'a> File<'a> {
         }
         if n > most {
             return r.bad(match most {
-                0 => "Nothing comes with this event".to_string(),
-                1 => "Only one value comes with this event".into(),
-                n => format!("Only {n} values come with this event"),
+                0 => say("Nothing comes with this event").to_string(),
+                1 => say("Only one value comes with this event").into(),
+                n => told!("Only {n} values come with this event", n),
             });
         }
         // Whatever is not named still comes.
@@ -1810,11 +1785,11 @@ impl<'a> File<'a> {
                 "received" => (Event::Received, kind == Message, 1),
                 x => {
                     let near = closest(x, tables::EVENTS.iter().map(|e| e.name));
-                    return r.bad(format!("There is no event called {x}{near}"));
+                    return r.bad(told!("There is no event called {x}{near}", x = own(x), near));
                 }
             };
             if !fits {
-                return r.bad(format!("{first} is never {word}"));
+                return r.bad(told!("{first} is never {word}", first = own(first), word = own(word)));
             }
             Self::takes(&mut r, takes)?;
             (event, Some((i, which)), 1 + takes)
@@ -1833,14 +1808,14 @@ impl<'a> File<'a> {
                     let entered = match r.name("entered or left")? {
                         "entered" => true,
                         "left" => false,
-                        x => return r.bad(format!("A {first} is entered or left, not {x}")),
+                        x => return r.bad(told!("A {first} is entered or left, not {x}", first = own(first), x = own(x))),
                     };
                     let is = |s: &Scope| match (&s.when, first) {
                         (Belongs::Mode(n), "mode") | (Belongs::Page(n), "page") => n == name,
                         _ => false,
                     };
                     let Some(at) = self.out.scopes.iter().position(is) else {
-                        return r.bad(format!("There is no {first} called {name} above this line"));
+                        return r.bad(told!("There is no {first} called {name} above this line", first = own(first), name = own(name)));
                     };
                     if first == "mode" {
                         Event::Mode(at, entered)
@@ -1864,13 +1839,13 @@ impl<'a> File<'a> {
                     return Ok(());
                 }
                 x if tables::event(x).is_some() && !whole => {
-                    return r.bad(format!("on {x} stands outside of modes, pages and layers"))
+                    return r.bad(told!("on {x} stands outside of modes, pages and layers", x = own(x)))
                 }
                 x => {
                     let controls = r.k.controls.iter().map(|c| c.0.as_str());
                     let events = tables::EVENTS.iter().map(|e| e.name);
                     let near = closest(x, controls.chain(events));
-                    return r.bad(format!("There is no control or event called {x}{near}"));
+                    return r.bad(told!("There is no control or event called {x}{near}", x = own(x), near));
                 }
             };
             Self::takes(&mut r, 0)?;
@@ -1965,7 +1940,7 @@ impl<'a> File<'a> {
                         | "keys"
                 ))
         {
-            return r.bad(format!("{first} stands outside of modes, pages and layers"));
+            return r.bad(told!("{first} stands outside of modes, pages and layers", first = own(first)));
         }
         match first {
             "name" | "about" => {
@@ -2018,7 +1993,7 @@ impl<'a> File<'a> {
                     }
                     self.out.identities.push(p);
                 }
-                x => return r.bad(format!("A device is found by port or identity, not {x}")),
+                x => return r.bad(told!("A device is found by port or identity, not {x}", x = own(x))),
             },
             "keys" => {
                 r.end()?;
@@ -2057,7 +2032,7 @@ impl<'a> File<'a> {
                     return r.bad("A page stands in a mode or outside of everything");
                 }
                 if self.out.pages(scope).any(|p| p.1 == name) {
-                    return r.bad(format!("There is a page called {name} already"));
+                    return r.bad(told!("There is a page called {name} already", name));
                 }
                 self.scope(Belongs::Page(name.clone()), name, scope)?;
             }
@@ -2083,9 +2058,7 @@ impl<'a> File<'a> {
                 }
                 let words = [tables::PARTS, tables::CONTROLS, tables::SHOWN];
                 let near = closest(x, words.into_iter().flatten().map(|w| w.name));
-                return r.bad(format!(
-                    "A line outside of handlers cannot begin with {x}{near}"
-                ));
+                return r.bad(told!("A line outside of handlers cannot begin with {x}{near}", x = own(x), near));
             }
         }
         Ok(())
@@ -2098,9 +2071,7 @@ impl Reader<'_, '_> {
             "pickup" => Takeover::Pickup,
             "scale" => Takeover::Scale,
             x => {
-                return self.bad(format!(
-                    "A control takes over by jump, pickup or scale, not {x}"
-                ))
+                return self.bad(told!("A control takes over by jump, pickup or scale, not {x}", x = own(x)))
             }
         })
     }
@@ -2119,7 +2090,7 @@ impl Reader<'_, '_> {
                 Ex::Place(p) if at.is_empty() => {
                     let fits = p.place.write && matches!(p.aspect, Aspect::Value | Aspect::Touch);
                     if !fits {
-                        return self.bad(format!("{} can only be read", p.place.script()));
+                        return self.bad(told!("{what} can only be read", what = p.place.script()));
                     }
                     return Ok(Target::Place(p));
                 }

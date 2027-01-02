@@ -3,6 +3,7 @@
 //! physical pixels. Curves and diagonals stay anti-aliased.
 use crate::{
     bridge::{Action, Hit},
+    lang::{own, Show},
     theme::{lookup, BASE, HOT, INK, TEXT, WELL},
 };
 use skia_safe::{
@@ -12,6 +13,9 @@ use skia_safe::{
 };
 use std::cell::Cell;
 
+#[path = "paint/fitting.rs"]
+pub mod fitting;
+
 pub struct Fonts(Typeface, Typeface);
 impl Fonts {
     pub fn new() -> anyhow::Result<Self> {
@@ -20,7 +24,7 @@ impl Fonts {
             ["DejaVu Sans", "Liberation Sans", "sans-serif"]
                 .iter()
                 .find_map(|name| mgr.match_family_style(*name, style))
-                .ok_or_else(|| anyhow::anyhow!("No sans serif font available"))
+                .ok_or_else(|| anyhow!("No sans serif font available"))
         };
         Ok(Self(find(FontStyle::normal())?, find(FontStyle::bold())?))
     }
@@ -71,6 +75,14 @@ fn stroke(c: u32, w: f32) -> Paint {
         .set_stroke_cap(Cap::Round);
     p
 }
+/// What a line through these points covers.
+fn around(pts: &[(f32, f32)], w: f32) -> Rect {
+    let mut all = Rect::from_xywh(pts[0].0, pts[0].1, 0., 0.);
+    for p in pts {
+        all = Rect::new(all.left.min(p.0), all.top.min(p.1), all.right.max(p.0), all.bottom.max(p.1));
+    }
+    all.with_outset((w / 2. + 0.5, w / 2. + 0.5))
+}
 #[allow(clippy::too_many_arguments)]
 impl Draw<'_> {
     pub fn hit(&mut self, action: Action, x: f32, y: f32, w: f32, h: f32) {
@@ -83,6 +95,7 @@ impl Draw<'_> {
             return;
         }
         let rect = self.pixels(x, y, w, h, r <= 0.);
+        fitting::solid(self, rect);
         #[cfg(test)]
         marks::fill(self.canvas, rect);
         let mut p = fill(c);
@@ -95,6 +108,7 @@ impl Draw<'_> {
     }
     /// Darken what is already drawn. 255 is black.
     pub fn veil(&mut self, x: f32, y: f32, w: f32, h: f32, strength: u8) {
+        fitting::touch(self, self.pixels(x, y, w, h, false));
         let mut p = fill(0);
         p.set_alpha(strength).set_anti_alias(false);
         self.canvas.draw_rect(self.pixels(x, y, w, h, false), &p);
@@ -105,6 +119,7 @@ impl Draw<'_> {
             return;
         }
         let rect = self.pixels(x, y, w, h, false);
+        fitting::touch(self, rect);
         let mut p = fill(BASE);
         p.set_alpha_f(alpha).set_anti_alias(false);
         self.canvas.draw_rect(rect, &p);
@@ -114,6 +129,7 @@ impl Draw<'_> {
         if w <= 0. || h <= 0. {
             return;
         }
+        fitting::touch(self, self.pixels(x, y, w, h, false));
         let mut p = fill(c);
         p.set_alpha(strength).set_anti_alias(false);
         self.canvas.draw_rect(self.pixels(x, y, w, h, false), &p);
@@ -124,6 +140,7 @@ impl Draw<'_> {
             return;
         }
         let rect = self.pixels(x, y, w, h, false);
+        fitting::solid(self, rect);
         #[cfg(test)]
         marks::fill(self.canvas, rect);
         let colors = [argb(top), argb(bottom)];
@@ -169,6 +186,7 @@ impl Draw<'_> {
         self.rect(x + ux, y + uy, w - 2. * ux, h - 2. * uy, r - 1., face);
     }
     pub fn circle(&mut self, x: f32, y: f32, r: f32, c: u32) {
+        fitting::touch(self, Rect::from_xywh(x - r, y - r, 2. * r, 2. * r));
         self.canvas.draw_circle((x, y), r, &fill(c));
     }
     pub fn line(&mut self, x: f32, y: f32, x2: f32, y2: f32, w: f32, c: u32) {
@@ -176,9 +194,11 @@ impl Draw<'_> {
             // Between whole pixels a straight line would be a blurred one.
             return self.elbow(&[(x, y), (x2, y2)], w, c);
         }
+        fitting::touch(self, around(&[(x, y), (x2, y2)], w));
         self.canvas.draw_line((x, y), (x2, y2), &stroke(c, w));
     }
     pub fn arc(&mut self, x: f32, y: f32, r: f32, from: f32, sweep: f32, w: f32, c: u32) {
+        fitting::touch(self, Rect::from_xywh(x - r, y - r, r * 2., r * 2.));
         self.canvas.draw_arc(
             Rect::from_xywh(x - r, y - r, r * 2., r * 2.),
             from,
@@ -189,6 +209,7 @@ impl Draw<'_> {
     }
     fn shape(&mut self, pts: &[(f32, f32)], p: Paint, closed: bool) {
         if let Some((point, rest)) = pts.split_first() {
+            fitting::touch(self, around(pts, p.stroke_width()));
             let mut path = PathBuilder::new();
             path.move_to(*point);
             for q in rest {
@@ -268,6 +289,7 @@ impl Draw<'_> {
         let mut p = fill(c);
         p.set_anti_alias(false);
         for (i, &(y, h)) in rows.iter().enumerate() {
+            fitting::touch(self, self.pixels(x, y, w, h, false));
             let from = Rect::from_xywh(0., i as f32, wide as f32, 1.);
             self.canvas.draw_image_rect_with_sampling_options(
                 &image,
@@ -282,8 +304,10 @@ impl Draw<'_> {
         self.canvas.save();
         let rect = Rect::new(self.px(x), self.py(y), self.px(x + w), self.py(y + h));
         self.canvas.clip_rect(rect, None, false);
+        fitting::clip(rect);
     }
     pub fn restore(&mut self) {
+        fitting::restore();
         self.canvas.restore();
     }
     fn font(&self, size: f32, bold: bool) -> Font {
@@ -293,19 +317,45 @@ impl Draw<'_> {
         font.set_subpixel(true).set_hinting(FontHinting::Slight);
         font
     }
-    pub fn measure(&self, label: &str, size: f32) -> f32 {
-        self.font(size, false).measure_str(label, None).0
+    pub fn measure(&self, label: impl Show, size: f32) -> f32 {
+        self.font(size, false).measure_str(label.show(), None).0
     }
-    pub fn measure_bold(&self, label: &str, size: f32) -> f32 {
-        self.font(size, true).measure_str(label, None).0
+    pub fn measure_bold(&self, label: impl Show, size: f32) -> f32 {
+        self.font(size, true).measure_str(label.show(), None).0
     }
     #[cfg_attr(test, track_caller)]
+    #[allow(clippy::too_many_arguments)]
     fn label(&self, x: f32, y: f32, size: f32, label: &str, color: u32, anchor: f32, bold: bool) {
-        let font = self.font(size, bold);
-        let x = if anchor == 0. {
-            x
+        // What has no room at all, see `told` in `workspace.rs`.
+        if size <= 0. {
+            return;
+        }
+        let line = fitting::Line {
+            x,
+            y,
+            size,
+            label: label.into(),
+            color,
+            anchor,
+            bold,
+            #[cfg(test)]
+            from: std::panic::Location::caller(),
+        };
+        // In another language it waits until it is known how much room it has.
+        if !fitting::put(self, &line) {
+            self.ink(&line);
+        }
+    }
+    /// The font of a text, where it begins and stands, and its letters in the
+    /// order of drawing.
+    fn place<'t>(&self, l: &'t fitting::Line) -> (Font, f32, f32, std::borrow::Cow<'t, str>) {
+        let font = self.font(l.size, l.bold);
+        // What is read from right to left is still drawn from the left.
+        let label = crate::lang::turn::line(&l.label);
+        let x = if l.anchor == 0. {
+            l.x
         } else {
-            x - anchor * font.measure_str(label, None).0
+            l.x - l.anchor * font.measure_str(&*label, None).0
         };
         // Centre capitals and digits on `y`, then sit them on a physical row.
         let cap = match font.metrics().1.cap_height {
@@ -313,35 +363,32 @@ impl Draw<'_> {
             _ => font.size() * 0.73,
         };
         let cap = (cap * self.sy).round();
-        let base = (y * self.sy - cap / 2. + SLOP).round() + cap;
+        let base = (l.y * self.sy - cap / 2. + SLOP).round() + cap;
+        (font, self.px(x), base / self.sy, label)
+    }
+    fn ink(&self, l: &fitting::Line) {
+        let (font, x, base, label) = self.place(l);
         #[cfg(test)]
-        audit::text(
-            self.canvas,
-            &font,
-            (self.px(x), base / self.sy),
-            label,
-            color,
-        );
+        audit::text(self.canvas, &font, (x, base), &label, l.color);
         #[cfg(test)]
-        marks::text(self.canvas, &font, (self.px(x), base / self.sy), label);
-        self.canvas
-            .draw_str(label, (self.px(x), base / self.sy), &font, &fill(color));
+        marks::text(self.canvas, &font, (x, base), &l.label, l.from);
+        self.canvas.draw_str(&*label, (x, base), &font, &fill(l.color));
     }
     #[cfg_attr(test, track_caller)]
-    pub fn text(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
-        self.label(x, y, size, t, c, 0., false)
+    pub fn text(&mut self, x: f32, y: f32, size: f32, t: impl Show, c: u32) {
+        self.label(x, y, size, &t.show(), c, 0., false)
     }
     #[cfg_attr(test, track_caller)]
-    pub fn center(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
-        self.label(x, y, size, t, c, 0.5, false)
+    pub fn center(&mut self, x: f32, y: f32, size: f32, t: impl Show, c: u32) {
+        self.label(x, y, size, &t.show(), c, 0.5, false)
     }
     #[cfg_attr(test, track_caller)]
-    pub fn right(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
-        self.label(x, y, size, t, c, 1., false)
+    pub fn right(&mut self, x: f32, y: f32, size: f32, t: impl Show, c: u32) {
+        self.label(x, y, size, &t.show(), c, 1., false)
     }
     #[cfg_attr(test, track_caller)]
-    pub fn bold(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
-        self.label(x, y, size, t, c, 0., true)
+    pub fn bold(&mut self, x: f32, y: f32, size: f32, t: impl Show, c: u32) {
+        self.label(x, y, size, &t.show(), c, 0., true)
     }
     /// Whether a line of text at this height is in view as a whole. Half a
     /// line at the edge of what scrolls is of no use.
@@ -351,8 +398,9 @@ impl Draw<'_> {
         seen.is_some_and(|r| y - half >= r.top && y + half <= r.bottom)
     }
     /// What comes next may lie over all that is drawn so far, as a list or a
-    /// question does. Only the tests ask.
+    /// question does.
     pub fn over(&mut self) {
+        fitting::settle(self);
         #[cfg(test)]
         marks::over();
     }
@@ -391,11 +439,11 @@ pub fn draft(
         sx,
         sy,
     };
-    let (wide, h) = (d.measure(text, 13.) + 10., at.height() + 6.);
+    let (wide, h) = (d.measure(own(text), 13.) + 10., at.height() + 6.);
     let x = d.px(at.left.min(w - wide - 4.).max(4.));
     let y = d.py(at.top - 3.);
     d.bezel(x, y, wide, h, 3., HOT, WELL);
-    d.text(x + 5., y + h / 2., 13., text, TEXT);
+    d.text(x + 5., y + h / 2., 13., own(text), TEXT);
     let (_, line) = d.unit();
     d.rect(x + 4., y + h - 4., wide - 8., line, 0., HOT);
     Some(caret)

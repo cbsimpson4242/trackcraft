@@ -35,7 +35,7 @@ const fn octaves(name: &'static str) -> Spec {
 }
 
 /// What a wave shaper in front of or behind a filter can bend the sound into.
-const SHAPES: &[&str] = &["Off", "Soft", "Tube", "Hard", "Diode", "Fold", "Sine fold"];
+const SHAPES: &[&str] = &["Off", "Soft", "Tube", "Hard", "Diode", crate::lang::twice::WAVE_FOLD, "Sine fold"];
 
 /// What moves a cutoff, the last of the first settings of both devices that
 /// have it.

@@ -28,21 +28,21 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 }
                 _ => "",
             };
-            format!("{hint}   •   {point}")
+            told!("{hint}   •   {point}", hint, point)
         }
         Part::Row(n) => {
             let all = v.studio.curves_list();
             let top = v.desk.board.as_ref().map_or(0, |b| b.top.get());
             let one = all.get(top * COLUMNS + n as usize);
             one.map_or(String::new(), |i| {
-                format!("{}, {}. Click uses it", i.about.name, i.about.category)
+                told!("{name}, {category}. Click uses it", name = i.called(), category = known(&i.about.category))
             })
         }
         Part::Do(k) => {
             let list = commands::registry().list.iter();
             let same = |c: &&commands::Command| matches!(c.run, commands::Run::Board(x) if x == k);
             match (k, list.clone().find(same)) {
-                (Do::Kind(k), _) => format!("Line to the next point: {}", Line::NAMES[k as usize]),
+                (Do::Kind(k), _) => told!("Line to the next point: {what}", what = Line::NAMES[k as usize]),
                 (_, Some(c)) => c.about.to_string(),
                 _ => String::new(),
             }
@@ -63,7 +63,8 @@ fn letter(v: &View<'_>, k: Do) -> String {
         String::new()
     }
 }
-fn press(d: &mut Draw<'_>, v: &View<'_>, k: Do, (x, y): (f32, f32), label: &str, lit: bool) -> f32 {
+fn press(d: &mut Draw<'_>, v: &View<'_>, k: Do, (x, y): (f32, f32), label: impl Show, lit: bool) -> f32 {
+    let label = &label.said();
     let a = Action::Curves(Part::Do(k));
     let key = letter(v, k);
     let lead = match key.is_empty() {
@@ -95,13 +96,13 @@ fn stepper(
         d.center(at + 11., y + 11., 12., label, TEXT);
         d.hit(a, at, y, 22., 23.);
     }
-    let text = fit(d, text, 11., w - 52.);
+    let text = fit(d, known(text), 11., w - 52.);
     d.center(x + w / 2., y + 11., 11., &text, MID);
     w + 6.
 }
 fn parts(n: usize) -> String {
     match n {
-        0 => "off".into(),
+        0 => say("off").into(),
         n => format!("1/{n}"),
     }
 }
@@ -321,7 +322,7 @@ fn list(d: &mut Draw<'_>, v: &View<'_>, b: &Board, (x, y, w, h): (f32, f32, f32,
         let inner = (cx + 6., cy + 5., cw - 12., PICTURE - 7.);
         picture(d, &i.facts.picture, inner, hue);
         let ink = if i.trouble.is_some() { DIM } else { TEXT };
-        let text = fit(d, &i.about.name, 10., cw - 10.);
+        let text = fit(d, i.called(), 10., cw - 10.);
         d.center(cx + cw / 2., cy + ch - 10., 10., &text, ink);
         put(d, part, cx, cy, wide - 1., CELL - 1.);
     }
@@ -369,8 +370,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         right -= 6.;
     }
     let count = curve.points.len();
-    let what = if limits.steps { "step" } else { "point" };
-    let note = format!("{count} {what}{}", if count == 1 { "" } else { "s" });
+    let note = lang::count(count, if limits.steps { "step" } else { "point" });
     let title = fit_bold(d, &b.title, 13., right - left - 100.);
     d.bold(left, y + 20., 13., &title, TEXT);
     let used = d.measure_bold(&title, 13.);
@@ -398,7 +398,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             Line::Curved => -point.bend,
             _ => point.bend,
         };
-        let text = format!("Bend {:+.0}%", early * 100.);
+        let text = told!("Bend {early:+.0}%", early = early * 100.);
         bx += stepper(
             d,
             v,
@@ -420,11 +420,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     ty += 28.;
     let mut bx = left;
     if !limits.even {
-        let text = format!("Time grid {}", parts(b.grid.across));
+        let text = told!("Time grid {parts}", parts = parts(b.grid.across));
         let pair = (Do::Time(-1), Do::Time(1));
         bx += stepper(d, v, pair, (bx, ty), 146., &text);
     }
-    let text = format!("Level grid {}", parts(b.grid.up));
+    let text = told!("Level grid {parts}", parts = parts(b.grid.up));
     let pair = (Do::Level(-1), Do::Level(1));
     bx += stepper(d, v, pair, (bx, ty), 146., &text) + 6.;
     bx += press(d, v, Do::Backward, (bx, ty), "Backwards", false);

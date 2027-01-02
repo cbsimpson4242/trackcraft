@@ -106,13 +106,13 @@ impl Place {
 pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
     fn walk(l: &session::Lane, way: Way, name: &str, out: &mut Vec<(Place, String)>) {
         for (place, title) in own(l) {
-            let title = format!("{name}{title}");
+            let title = format!("{}{}", known(name).show(), title.show());
             out.extend(place.put(way).map(|p| (p, title)));
             if place != Place::Container {
                 continue;
             }
             for c in l.rig.iter().flat_map(|r| &r.cells) {
-                let name = format!("{name}{} \u{203a} ", c.title());
+                let name = format!("{name}{} \u{203a} ", c.title().text());
                 walk(&c.lane, way.then(c.id), &name, out);
             }
         }
@@ -156,14 +156,14 @@ fn own(l: &session::Lane) -> Vec<(Place, String)> {
     let plays = l.rigged().is_none();
     if let Some(s) = &l.sequence {
         let name = match &s.patch {
-            Some(p) => p.kind.name().into(),
-            None => format!("{:?}", s.instrument),
+            Some(p) => say(p.kind.name()).into(),
+            None => lang::choice(&s.instrument),
         };
         if plays {
             out.push((Place::Instrument, name));
         }
         for (id, d) in auto::note_ids(l).into_iter().zip(s.fx.all()) {
-            out.push((Place::Notes(id), d.kind.name().into()));
+            out.push((Place::Notes(id), say(d.kind.name()).into()));
         }
     }
     for (i, p) in l.players.iter().enumerate() {
@@ -176,21 +176,21 @@ fn own(l: &session::Lane) -> Vec<(Place, String)> {
         out.push((Place::Plugin, p.name()));
     }
     if l.midi.output.is_some() {
-        out.push((Place::External, "External".into()));
+        out.push((Place::External, say("External").into()));
     }
     if !l.modular.nodes.is_empty() {
-        out.push((Place::Patch, "Patch".into()));
+        out.push((Place::Patch, say("Patch").into()));
     }
     for m in (0..l.sound.len()).filter_map(|i| l.sound.module(i)) {
         out.push((Place::Module(m.id), m.title()));
     }
     for (id, d) in auto::device_ids(l).into_iter().zip(&l.chain) {
-        out.push((Place::Insert(id), format!("{:?}", d.fx)));
+        out.push((Place::Insert(id), lang::choice(&d.fx)));
     }
     if !l.modulation.list.is_empty() {
-        out.push((Place::Modulators, "Modulators".into()));
+        out.push((Place::Modulators, say("Modulators").into()));
     }
-    out.push((Place::Project, "Project".into()));
+    out.push((Place::Project, say("Project").into()));
     out
 }
 /// Settings of a chain itself.
@@ -349,7 +349,7 @@ fn made(s: &Session, track: usize, place: Place) -> Vec<Page> {
         let same = |n: &&String| **n == names[i];
         if names.iter().filter(same).count() > 1 {
             let n = names[..i].iter().filter(same).count();
-            p.name = format!("{} {}", names[i], n + 1);
+            p.name = told!("{what} {number}", what = names[i], number = n + 1);
         }
     }
     out
@@ -431,7 +431,7 @@ fn declared(p: &audio::plugins::Plugin, place: Place) -> Vec<Page> {
         module: module_of(place),
         name: match x.section.is_empty() {
             true => x.name.clone(),
-            false => format!("{} {}", x.section, x.name),
+            false => told!("{section} {name}", section = x.section, name = x.name),
         },
         slots: x.params.map(slot),
         ..Page::default()

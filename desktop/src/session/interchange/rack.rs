@@ -503,7 +503,7 @@ pub fn known(kind: sound::Kind, settings: &[Setting]) -> sound::Module {
 }
 /// The plain value that an insert's knob had, for other programs to show.
 pub fn shown(s: &Session, owner: Owner, p: &Param) -> Option<(String, f32)> {
-    let info = automation::info(s, owner, p)?;
+    let info = crate::lang::plainly(|| automation::info(s, owner, p))?;
     let value = automation::read(s, owner, p)?;
     let name = match p {
         Param::Insert { knob, .. } if *knob != Knob::Amount => info.name,

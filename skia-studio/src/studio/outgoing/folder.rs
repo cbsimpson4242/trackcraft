@@ -13,7 +13,8 @@ use crate::{
     },
     session::{atomic_file, interchange::outgoing::Goods, stretch::Progress},
 };
-use anyhow::{ensure, Context, Result};
+use crate::lang::Context;
+use anyhow::Result;
 use std::{
     fs::{self, File},
     io::{BufWriter, Write},
@@ -110,7 +111,7 @@ impl Digest {
         self.word(u64::from_le_bytes(self.rest));
         self.word(self.count);
         self.word(0);
-        format!("{:016x}{:016x}", self.lanes[0], self.lanes[1])
+        format!("{what:016x}{with:016x}", what = self.lanes[0], with = self.lanes[1])
     }
 }
 /// Hands bytes on and takes their digest.
@@ -174,7 +175,7 @@ impl Folder {
             }
         }
         let (dir, e) = why.context("There is no folder for dragged-out files")?;
-        Err(e).with_context(|| format!("Cannot write to {}", dir.display()))
+        Err(e).with_context(|| told!("Cannot write to {dir}", dir = dir.display()))
     }
     #[cfg(test)]
     pub fn path(&self) -> &Path {
@@ -253,7 +254,7 @@ impl Folder {
             );
             let name = match numbered || take == 1 {
                 true => format!("{}.{ending}", called.name(take)),
-                false => format!("{} {take}.{ending}", called.name(1)),
+                false => told!("{called} {take}.{ending}", called = called.name(1), take, ending),
             };
             let path = self.dir.join(&name);
             match part.persist_noclobber(&path) {

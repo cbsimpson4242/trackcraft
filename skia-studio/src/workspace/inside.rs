@@ -74,7 +74,7 @@ pub(super) fn popup(
     let help = "Tab: next group   •   Ctrl+Space: hear   •   Enter: bring in   •   Esc: back";
     let hw = d.measure(help, 10.);
     d.right(left + width, fy + 18., 10., help, MID);
-    let status = fit(d, v.status, 11., width - hw - 20.);
+    let status = fit(d, own(v.status), 11., width - hw - 20.);
     d.text(left, fy + 18., 11., &status, TEXT);
 }
 fn search(d: &mut Draw<'_>, i: &Inside, (x, y, w, h): (f32, f32, f32, f32), keys: bool) {
@@ -97,8 +97,8 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, i: &Inside, (x, y, w): (f32, f32, f32))
                 count(g.tracks, "track"),
                 length(g.frames),
                 match g.moves {
-                    true => format!("from {bpm} BPM"),
-                    false => format!("{bpm} BPM"),
+                    true => told!("from {bpm} BPM", bpm),
+                    false => told!("{bpm} BPM", bpm),
                 },
             ];
             if !g.comment.is_empty() {
@@ -106,11 +106,11 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, i: &Inside, (x, y, w): (f32, f32, f32))
             }
             (all.join("  •  "), MID)
         }
-        _ => ("One moment, it is being read".to_string(), MID),
+        _ => (say("One moment, it is being read").to_string(), MID),
     };
     let text = match i.marked.len() {
         0 => text,
-        n => format!("{n} marked"),
+        n => told!("{n} marked", n),
     };
     let text = fit(d, &text, 11., w - 2.);
     d.text(x + 1., y + 38., 11., &text, ink);
@@ -153,7 +153,7 @@ fn list(
         let Some(e) = i.entry_at(i.top + n) else {
             if let Some(Row::Head(name, count)) = i.rows.get(i.top + n) {
                 d.bold(x + 2., ry + 21., 11., name, TEXT);
-                d.right(x + room - 6., ry + 21., 10., &count.to_string(), MID);
+                d.right(x + room - 6., ry + 21., 10., count.to_string(), MID);
                 d.rect(x, ry + ROW - 5., room, 1., 0., RULE);
             }
             continue;
@@ -195,11 +195,11 @@ fn list(
         let tx = left + 15.;
         let name = fit(d, &e.name, 12., x + room - tx - 8.);
         d.text(tx, ry + 11., 12., &name, TEXT);
-        let mut about = vec![sort_name(e).to_string()];
+        let mut about = vec![say(sort_name(e)).to_string()];
         if !e.about.is_empty() {
             about.push(e.about.clone());
         }
-        let about = fit(d, &about.join("  •  "), 10., x + room - tx - 8.);
+        let about = fit(d, about.join("  •  "), 10., x + room - tx - 8.);
         d.text(tx, ry + 25., 10., &about, MID);
     }
     if all == 0 {
@@ -217,8 +217,8 @@ fn list(
 }
 fn size(bytes: u64) -> String {
     match bytes >> 20 {
-        0 => "Less than 1 MB of audio".into(),
-        n => format!("{n} MB of audio"),
+        0 => say("Less than 1 MB of audio").into(),
+        n => told!("{n} MB of audio", n),
     }
 }
 /// What comes along with the chosen one, and what can be done with it.
@@ -228,7 +228,7 @@ fn chosen(d: &mut Draw<'_>, v: &View<'_>, i: &Inside, (x, y, w, h): (f32, f32, f
     };
     let name = fit_bold(d, &e.name, 12., w - 4.);
     d.bold(x, y + 7., 12., &name, TEXT);
-    let mut all = vec![sort_name(e).to_string()];
+    let mut all = vec![say(sort_name(e)).to_string()];
     if e.len > 0 {
         all.push(length(e.len));
     }
@@ -238,7 +238,7 @@ fn chosen(d: &mut Draw<'_>, v: &View<'_>, i: &Inside, (x, y, w, h): (f32, f32, f
     if e.plugins > 0 {
         all.push(count(e.plugins, "plug-in"));
     }
-    let text = fit(d, &all.join("  •  "), 10., w - 4.);
+    let text = fit(d, all.join("  •  "), 10., w - 4.);
     d.text(x, y + 25., 10., &text, MID);
     let hearing = v.studio.hearing().is_some();
     let use_ = match (i.loading(), i.marked.len()) {
@@ -269,7 +269,7 @@ pub(super) fn carried(d: &mut Draw<'_>, i: &Inside) {
         d.rect(h.x, h.y, 2., h.h, 0., RED);
         d.rect(h.x + h.w - 2., h.y, 2., h.h, 0., RED);
     }
-    let name = fit(d, name, 11., 200.);
+    let name = fit(d, own(name), 11., 200.);
     let nw = d.measure(&name, 11.) + 20.;
     let (x, y) = (d.px(at.0 + 12.), d.py(at.1 + 10.));
     d.bezel(x, y, nw, 22., 4., EDGE, RAISED);

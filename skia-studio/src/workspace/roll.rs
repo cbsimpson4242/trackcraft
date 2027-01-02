@@ -611,14 +611,14 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
     d.text(14., a.y + 8., 10., lane.name(), TEXT);
     let (low, high) = roll.feel_range();
     let brief = |v: i16| match lane {
-        Lane::Pitch => format!("{:+}", v / 100),
+        Lane::Pitch => told!("{number:+}", number = v / 100),
         Lane::Pan if v < 0 => "L".into(),
         Lane::Pan => "R".into(),
-        _ => format!("{}%", v / 10),
+        _ => told!("{number}%", number = v / 10),
     };
     if a.h >= 56. {
-        d.right(a.x - 4., a.y + 22., 9., &brief(high), MID);
-        d.right(a.x - 4., a.y + a.h - 6., 9., &brief(low), MID);
+        d.right(a.x - 4., a.y + 22., 9., brief(high), MID);
+        d.right(a.x - 4., a.y + a.h - 6., 9., brief(low), MID);
     }
     d.clip(a.x, a.y, a.w, a.h);
     d.rect(a.x, a.y, a.w, a.h, 0., VOID);
@@ -836,7 +836,7 @@ fn note(
     }
     if h >= 11. && w >= 34. {
         if marked {
-            let full = format!("{name}  {}", n.ops.summary());
+            let full = told!("{name}  {summary}", name, summary = n.ops.summary());
             if d.measure(&full, 9.) <= room {
                 name = full;
             }
@@ -855,7 +855,7 @@ fn velocities(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
     }
     let value = roll.focus().filter(|_| roll.holding());
     if let Some(n) = value {
-        d.text(14., a.y + 22., 11., &n.velocity.to_string(), TEXT);
+        d.text(14., a.y + 22., 11., n.velocity.to_string(), TEXT);
     }
     d.clip(a.x, a.y, a.w, a.h);
     d.rect(a.x, a.y, a.w, a.h, 0., VOID);
@@ -1161,11 +1161,11 @@ fn pane(
     }
     at -= again::keys(d, v, at, y + 3., 18.);
     let (title, linked) = match &sheet {
-        Title::All => ("All clips".to_string(), false),
-        Title::Layers(n) => (format!("{n} clips"), false),
-        Title::New => ("No clip".to_string(), false),
+        Title::All => (say("All clips").to_string(), false),
+        Title::Layers(n) => (told!("{n} clips", n), false),
+        Title::New => (say("No clip").to_string(), false),
         Title::Clip(name, linked) => match name.is_empty() {
-            true => ("Clip".to_string(), *linked),
+            true => (say("Clip").to_string(), *linked),
             false => (name.clone(), *linked),
         },
     };
@@ -1177,17 +1177,17 @@ fn pane(
     d.bold(from, y + 12., 12., &title, TEXT);
     let long = if roll.meters != Default::default() {
         // Its length is in whole notes, whatever its bars are.
-        format!("{} quarters", roll.ticks() / PPQ)
+        told!("{ticks} quarters", ticks = roll.ticks() / PPQ)
     } else if bars == 1 {
-        "1 bar".into()
+        say("1 bar").into()
     } else {
-        format!("{bars} bars")
+        told!("{bars} bars", bars)
     };
 
     let mut lines: Vec<(&str, String)> = vec![("Content", long)];
     let count = roll.count();
     let total = roll.notes().len();
-    lines.push(("Selected", format!("{count} of {total}")));
+    lines.push(("Selected", told!("{count} of {total}", count, total)));
     if let Some(i) = roll.first() {
         let n = roll.shown(i);
         lines.push(("Key", notetools::named(roll, &n)));
@@ -1207,41 +1207,41 @@ fn pane(
         let loud = if low == high {
             low.to_string()
         } else {
-            format!("{low} to {high}")
+            told!("{low} to {high}", low, high)
         };
         lines.push(("Velocity", loud));
     } else {
         let (tick, key) = roll.cursor;
         let name = roll.row_name(key, tick);
-        lines.push(("Cursor", format!("{name} {}", roll.meters.place(tick))));
+        lines.push(("Cursor", told!("{name} {place}", name, place = roll.meters.place(tick))));
         if let Some(chord) = roll.chord_name(v.playing) {
             lines.push(("Chord", chord));
         }
         if let Some(k) = roll.tools.here {
-            lines.push(("Key", k.label()));
+            lines.push((crate::lang::twice::arm::TONALITY, k.told()));
         }
         lines.push((
             "Plays",
             match kind {
                 _ if collected(t).is_some() => collected(t).unwrap_or_default().into(),
-                Instrument::Synth | Instrument::Patch => format!("{:?} synth", t.lane.voice),
-                Instrument::Drums => "Drum kit".into(),
-                Instrument::Sampler => "Sampler".into(),
+                Instrument::Synth | Instrument::Patch => told!("{voice} synth", voice = lang::choice(&t.lane.voice)),
+                Instrument::Drums => say("Drum kit").into(),
+                Instrument::Sampler => say("Sampler").into(),
             },
         ));
         if let Some(root) = root {
             lines.push(("Root key", key_name(root)));
         }
-        lines.push(("Swing", format!("{} %", t.lane.swing)));
+        lines.push(("Swing", told!("{swing} %", swing = t.lane.swing)));
         if let Some(g) = &roll.groove {
             // Where it stands at the playhead, if it moves.
             let (_, share) = g.pair(roll.playhead.unwrap_or(0.).max(0.));
-            lines.push(("Groove", format!("{:.0} %", share * 100.)));
+            lines.push(("Groove", told!("{share:.0} %", share = share * 100.)));
         }
         if let Some(s) = t.lane.sequence.as_ref().filter(|s| s.fx.active()) {
             let on = s.fx.0.iter().filter(|d| d.on);
             let names: Vec<_> = on.map(|d| d.title()).collect();
-            lines.push(("Effects", names.join(", ")));
+            lines.push(("Effects", names.iter().map(|n| n.text()).collect::<Vec<_>>().join(", ")));
         }
     }
     // Controls always stay. A short panel drops the last details.
@@ -1265,7 +1265,8 @@ fn pane(
     }
     let half = (w - gap) / 2.;
     let right = x + half + gap;
-    let mut control = |k: Key, x: f32, row: f32, label: &str, on: bool| {
+    use lang::Name::{Own, Word};
+    let mut control = |k: Key, x: f32, row: f32, label: lang::Name<'_>, on: bool| {
         let (a, y) = (Action::Roll(Part::Do(k)), foot + row * (kh + gap));
         key(d, x, y, half, kh, on, LIT, heat(v, a));
         let label = fit(d, label, 11., half - 8.);
@@ -1274,45 +1275,45 @@ fn pane(
         d.hit(a, x, y, half, kh);
     };
     let tool = if roll.select { "Select" } else { "Draw" };
-    control(Key::Tool, x, 0., &format!("Tool {tool}"), roll.select);
+    control(Key::Tool, x, 0., Own(&told!("Tool {tool}", tool)), roll.select);
     let step = crate::session::ranges::Step::Beats(roll.grid as f64 / PPQ as f64);
     let grid = match roll.grid {
-        BAR => "Bar".into(),
+        BAR => say("Bar").into(),
         _ => crate::studio::tools::grid::step_name(step),
     };
-    let label = format!("{grid} {}", if roll.snap { "snap" } else { "free" });
-    control(Key::Grid(1), right, 0., &label, false);
-    control(Key::Quantize(true, false), x, 1., "Quantize", false);
+    let label = told!("{grid} {what}", grid, what = if roll.snap { "snap" } else { "free" });
+    control(Key::Grid(1), right, 0., Own(&label), false);
+    control(Key::Quantize(true, false), x, 1., Word("Quantize"), false);
     let label = if roll.audition {
         "Preview on"
     } else {
         "Preview off"
     };
-    control(Key::Audition, right, 1., label, roll.audition);
+    control(Key::Audition, right, 1., Word(label), roll.audition);
     let marked = roll
         .first()
         .is_some_and(|i| !roll.shown(i).ops.is_default());
-    control(Key::Operators, x, 2., "Operators", marked);
+    control(Key::Operators, x, 2., Word("Operators"), marked);
     let effects = t.lane.sequence.as_ref().is_some_and(|s| s.fx.active());
-    control(Key::Effects, right, 2., "Effects", effects);
+    control(Key::Effects, right, 2., Word("Effects"), effects);
     let help = Action::Roll(Part::Do(Key::Help));
-    let label = format!("Keys  {}", key_of(v, help));
-    control(Key::Help, x, 3., label.trim_end(), false);
+    let label = told!("Keys  {key_of}", key_of = key_of(v, help));
+    control(Key::Help, x, 3., Own(label.trim_end()), false);
     // The page of note tools, across both columns.
     let tools = Action::Roll(Part::Do(Key::Desk(Act::Open, 1)));
     let on = notetools::state(roll);
     let ty = foot + 4. * (kh + gap);
     let lit = mix(TINT, RED, 0.17);
     key(d, x, ty, w, kh, on.is_some(), lit, heat(v, tools));
-    let label = format!("{}  {}", on.unwrap_or("Note tools"), key_of(v, tools));
-    let label = fit(d, label.trim_end(), 11., w - 8.);
+    let label = told!("{name}  {key_of}", name = on.unwrap_or("Note tools"), key_of = key_of(v, tools));
+    let label = fit(d, own(label.trim_end()), 11., w - 8.);
     let ink = if on.is_some() { HOT } else { TEXT };
     d.center(x + w / 2., ty + kh / 2., 11., &label, ink);
     d.hit(tools, x, ty, w, kh);
     let (a, y) = (Action::Tab(Tab::Tools(MIDI)), foot + 3. * (kh + gap));
     key(d, right, y, half, kh, false, 0, heat(v, a));
-    let label = format!("MIDI  {}", key_of(v, a));
-    let label = fit(d, label.trim_end(), 11., half - 8.);
+    let label = told!("MIDI  {key_of}", key_of = key_of(v, a));
+    let label = fit(d, own(label.trim_end()), 11., half - 8.);
     d.center(right + half / 2., y + kh / 2., 11., &label, TEXT);
     d.hit(a, right, y, half, kh);
 }
@@ -1332,19 +1333,20 @@ pub(super) type Line = (&'static [&'static str], &'static str);
 pub(super) fn key_list(
     d: &mut Draw<'_>,
     v: &View<'_>,
-    title: &str,
+    title: impl Show,
     all: &[Line],
     (close, ids): (Action, [&str; 2]),
     (x, w, y, h): (f32, f32, f32, f32),
 ) {
+    let title = &title.said();
     let columns = if w >= 1150. { 4 } else { 3 };
     let count = all.len().div_ceil(columns);
     d.bezel(x + 12., y + 6., w - 24., h - 12., 5., EDGE, PANEL);
     d.bold(x + 24., y + 18., 11., title, TEXT);
     let map = &v.desk.map;
     let leave = match map.labels(&ids) {
-        k if k.is_empty() => "Click to close".into(),
-        k => format!("{} closes this list", k.replace(", ", " or ")),
+        k if k.is_empty() => say("Click to close").into(),
+        k => told!("{replace} closes this list", replace = k.replace(", ", " or ")),
     };
     d.right(x + w - 24., y + 18., 11., &leave, MID);
     let row = ((h - 40.) / count as f32).min(22.);
@@ -1364,8 +1366,8 @@ pub(super) fn key_list(
                 continue;
             }
             let (keys, ink) = match keys.as_str() {
-                "" => ("No key".into(), FAINT),
-                k => (fit(d, k, size, lead - 8.), TEXT),
+                "" => (say("No key").into(), FAINT),
+                k => (fit(d, own(k), size, lead - 8.), TEXT),
             };
             d.text(x, cy, size, &keys, ink);
             let label = fit(d, label, size, cw - lead - 10.);
@@ -1380,20 +1382,21 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let roll = v.roll;
     let name = |key: u8, tick: u32| match current(v).and_then(|(_, t)| hit_name(t, key)) {
         _ if key >= LANES => roll.row_name(key, tick),
-        Some(n) => format!("{} {n}", note_name(key, roll.key_at(tick))),
+        Some(n) => told!("{note_name} {n}", note_name = note_name(key, roll.key_at(tick)), n),
         None => note_name(key, roll.key_at(tick)),
     };
     let tell = |n: Note| {
         let ops = match n.ops.summary() {
             s if s.is_empty() => s,
-            s => format!(", {s}"),
+            s => told!(", {s}", s),
         };
-        format!(
-            "{} at {}, length {}, velocity {}{ops}",
-            name(n.key, n.tick),
-            roll.meters.place(n.tick),
-            length(n.len),
-            n.velocity
+        told!(
+            "{what} at {place}, length {length}, velocity {velocity}{ops}",
+            what = name(n.key, n.tick),
+            place = roll.meters.place(n.tick),
+            length = length(n.len),
+            velocity = n.velocity,
+            ops
         )
     };
     match part {
@@ -1404,48 +1407,49 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::Grid | Part::Keyboard | Part::Velocity | Part::Release if roll.holding() => {
             match roll.focus() {
                 Some(n) => tell(n),
-                None => format!("{} selected", plural(roll.count())),
+                None => told!("{plural} selected", plural = plural(roll.count())),
             }
         }
         Part::Grid => match (roll.focus(), roll.point) {
-            (Some(n), _) => format!("{}: drag, or right-click to delete", tell(n)),
+            (Some(n), _) => told!("{tell}: drag, or right-click to delete", tell = tell(n)),
             (_, Some((tick, key))) => {
                 let verb = if roll.select { "select" } else { "draw" };
-                format!(
-                    "{} at {}: drag to {verb}",
-                    name(key, tick),
-                    roll.meters.place(tick)
+                told!(
+                    "{what} at {place}: drag to {verb}",
+                    what = name(key, tick),
+                    place = roll.meters.place(tick),
+                    verb
                 )
             }
             _ => String::new(),
         },
-        Part::Velocity => "Drag a bar, or drag across bars for a ramp".into(),
-        Part::Release => "How fast keys come up. Drag a bar, or drag across bars".into(),
-        Part::Panel => "Note tools".into(),
-        Part::Tools(_) => "Show this page of tools".into(),
-        Part::RowMute(key) => format!("Mute {}, or bring it back", name(key, 0)),
+        Part::Velocity => say("Drag a bar, or drag across bars for a ramp").into(),
+        Part::Release => say("How fast keys come up. Drag a bar, or drag across bars").into(),
+        Part::Panel => say("Note tools").into(),
+        Part::Tools(_) => say("Show this page of tools").into(),
+        Part::RowMute(key) => told!("Mute {what}, or bring it back", what = name(key, 0)),
         Part::Feel => match roll.feel_says().filter(|_| roll.holding()) {
             Some(says) => says,
             None => {
-                "Draw a curve, drag points, Ctrl+drag to choose several, right-click removes".into()
+                say("Draw a curve, drag points, Ctrl+drag to choose several, right-click removes").into()
             }
         },
         Part::Keys => match roll.point {
-            Some((tick, key)) => format!("Hear {}", name(key, tick)),
-            None => "Hear this key".into(),
+            Some((tick, key)) => told!("Hear {what}", what = name(key, tick)),
+            None => say("Hear this key").into(),
         },
-        Part::Ruler if roll.layered() => "Selected clips. Each note stays in its own".into(),
+        Part::Ruler if roll.layered() => say("Selected clips. Each note stays in its own").into(),
         Part::Ruler if !roll.parts.is_empty() => {
-            "All clips of the track. Edits go to the clip under each note".into()
+            say("All clips of the track. Edits go to the clip under each note").into()
         }
         Part::Ruler if roll.turn.is_some() => {
-            "The bracket repeats. Click or drag to move the playhead".into()
+            say("The bracket repeats. Click or drag to move the playhead").into()
         }
-        Part::Ruler => "Click or drag to move the playhead".into(),
-        Part::TimeBar => "Drag to scroll through time".into(),
-        Part::PitchBar => "Drag to scroll through keys".into(),
+        Part::Ruler => say("Click or drag to move the playhead").into(),
+        Part::TimeBar => say("Drag to scroll through time").into(),
+        Part::PitchBar => say("Drag to scroll through keys").into(),
         Part::Keyboard => String::new(),
-        Part::Do(k) => match k {
+        Part::Do(k) => lang::say(match k {
             Key::Tool => "Switch between drawing and selecting",
             Key::Grid(_) => "Finer grid, right-click for coarser",
             Key::Quantize(..) => "Move selected starts to the grid, or all of them",
@@ -1456,7 +1460,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Key::Feel(_) => "Next expression lane, right-click for the one before",
             Key::Desk(act, way) => return notetools::describe(roll, act, way),
             _ => "Use this control",
-        }
+        })
         .into(),
     }
 }

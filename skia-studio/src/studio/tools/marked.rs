@@ -56,7 +56,7 @@ impl Studio {
     }
     fn marked_time(&self) -> Result<Marked> {
         if let Some(why) = self.marked_refusal() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let range = self.arrange.range.context("Mark some time first")?;
         Ok((range, self.arrange.lanes.clone()))
@@ -76,7 +76,7 @@ impl Studio {
     }
     pub(in crate::studio) fn marked_repeat(&mut self, text: &str) -> Result<()> {
         let times: u32 = text.trim().parse().ok().context("Type a whole number")?;
-        let label = format!("Repeat time {}", count(times as usize, "time"));
+        let label = told!("Repeat time {count}", count = count(times as usize, "time"));
         if self.lanes_only() {
             return self.marked_again(&label, times);
         }
@@ -88,15 +88,15 @@ impl Studio {
         })?;
         self.arrange.on = On::Time;
         self.arrange.range = Some((a, b));
-        self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.status = said!("{label}   •   Ctrl+Z to undo", label);
         Ok(())
     }
     /// The same where only lanes are marked.
     fn marked_again(&mut self, label: &str, times: u32) -> Result<()> {
         ensure!(
             (1..=MOST_ROUNDS).contains(&times),
-            "Repeat it from once to {MOST_ROUNDS} times"
-        );
+            "Repeat it from once to {MOST_ROUNDS} times",
+            MOST_ROUNDS);
         let mark = self.arrange.strands.mark;
         let (a, b) = mark.context("Mark some time first")?;
         let room = MAX_FRAMES.saturating_sub(self.now.session.end().max(b));
@@ -131,7 +131,7 @@ impl Studio {
                 }))
             }),
             doing: "Reversing",
-            done: "Marked time runs backwards   •   Ctrl+Z to undo".into(),
+            done: say("Marked time runs backwards   •   Ctrl+Z to undo").into(),
             shown: None,
             tempo: None,
         })

@@ -37,5 +37,5 @@ pub(super) fn describe(v: &View<'_>) -> String {
         return String::new();
     };
     let held = if mark.locked { "locked" } else { "not locked" };
-    format!("{}, {held}. Click for the Sync page", mark.words)
+    told!("{words}, {held}. Click for the Sync page", words = mark.words, held)
 }

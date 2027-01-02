@@ -3,6 +3,7 @@
 //! the program as plain data. The program makes one of these whenever something
 //! that is spoken has changed, and only while somebody listens. The thread that
 //! talks to the bus compares it with the last one and tells the difference.
+use crate::lang::say;
 use std::collections::HashMap;
 
 /// What a thing is. The numbers are those of the protocol.
@@ -161,12 +162,13 @@ impl Act {
             Self::Down => "decrement",
         }
     }
-    pub fn about(self) -> &'static str {
-        match self {
-            Self::Press => "Does what a click does",
-            Self::Up => "One step up",
-            Self::Down => "One step down",
-        }
+    pub fn about(self) -> String {
+        let text = match self {
+            Self::Press => say("Does what a click does"),
+            Self::Up => say("One step up"),
+            Self::Down => say("One step down"),
+        };
+        text.into()
     }
 }
 
@@ -213,11 +215,11 @@ pub struct Node {
     pub total: usize,
 }
 impl Node {
-    pub fn new(id: Id, role: Role, name: impl Into<String>) -> Self {
+    pub fn new(id: Id, role: Role, name: impl Into<crate::lang::Said>) -> Self {
         Self {
             id,
             role,
-            name: name.into(),
+            name: name.into().into(),
             about: String::new(),
             value: String::new(),
             state: State::shown(),
@@ -243,13 +245,16 @@ impl Node {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tree {
+    /// The code of the language that everything in it is in.
+    pub speaks: String,
     /// Parents before their children. The first is the application.
     pub nodes: Vec<Node>,
     at: HashMap<Id, usize>,
 }
 impl Tree {
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<crate::lang::Said>) -> Self {
         Self {
+            speaks: crate::lang::now().map_or("en", |t| &t.code).into(),
             nodes: vec![Node::new(ROOT, Role::Application, name)],
             at: HashMap::from([(ROOT, 0)]),
         }

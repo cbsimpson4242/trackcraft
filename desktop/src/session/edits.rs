@@ -45,8 +45,8 @@ impl Track {
         let last = b.min((start + t.media.frames).saturating_sub(compensation));
         ensure!(
             first < last,
-            "No audio inside punch range. Full take at {}",
-            path.display()
+            "No audio inside punch range. Full take at {path}",
+            path = path.display()
         );
         t.lane.clips[0] = Clip {
             start: first,
@@ -367,7 +367,7 @@ impl Session {
                 }
             }
             part.resize(part.len() + 2 * SEAM as usize, 0.);
-            let name = format!("Slice {}", i + 1);
+            let name = told!("Slice {number}", number = i + 1);
             if patch.kind == Kind::Drums {
                 for (k, value) in [(0, instruments::SAMPLE as f32), (2, 10_000.), (4, 0.)] {
                     patch.put(instruments::pad_place(i, k), value);
@@ -471,7 +471,7 @@ impl Session {
             ops: Default::default(),
         });
         seq.play_with(patch);
-        let name = format!("Waves {}", t.lane.name).chars().take(80).collect();
+        let name = told!("Waves {name}", name = t.lane.name).chars().take(80).collect();
         let mut out = instrument_track(name, seq, 0, vec![])?;
         let new = &mut out.lane.clips[0];
         new.start = c.start;
@@ -519,8 +519,8 @@ impl Session {
         let count = edges.len() - 1;
         ensure!(
             count <= 128,
-            "{count} slices, but a kit has 128 pads. Lower the sensitivity or cut on a wider grid"
-        );
+            "{count} slices, but a kit has 128 pads. Lower the sensitivity or cut on a wider grid",
+            count);
         let mut source = vec![0f32; c.len as usize * 2];
         let mut scratch = source.clone();
         let heard = self.spelled(t);
@@ -550,7 +550,7 @@ impl Session {
         }
         seq.tidy();
         Ok(Slices {
-            name: format!("Slices {}", t.lane.name).chars().take(80).collect(),
+            name: told!("Slices {name}", name = t.lane.name).chars().take(80).collect(),
             edges: edges.iter().map(|at| at - c.start).collect(),
             len: c.len,
             root,
@@ -639,7 +639,7 @@ impl Session {
         let plays = |c: &Clip, e: &Clip| e.start < c.offset + c.len && c.offset < e.end();
         let carries = |c: &Clip| c.carrying().iter().any(|e| !e.carry().is_empty() && plays(c, e));
         let mut inside = heard.iter().flat_map(|h| &h.0);
-        ensure!(!inside.any(carries), "{}", carried::STUCK);
+        ensure!(!inside.any(carries), "{what}", what = carried::STUCK);
         // One clip goes one way through the channel.
         let mut past = heard.iter().flat_map(|h| &h.0).map(|c| c.past);
         let first = past.next().unwrap_or_default();

@@ -25,7 +25,7 @@ pub mod article;
 #[path = "help/book.rs"]
 pub mod book;
 #[path = "help/export.rs"]
-mod export;
+pub(super) mod export;
 #[path = "help/focus.rs"]
 mod focus;
 #[path = "help/hints.rs"]
@@ -305,10 +305,12 @@ pub struct Guide {
     /// A control that was asked for. It stands out until the next input.
     pub mark: Option<Action>,
     /// Folder with other languages, and what was found there.
-    folder: Option<PathBuf>,
+    pub(super) folder: Option<PathBuf>,
     pub languages: Vec<String>,
+    /// How complete the one in use is.
+    pub(super) cover: languages::Cover,
     /// Counts every change of the language.
-    turn: u64,
+    pub(super) turn: u64,
     /// Where the edge of the panel was taken, and its width then.
     grab: Option<(f32, u16)>,
 }
@@ -353,7 +355,7 @@ impl Studio {
         let same = known.is_some_and(|p| p.seen == place);
         if had && (same || self.desk.help.keyed) {
             self.desk.help.panel = None;
-            self.status = "Help closed".into();
+            self.status = say("Help closed").into();
             return Ok(());
         }
         let right = self.help_side(true);
@@ -373,7 +375,7 @@ impl Studio {
         self.desk.explain = false;
         self.desk.help.hint.rest();
         self.help_refresh();
-        self.status = "Tab goes through the links, Enter follows one, Esc closes".into();
+        self.status = say("Tab goes through the links, Enter follows one, Esc closes").into();
         Ok(())
     }
     /// The side with room, away from the control that is asked about.
@@ -433,7 +435,7 @@ impl Studio {
         match k {
             Key::Close => {
                 g.panel = None;
-                self.status = "Help closed".into();
+                self.status = say("Help closed").into();
             }
             Key::Pin => {
                 p.pinned = !p.pinned;
@@ -450,16 +452,16 @@ impl Studio {
                 p.right = right;
                 let side = if right { Side::Right } else { Side::Left };
                 self.prefer(|s| s.help_side = side);
-                self.status = "The settings page says where help goes".into();
+                self.status = say("The settings page says where help goes").into();
             }
             Key::Wider(d) => {
                 let (low, high) = (*WIDTHS.start() as i32, *WIDTHS.end() as i32);
                 let next = (width + d * 20).clamp(low, high) as u16;
                 self.prefer(|s| s.help_width = next);
             }
-            Key::Follow => self.status = "Choose a link with Tab first".into(),
-            Key::Back => self.status = "This was the first topic".into(),
-            Key::Forward => self.status = "This was the last topic".into(),
+            Key::Follow => self.status = say("Choose a link with Tab first").into(),
+            Key::Back => self.status = say("This was the first topic").into(),
+            Key::Forward => self.status = say("This was the last topic").into(),
             _ => {}
         }
         Ok(())
@@ -576,7 +578,7 @@ impl Studio {
         self.help_refresh();
     }
     /// Put together what is on show, if its texts or keys have changed.
-    fn help_refresh(&mut self) {
+    pub(super) fn help_refresh(&mut self) {
         let (g, map) = (&mut self.desk.help, &self.desk.map);
         if g.panel.is_none() && g.manual.is_none() {
             return;
@@ -610,62 +612,16 @@ impl Studio {
         g.live = true;
         g.first = first;
         g.folder = folder.map(|f| f.join("languages"));
-        self.help_language();
+        if first {
+            // Whoever had settings before stays with English until told.
+            self.prefs.set.language = languages::SYSTEM.into();
+        }
+        self.language_settle();
     }
     /// The window is about to open. The first time, the tour is offered.
     pub fn help_welcome(&mut self) {
         if self.desk.help.first && !self.prefs.set.toured && !self.overlay() {
             self.desk.help.tour = Some(tour::Tour::offer());
-        }
-    }
-    /// Look for languages, and read the one that is chosen.
-    pub(super) fn help_language(&mut self) {
-        let g = &mut self.desk.help;
-        g.languages = g
-            .folder
-            .as_deref()
-            .map(export::languages)
-            .unwrap_or_default();
-        let name = &self.prefs.set.language;
-        g.texts.own = None;
-        g.turn += 1;
-        if name.is_empty() {
-            return;
-        }
-        let read = match (&g.folder, g.languages.contains(name)) {
-            (Some(f), true) => export::read(&f.join(name)),
-            _ => Err(anyhow::anyhow!("it is not in the folder languages")),
-        };
-        match read {
-            Ok(book) => {
-                if let Some(first) = book.bad.first() {
-                    self.status = format!("{} lines of the help not read: {first}", book.bad.len());
-                }
-                self.desk.help.texts.own = Some(book);
-            }
-            Err(e) => self.status = format!("Help in {name} not read, {e:#}"),
-        }
-    }
-    pub(super) fn language_step(&mut self, d: i32) -> Result<()> {
-        self.help_language();
-        let mut all = vec![String::new()];
-        all.extend(self.desk.help.languages.iter().cloned());
-        let at = all.iter().position(|l| *l == self.prefs.set.language);
-        let next = (at.unwrap_or(0) as i32 + d).rem_euclid(all.len() as i32) as usize;
-        let next = all.swap_remove(next);
-        self.prefer(|s| s.language = next);
-        self.help_language();
-        self.status = match self.desk.help.languages.is_empty() {
-            true => "Other languages go into the folder languages beside the settings".into(),
-            false => format!("Help in {}", self.language_name()),
-        };
-        self.help_refresh();
-        Ok(())
-    }
-    pub(super) fn language_name(&self) -> &str {
-        match self.prefs.set.language.as_str() {
-            "" => "English",
-            name => name,
         }
     }
 }

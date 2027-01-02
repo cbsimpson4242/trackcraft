@@ -6,6 +6,7 @@ use super::{
     palette::{caps, field, thumb, wrap},
     *,
 };
+use crate::paint::fitting;
 use crate::studio::{
     commands::registry,
     help::{
@@ -86,7 +87,8 @@ struct Flow<'a, 'b> {
     link: usize,
 }
 impl Flow<'_, '_> {
-    fn measure(&self, text: &str, style: Style) -> f32 {
+    fn measure(&self, text: impl Show, style: Style) -> f32 {
+        let text = &text.said();
         match style {
             Style::Bold | Style::Head => self.d.measure_bold(text, SIZE),
             Style::Quiet => self.d.measure(text, 11.),
@@ -106,7 +108,7 @@ impl Flow<'_, '_> {
                 self.x += gap;
             }
             first = false;
-            let w = self.measure(word, style);
+            let w = self.measure(own(word), style);
             // A mark after a link or key stays with it.
             let mark = word.len() == 1 && ".,:;)".contains(word);
             if self.x + w > self.width && self.x > self.left && !mark {
@@ -174,7 +176,7 @@ impl Flow<'_, '_> {
         if key.is_empty() {
             return self.line();
         }
-        let w = self.measure(key, Style::Cap).min(self.width - self.left);
+        let w = self.measure(own(key), Style::Cap).min(self.width - self.left);
         if self.x + 12. + w > self.width {
             self.line();
         }
@@ -225,7 +227,7 @@ fn lay(d: &Draw<'_>, v: &View<'_>, r: &Reader, width: f32) -> Laid {
             } => {
                 f.laid.pictures.push((f.y, values.clone()));
                 (f.x, f.left) = (PICTURE.0 + 12., PICTURE.0 + 12.);
-                f.text(title, Style::Bold, None);
+                f.text(say(title), Style::Bold, None);
                 f.line();
                 f.spans(texts, map, about, Style::Body);
                 f.line();
@@ -251,7 +253,7 @@ fn lay(d: &Draw<'_>, v: &View<'_>, r: &Reader, width: f32) -> Laid {
                 f.y += 7.;
             }
             Piece::Command { at, about } => {
-                f.title(&registry().list[*at].name, &keys(map, *at));
+                f.title(&registry().list[*at].name.text(), &keys(map, *at));
                 f.text(about, Style::Body, None);
                 f.line();
                 f.y += 7.;
@@ -259,12 +261,12 @@ fn lay(d: &Draw<'_>, v: &View<'_>, r: &Reader, width: f32) -> Laid {
             Piece::Control { control, at } => {
                 let key = at.map(|i| keys(map, i)).unwrap_or_default();
                 match control.named() {
-                    true => f.title(control.label, &key),
+                    true => f.title(say(control.label), &key),
                     false => f.title(&texts.word("each"), &key),
                 }
                 let about = match (control.about(), at) {
                     ("", Some(i)) => registry().list[*i].about.to_string(),
-                    (text, _) => text.into(),
+                    (text, _) => say(text).into(),
                 };
                 f.text(&about, Style::Body, None);
                 f.line();
@@ -412,12 +414,13 @@ fn button(
     d: &mut Draw<'_>,
     v: &View<'_>,
     k: Key,
-    label: &str,
+    label: impl Show,
     x: f32,
     y: f32,
     on: bool,
     can: bool,
 ) -> f32 {
+    let label = &label.said();
     let a = Action::Help(Part::Do(k));
     let w = d.measure(label, 11.) + 16.;
     key(
@@ -487,9 +490,9 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         Some(a) => (a.title.as_str(), a.kind.as_str()),
         None => ("", ""),
     };
-    let kind = fit(d, kind, 10., room);
+    let kind = fit(d, own(kind), 10., room);
     d.text(left, y + 15., 10., &kind, MID);
-    let title = fit_bold(d, title, 15., room);
+    let title = fit_bold(d, own(title), 15., room);
     d.bold(left, y + 34., 15., &title, TEXT);
     // Two rows of buttons where one is too narrow.
     let mut at = (left, y + 50.);
@@ -558,7 +561,7 @@ fn manual(d: &mut Draw<'_>, v: &View<'_>, m: &Manual, w: f32, h: f32) {
         d,
         v,
         Key::Keys(false),
-        &texts.word("manual"),
+        texts.word("manual"),
         at,
         line,
         !m.keys,
@@ -568,20 +571,20 @@ fn manual(d: &mut Draw<'_>, v: &View<'_>, m: &Manual, w: f32, h: f32) {
         d,
         v,
         Key::Keys(true),
-        &texts.word("reference"),
+        texts.word("reference"),
         at,
         line,
         m.keys,
         true,
     ) + 14.;
     if m.keys {
-        at = button(d, v, Key::Here, &texts.word("here"), at, line, m.here, true);
+        at = button(d, v, Key::Here, texts.word("here"), at, line, m.here, true);
     } else {
         at = button(
             d,
             v,
             Key::Back,
-            &texts.word("back"),
+            texts.word("back"),
             at,
             line,
             false,
@@ -591,7 +594,7 @@ fn manual(d: &mut Draw<'_>, v: &View<'_>, m: &Manual, w: f32, h: f32) {
             d,
             v,
             Key::Forward,
-            &texts.word("forward"),
+            texts.word("forward"),
             at,
             line,
             false,
@@ -603,7 +606,7 @@ fn manual(d: &mut Draw<'_>, v: &View<'_>, m: &Manual, w: f32, h: f32) {
             .help_shown()
             .and_then(crate::studio::help::target)
             .is_some();
-    button(d, v, Key::Show, &texts.word("show"), at, line, false, can);
+    button(d, v, Key::Show, texts.word("show"), at, line, false, can);
     let close = texts.word("close");
     let cw = d.measure(&close, 11.) + 16.;
     button(
@@ -627,7 +630,7 @@ fn manual(d: &mut Draw<'_>, v: &View<'_>, m: &Manual, w: f32, h: f32) {
     }
     if m.rows.is_empty() {
         let (cx, cy) = (x + 14. + list / 2., top + 30.);
-        d.center(cx, cy, 12., &texts.word("nothing"), TEXT);
+        d.center(cx, cy, 12., texts.word("nothing"), TEXT);
     }
     let end = if m.keys {
         x + pw - 10.
@@ -693,17 +696,17 @@ fn entry(d: &mut Draw<'_>, v: &View<'_>, m: &Manual, e: &Entry, n: usize, x: f32
                     TEXT,
                 ),
             }
-            let name = fit_bold(d, name, 12., w - 34.);
+            let name = fit_bold(d, known(name), 12., w - 34.);
             d.bold(x + 24., cy, 12., &name, TEXT);
         }
         Entry::Found(f) => {
             let left = if m.query.trim().is_empty() { 28. } else { 12. };
             // Only the area, where there is no room for the family as well.
             let mut side = f.side.as_str();
-            if d.measure(side, 10.) > w * 0.42 {
+            if d.measure(own(side), 10.) > w * 0.42 {
                 side = side.split("   •").next().unwrap_or(side);
             }
-            let side = fit(d, side, 10., w * 0.42);
+            let side = fit(d, own(side), 10., w * 0.42);
             let room = w - left - 16. - d.measure(&side, 10.);
             let title = fit(d, &f.title, 12., room);
             d.text(x + left, cy, 12., &title, TEXT);
@@ -760,9 +763,36 @@ fn beside(h: &crate::bridge::Hit, cw: f32, ch: f32, w: f32, tall: f32) -> Option
     };
     spots.into_iter().find(inside)
 }
+fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
+    let (x, y) = (d.px(x), d.py(y));
+    d.over();
+    d.bezel(x - 1., y - 1., w + 2., h + 2., 5., INK, INK);
+    d.bezel(x, y, w, h, 4., FRAME, PANEL);
+    (x, y)
+}
+/// All of a text that had no room, where the pointer rests on it.
+fn whole(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    let Some((x, y)) = v.desk.help.hint.bare else { return };
+    let Some((text, at)) = fitting::whole_at(d, x, y) else { return };
+    let lines = wrap(d, &text, 11., 250.);
+    let widest = lines.iter().map(|t| d.measure(t, 11.)).fold(0., f32::max);
+    let (cw, ch) = (widest + 20., 11. + lines.len() as f32 * 15.);
+    let at = crate::bridge::Hit {
+        action: Action::Help(Part::Panel),
+        x: at.left,
+        y: at.top,
+        w: at.width(),
+        h: at.height(),
+    };
+    let Some((x, y)) = beside(&at, cw, ch, w, h) else { return };
+    let (x, y) = card(d, x, y, cw, ch);
+    for (n, t) in lines.iter().enumerate() {
+        d.text(x + 10., y + 13. + n as f32 * 15., 11., t, TEXT);
+    }
+}
 fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let g = &v.desk.help;
-    let Some(a) = g.hint.shown else { return };
+    let Some(a) = g.hint.shown else { return whole(d, v, w, h) };
     let Some(hit) = d.hits.iter().rev().find(|h| h.action == a).copied() else {
         return;
     };
@@ -786,6 +816,12 @@ fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     if !key.is_empty() {
         lines.push(g.texts.say("key", &[&key]));
     }
+    // What had no room on it, unless it stands here already.
+    let area = skia_safe::Rect::from_xywh(hit.x, hit.y, hit.w, hit.h);
+    let cut = fitting::whole_in(d, area).into_iter();
+    let cut = cut.filter(|t| *t != title && !lines.iter().any(|l| l.contains(t.as_str())));
+    let cut: Vec<_> = cut.take(4).collect();
+    lines.splice(0..0, cut);
     let more = v.desk.map.label("help.focus");
     if !more.is_empty() {
         lines.push(g.texts.say("more", &[&more]));
@@ -804,9 +840,7 @@ fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let Some((x, y)) = beside(&hit, cw, ch, w, h) else {
         return;
     };
-    let (x, y) = (d.px(x), d.py(y));
-    d.bezel(x - 1., y - 1., cw + 2., ch + 2., 5., INK, INK);
-    d.bezel(x, y, cw, ch, 4., FRAME, PANEL);
+    let (x, y) = card(d, x, y, cw, ch);
     let mut at = y + 13.;
     for t in &titles {
         d.bold(x + 10., at, 11., t, TEXT);
@@ -846,7 +880,7 @@ fn tour(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let steps = crate::studio::help::tour::count() - 1;
     let named = |word: &str, id: &str| match map.label(id) {
         k if k.is_empty() => texts.word(word),
-        k => format!("{}  {k}", texts.word(word)),
+        k => told!("{word}  {k}", word = texts.word(word), k),
     };
     let next = match t.at {
         0 => "begin",

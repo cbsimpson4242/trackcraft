@@ -40,8 +40,8 @@ const DRAWING: Reason = "The curve window has one point at a time. Close it to s
 impl Studio {
     pub fn select(&mut self, what: Choice) -> Result<()> {
         self.release()?;
-        let found = self.select_found(what).map_err(|e| anyhow::anyhow!(e))?;
-        self.status = match found {
+        let found = self.select_found(what).map_err(|e| anyhow!(e))?;
+        let said: String = match found {
             Found::Clips(clips) => {
                 let text = count(clips.len(), "clip");
                 self.pick_clips(clips);
@@ -65,7 +65,8 @@ impl Studio {
                 }
                 text
             }
-        } + " selected";
+        };
+        self.status = said!("{what} selected", what = said);
         Ok(())
     }
     pub fn select_refusal(&self, what: Choice) -> Option<Reason> {

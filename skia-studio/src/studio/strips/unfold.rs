@@ -411,8 +411,8 @@ impl Studio {
         }
         let what = arrange::count(n, if pads { "pad" } else { "layer" });
         self.status = match open {
-            true => format!("{what} folded into one strip"),
-            false => format!("{what} beside each other   •   F folds them again"),
+            true => said!("{what} folded into one strip", what),
+            false => said!("{what} beside each other   •   F folds them again", what),
         };
         Ok(())
     }
@@ -592,9 +592,9 @@ impl Studio {
             self.mixer_select(n)?;
         }
         self.mixer.spot = Spot::Send(0);
-        self.status = format!(
-            "Pad {} plays a chain of its own now, which has the send",
-            pad + 1
+        self.status = said!(
+            "Pad {pad} plays a chain of its own now, which has the send",
+            pad = pad + 1
         );
         Ok(())
     }
@@ -612,7 +612,7 @@ impl Studio {
             return Ok(false);
         }
         if let Some(no) = self.inner_refusal(k) {
-            anyhow::bail!("{no}");
+            bail!("{no}", no);
         }
         match (k, lane) {
             (Key::Fold, _) => {
@@ -705,7 +705,7 @@ fn pad_strip(of: &Making, way: Way, patch: &instruments::Patch, p: usize, depth:
     let gain = f64::from(at(GAIN));
     Strip {
         lane,
-        name: format!("{} {}", p + 1, patch.pad_name(p).unwrap_or_default()),
+        name: told!("{number} {pad_name}", number = p + 1, pad_name = patch.pad_name(p).unwrap_or_default()),
         depth,
         folded: None,
         gain: match gain <= LOW {

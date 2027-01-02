@@ -39,7 +39,7 @@ use super::{
     *,
 };
 use crate::bridge::Tab as Page;
-use anyhow::Context as _;
+use crate::lang::{Context as _, Title};
 use sdl2::keyboard::Keycode;
 use std::{borrow::Cow, collections::HashMap, sync::OnceLock};
 
@@ -293,8 +293,8 @@ pub enum Run {
 pub struct Command {
     /// Stored in the user's shortcut file. Never change or reuse one.
     pub id: Cow<'static, str>,
-    pub name: Cow<'static, str>,
-    pub about: Cow<'static, str>,
+    pub name: lang::Title,
+    pub about: lang::Title,
     pub category: &'static str,
     pub context: Context,
     pub defaults: Vec<Chord>,
@@ -339,6 +339,17 @@ impl Registry {
         let mut all: Vec<_> = self.list.iter().map(|c| c.category).collect();
         all.dedup();
         all
+    }
+}
+/// The same words with a capital letter at the beginning.
+fn capital(text: &'static str) -> String {
+    let big = |t: &str| {
+        let first = t.chars().next().map_or(0, char::len_utf8);
+        t[..first].to_uppercase() + &t[first..]
+    };
+    match lang::now() {
+        None => big(text),
+        Some(_) => lang::known(&big(text)).show().into_owned(),
     }
 }
 /// Position of an action that must exist. Used by buttons and tests.
@@ -441,6 +452,7 @@ fn build(r: &mut Rows) {
     scripts(r);
     keys(r);
     keysets::register(r);
+    languages::register(r);
     pins::register(r);
     hosted(r);
     focus(r);
@@ -1364,7 +1376,7 @@ fn help_pages(r: &mut Rows) {
     r.add("help.write-manual", &[], "Write manual", "Save the manual and the key reference as text and web pages in a folder you choose", Call(Studio::help_ask_folder));
     r.add("help.hints", &[], "Hints on or off", "Show a short note when the pointer rests on a control or the focus stays there", Call(Studio::hints_toggle));
     r.add("help.speak", &[], "Say what has the focus", "Say the name, value and help of what has the focus aloud, through the speech service of the desktop", Call(Studio::access_speak)).when(Studio::access_mute);
-    r.add("help.language", &[], "Next help language", "Read the help in the next language that is in the folder languages beside the settings", Call(|a| a.language_step(1)));
+    r.add("help.language", &[], "Next language", "Go on with the next language for the program and its help", Call(|a| a.language_step(1)));
     r.add("help.tour", &[], "Start the tour", "Go through the main parts of the program step by step", Call(Studio::tour_start));
     r.add("help.tour-next", &["Ctrl+Alt+Space"], "Next step of the tour", "Go on without doing what the card says", H(Pages::Step(1))).typing().when(touring);
     r.add("help.tour-back", &["Ctrl+Shift+F3"], "Step before in the tour", "Go back to the step before", H(Pages::Step(-1))).typing().when(touring);
@@ -1664,7 +1676,7 @@ fn note_tools(r: &mut Rows) {
             if i.look == Look::Value {
                 let row = r.add("", i.lower, "", i.about, n(i.act, -1));
                 row.id = format!("{}.lower", i.id).into();
-                row.name = format!("{}, lower", i.name).into();
+                row.name = Title::made(|| told!("{name}, lower", name = i.name));
             }
         }
     }
@@ -1788,7 +1800,7 @@ fn launcher(r: &mut Rows) {
     for (id, lower, knob, name, about) in KNOBS {
         r.add(id, &[], name, about, Run::Knob(knob, 1));
         if let Some(lower) = lower {
-            r.add(lower, &[], "", about, Run::Knob(knob, -1)).name = format!("{name}, lower").into();
+            r.add(lower, &[], "", about, Run::Knob(knob, -1)).name = Title::made(move || told!("{name}, lower", name));
         }
     }
 }
@@ -2120,8 +2132,8 @@ fn canvas(r: &mut Rows) {
                     "patch.set.legato".into(),
                     "Let a one-voice patch play legato, on or off".into(),
                 ),
-                (_, 1) => (format!("patch.set.{id}").into(), format!("Patch {id}").into()),
-                _ => (format!("patch.set.{id}.lower").into(), format!("Patch {id}, lower").into()),
+                (_, 1) => (format!("patch.set.{id}").into(), Title::made(move || told!("Patch {id}", id = lang::lower(name)))),
+                _ => (format!("patch.set.{id}.lower").into(), Title::made(move || told!("Patch {id}, lower", id = lang::lower(name)))),
             };
         }
     }
@@ -2160,7 +2172,7 @@ fn modulators(r: &mut Rows) {
         let row = r.add("", &[], "", kind.about(), Run::Mover(kind)).when(|a| a.sway_refusal(Sway::Add));
         let slug: Vec<_> = kind.name().split(|c: char| !c.is_alphanumeric()).collect();
         row.id = format!("modulator.new.{}", slug.join("-").to_lowercase()).into();
-        row.name = format!("Add modulator: {}", kind.name()).into();
+        row.name = Title::made(move || told!("Add modulator: {kind}", kind = kind.name()));
     }
     key!("modulator.remove", ["Alt+Shift+U"], "Remove modulator", "Delete the chosen modulator and its routes", Sway::Remove);
     // Where a curve is on show, and nowhere else: N is taken in the mixer and on
@@ -2302,20 +2314,19 @@ fn page_controls(r: &mut Rows) {
             },
         };
         r.section(category, Context::Sheet(c.sheet), 0);
-        let name = format!("{}: {}", c.group, c.label);
+        let name = move || told!("{group}: {label}", group = c.group, label = c.label);
         for d in [1, -1] {
             if d < 0 && !c.lowers() {
                 continue;
             }
             let row = r.add("", &[], "", "", Run::Control(c.sheet, c.group, c.label, d));
-            let (id, name) = (c.id(), name.clone());
+            let id = c.id();
             if d > 0 {
-                (row.id, row.name, row.about) = (id.into(), name.into(), c.about().into());
+                (row.id, row.name, row.about) = (id.into(), Title::made(name), c.title());
             } else {
-                let right = c.right().unwrap_or_default();
                 row.id = format!("{id}.lower").into();
-                row.name = format!("{name}, lower").into();
-                row.about = format!("{}. {right}", c.about()).into();
+                row.name = Title::made(move || told!("{name}, lower", name = name()));
+                row.about = Title::made(move || told!("{about}. {right}", about = c.about(), right = c.right()));
             }
         }
     }
@@ -2500,7 +2511,7 @@ impl Studio {
         let (map, note) = Keymap::load(path);
         self.desk.map = map;
         if let Some(note) = note {
-            self.status = note;
+            self.status = note.into();
         }
     }
     /// A take is running, from audio or MIDI.
@@ -3181,7 +3192,7 @@ impl Studio {
             let last = self.now.session.end().saturating_sub(self.span);
             self.start = from.saturating_sub(self.span / 8).min(last);
         }
-        self.status = format!("Clip {} selected", i + 1);
+        self.status = said!("Clip {number} selected", number = i + 1);
         Ok(())
     }
     /// Open the page that draws a set of controls.
@@ -3259,16 +3270,16 @@ impl Studio {
             if let Some(k) = self.control(sheet, group, label) {
                 break k;
             }
-            ensure!(page(self).is_some(), "{label} is not on this page now");
+            ensure!(page(self).is_some(), "{label} is not on this page now", label = known(label));
             self.adjust(0, 1)?;
             // Past its last page lies the canvas.
             self.patch.list |= sheet == Sheet::Patch;
             self.refresh_tools(self.desk.height);
-            ensure!(page(self) != from, "{label} is not on this page now");
+            ensure!(page(self) != from, "{label} is not on this page now", label = known(label));
         };
         self.panel.focus = Some(k);
         let t = &self.panel.tools[k];
-        self.status = format!("{} • {}   Enter +   Shift+Enter −", t.label, t.value);
+        self.status = said!("{label} • {value}   Enter +   Shift+Enter −", label = t.label, value = t.value);
         Ok(k)
     }
     fn toggle_explain(&mut self) -> Result<()> {
@@ -3286,7 +3297,7 @@ impl Studio {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let path = path.with_file_name(name.replacen("Studio", "Shortcuts", 1));
         self.desk.map.write_list(&path)?;
-        self.status = format!("Key list written   •   {}", path.display());
+        self.status = said!("Key list written   •   {path}", path = path.display());
         Ok(())
     }
 
@@ -3303,12 +3314,9 @@ impl Studio {
                 _ => false,
             };
             // The card says already that these are places to go.
-            let name = match c.name.strip_prefix("Go to ") {
-                Some(place) => {
-                    let (first, rest) = place.split_at(1);
-                    first.to_uppercase() + rest
-                }
-                None => c.name.to_string(),
+            let name = match &c.name {
+                Title::Word(name) => capital(name.strip_prefix("Go to ").unwrap_or(name)),
+                made => made.to_string(),
             };
             let card = match *id {
                 // Beside the keys that move the focus. The card of the help is full.
@@ -3319,14 +3327,14 @@ impl Studio {
                 "help.automation" | "help.patch" => "Key lists",
                 _ => quick_card(c.category),
             };
-            tool(card, &name, self.key_text(id), on)
+            tool(card, name, self.key_text(id), on)
         };
         QUICK.iter().map(row).collect()
     }
     /// The key of an action as tool pages show it, such as "Ctrl S".
     pub(super) fn key_text(&self, id: &str) -> String {
         let key = self.desk.map.label(id);
-        for held in ["Ctrl+", "Alt+", "Shift+"] {
+        for held in ["Ctrl+", "Alt+", "Shift+"].map(say) {
             if key.starts_with(held) && key.len() > held.len() {
                 return key.replace("++", " +").replace('+', " ");
             }
@@ -3478,7 +3486,7 @@ fn knob_action(knob: Knob) -> Option<usize> {
 pub fn key_of(v: &View<'_>, a: Action) -> String {
     let i = action_of(a);
     let key = i.and_then(|i| v.desk.map.keys(i).first());
-    key.map_or(String::new(), Chord::to_string)
+    key.map_or(String::new(), Chord::label)
 }
 pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
     let map = &v.desk.map;
@@ -3510,8 +3518,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
         None => c.id(),
     });
     let mut help = Help {
-        title: format!("{}: {}", t.group, t.label),
-        about: c.as_ref().map_or(String::new(), |c| c.about().into()),
+        title: told!("{group}: {label}", group = t.group, label = t.label),
+        about: c.as_ref().map_or(String::new(), |c| say(c.about()).into()),
         extra: c.as_ref().and_then(|c| c.right()).into_iter().collect(),
         keys: String::new(),
     };

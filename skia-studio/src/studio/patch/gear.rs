@@ -12,7 +12,7 @@ impl Studio {
     /// why at its side.
     pub(super) fn connectors(&mut self, id: u16) -> Vec<Row> {
         let mut rows = vec![Row {
-            label: "Not connected".into(),
+            label: say("Not connected").into(),
             side: String::new(),
             pick: Pick::Nothing,
         }];
@@ -37,8 +37,8 @@ impl Studio {
             rows.push(Row {
                 label: self.jack_name(input, jack),
                 side: match (no, sound || !self.port_dc(input, jack)) {
-                    (Some(_), _) => "In use".into(),
-                    (None, false) => "DC-coupled".into(),
+                    (Some(_), _) => say("In use").into(),
+                    (None, false) => say("DC-coupled").into(),
                     _ => String::new(),
                 },
                 pick: Pick::Port(jack),
@@ -84,32 +84,32 @@ impl Studio {
         let Some(jack) = jack else { return Ok(()) };
         let name = self.jack_name(input, jack);
         self.status = match (input, kind) {
-            (_, Kind::GearOut) => format!("Plays to {name}, beside the mix • Ctrl+Z to undo"),
+            (_, Kind::GearOut) => said!("Plays to {name}, beside the mix • Ctrl+Z to undo", name),
             (_, Kind::GearIn) => {
-                format!("Hears {name}, a sixth of a second later • Ctrl+Z to undo")
+                said!("Hears {name}, a sixth of a second later • Ctrl+Z to undo", name)
             }
             _ if self.port_dc(input, jack) => {
                 let word = if input { "Reads" } else { "A voltage to" };
-                format!("{word} {name}, which is DC-coupled • Ctrl+Z to undo")
+                said!("{word} {name}, which is DC-coupled • Ctrl+Z to undo", word, name)
             }
             (true, _) => {
-                format!("Reads {name}. A voltage needs an input that is DC-coupled")
+                said!("Reads {name}. A voltage needs an input that is DC-coupled", name)
             }
-            _ => format!("A voltage to {name}. It needs an output that is DC-coupled"),
+            _ => said!("A voltage to {name}. It needs an output that is DC-coupled", name),
         };
         Ok(())
     }
     /// Calibrations that this computer knows by name.
     pub(super) fn calibrations(&self) -> Vec<Row> {
         let mut rows = vec![Row {
-            label: "No calibration".into(),
-            side: "The voltage as it should be".into(),
+            label: say("No calibration").into(),
+            side: say("The voltage as it should be").into(),
             pick: Pick::Nothing,
         }];
         let all = self.tunings().iter().enumerate();
         rows.extend(all.map(|(i, t)| Row {
             label: t.name.clone(),
-            side: format!("{} steps", t.points.len()),
+            side: told!("{points} steps", points = t.points.len()),
             pick: Pick::Table(i),
         }));
         rows

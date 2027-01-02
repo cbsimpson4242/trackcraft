@@ -272,9 +272,9 @@ impl Studio {
         self.prefer(|s| s.board = shape);
         self.status = match shape {
             settings::Board::Scale => {
-                format!("Pads in {}   •   A row is three notes above the one below", self.board_scale().label())
+                said!("Pads in {board_scale}   •   A row is three notes above the one below", board_scale = self.board_scale().told())
             }
-            _ => format!("Keys page   •   {}", shape.name()),
+            _ => said!("Keys page   •   {shape}", shape = shape.name()),
         };
         Ok(())
     }
@@ -294,7 +294,7 @@ impl Studio {
     }
     pub(in crate::studio) fn board_strike(&mut self, d: i32) -> Result<()> {
         self.prefer(|s| s.strike.step(d));
-        self.status = format!("Velocity   •   {}", self.prefs.set.strike.name());
+        self.status = said!("Velocity   •   {strike}", strike = self.prefs.set.strike.name());
         Ok(())
     }
 }

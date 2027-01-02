@@ -1,0 +1,72 @@
+area: Editing
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 20
+
+# page.arranger
+title: Arrangement
+see: page.clips, page.tools, guide.grid, panel.track-head, page.folders, page.markers, page.automation, page.launcher
+Der Song von links nach rechts, mit einer Zeile für jede Spur. Clips darauf spielen, wenn der Abspielkopf sie erreicht.
+Klick auf einen Clip, um ihn zu wählen, zieh ihn, um ihn zu bewegen, auch auf eine andere Spur. Zieh an seinen Rändern, um ihn zu trimmen, und an den Griffen oben, um ihn ein- und auszublenden. Im leeren Raum bewegt ein Klick den Abspielkopf, und Ziehen rahmt mehrere Clips ein. Markier eine Zeitspanne im schmalen Band unter dem Lineal, oder indem du mit gehaltenem Alt ziehst; Teilen, Löschen, Duplizieren und Loopen gelten dann für diese Zeit.
+Klick auf das Arrangement oder drück <view.switch>, um ihm die Tasten zu geben. Dann geht <arrange.next-clip> von Clip zu Clip, und die Pfeile gehen von Spur zu Spur.
+- Das Rad zoomt am Zeiger. Mit Umschalt bewegt es sich den Song entlang, mit Alt ändert es die Höhe der Zeilen. Über den Namen der Spuren scrollt es die Spuren.
+- Einrasten hält Änderungen auf dem [guide.grid|Raster]. Schalte es aus oder nimm die feinen Tasten, um etwas frei zu setzen.
+- Das [page.tools|Werkzeug] in der Hand entscheidet, was Ziehen tut: wählen, Zeit markieren, zeichnen, schneiden oder radieren.
+- Ein einfacher Klick ändert nichts. Ein Doppelklick öffnet einen Clip in seinem Editor, wenn die Einstellungen nichts anderes sagen.
+## Ansicht
+! view.zoom-in view.zoom-out view.fit view.left view.right view.up view.down view.zoom-selection
+! view.rows-*
+## Wählen
+! arrange.next-clip arrange.previous-clip arrange.more-next arrange.more-previous
+! arrange.down arrange.up arrange.more-down arrange.more-up
+! arrange.all arrange.in-range arrange.none arrange.help arrange.open
+## Zeit
+! arrange.cursor-left arrange.cursor-right arrange.range-left arrange.range-right arrange.range-clips arrange.loop
+! arrange.insert-time arrange.delete-time arrange.duplicate-time arrange.paste-time
+
+# page.piano
+title: Pianorolle
+see: page.velocity, page.note-tools, guide.note-colors, page.tools, page.layers, page.event-curves, page.expression, page.operators, page.step-input, page.note-detail, page.instruments
+Die Noten eines Clips: Tasten von unten nach oben, Zeit von links nach rechts. Sie öffnet sich im Reiter Noten für einen Clip mit Noten und zeigt den gewählten Clip oder den gewählten Slot des Launchers.
+Zieh mit dem Zeichenwerkzeug auf einer leeren Stelle, um eine Note zu schreiben; ihre Länge folgt dem Zeiger. Zieh eine Note, um sie zu bewegen, zieh an ihrem Ende, um ihre Länge zu ändern, und lösch sie mit einem Rechtsklick. Mit dem Auswahlwerkzeug rahmt dasselbe Ziehen mehrere Noten ein. Strg wechselt zwischen beiden, solange es gehalten wird.
+Auf der Tastatur gibt es einen Notencursor. Die Pfeile bewegen ihn, <notes.insert> schreibt dort eine Note, und <notes.next> geht von einer Note zur nächsten. Strg mit den Pfeilen bewegt die gewählten Noten, Alt ändert ihre Länge und Anschlagstärke, und Umschalt wählt aus oder macht feinere Schritte.
+- Das Rad scrollt die Tasten, mit Umschalt die Zeit, mit Strg zoomt es, und mit Alt ändert es die Höhe der Zeilen.
+- Klick links auf eine Taste, um sie zu hören.
+- Eine Änderung ist in jedem Durchlauf eines Clips zu hören, der sich wiederholt, und in allen Clips, die mit diesem [page.clips|verknüpft] sind. Andere Clips haben eigene Noten.
+- <notes.next-clip> öffnet den nächsten Clip der Spur, und <notes.all-clips> zeigt die Noten aller Clips den Song entlang. Neue Noten gehen dann in den Clip, der dort liegt.
+## Finden und wählen
+! notes.left notes.right notes.up notes.down notes.octave-* notes.start notes.end notes.next notes.previous
+! notes.join-* notes.extend-* notes.toggle notes.all notes.clear
+## Bearbeiten
+! notes.insert notes.delete notes.nudge-* notes.fine-* notes.transpose-* notes.shorten notes.lengthen notes.shorten-fine notes.lengthen-fine
+! notes.duplicate notes.copy notes.cut notes.paste notes.quantize notes.quantize-* notes.mute
+## Ansicht und Werkzeuge
+! notes.grid-* notes.tool notes.listen notes.preview notes.locate notes.zoom-* notes.taller notes.shorter notes.scroll-* notes.fit notes.help
+! notes.next-clip notes.previous-clip notes.all-clips notes.pattern notes.same
+
+# page.recording
+title: Aufnehmen
+see: page.takes, panel.take-lanes, page.ports, panel.piano, page.transport
+Wie Aufnahmen beginnen und was aus ihnen wird: Einzähler und Vorlauf, Dateien, das Quantisieren von Noten und die Takes, die ein Loop hinterlässt.
+Audio von den Eingängen, Noten von Keyboards und die Ausgabe anderer Spuren oder Busse lassen sich aufnehmen, auch auf mehreren scharf geschalteten Spuren zugleich. Mit einem Loop wird jeder Durchgang ein Take, und du wählst danach zwischen ihnen. Vollständige Aufnahmen bleiben als Dateien in Music/TrackCraft/Takes.
+Hast du etwas Gutes gespielt, während nichts aufnahm, macht <record.phrase> aus der letzten Phrase einen Clip. Endete das Programm mitten in einer Aufnahme, holt „Takes retten“ zurück, was bis dahin geschrieben war.
+! record.arm record.phrase record.punch record.punch-clear record.page record.recover
+! transport.record
+
+# page.launcher
+title: Clip-Launcher
+see: page.follow, page.launch, panel.slot-automation, page.bounce, page.cue, page.arranger
+Ein Raster aus Clips: eine Zeile für jede Spur und eine Spalte für jede Szene. Clips werden von Hand gestartet, in jeder Reihenfolge, und warten auf den nächsten Takt oder einen anderen Punkt des Rasters. So bleiben sie in der Zeit.
+Klick auf einen vollen Slot, um ihn zu starten, und auf den Kopf einer Spalte, um die Szene auf jeder Spur zu starten. Eine Spur spielt immer nur einen Clip; ein gestarteter Clip tritt auf seiner Spur an die Stelle des Arrangements, bis du es zurückholst. Ein Clip in einem Slot ist dasselbe wie einer im [page.clips|Arrangement]: Er hat eigene Noten oder Events, lässt sich verknüpfen und kann vom einen ins andere wechseln. Zieh einen Clip in einen anderen Slot, und klick rechts auf ihn für seine Einstellungen unter dem Raster.
+Ein Slot kann statt Musik auch [panel.slot-automation|Automation] enthalten, und Ordner und Busse haben ebenfalls Slots dafür.
+Ein leerer Slot auf einer scharf geschalteten Spur nimmt auf. Die Aufnahme endet an einem Startpunkt und läuft sofort als Loop.
+„Runden“ unter dem Raster lässt eine Aufnahme im Kreis laufen, und jede Runde wird ein Take des Slots. Wie lang eine Runde ist, sagt „Aufnehmen für“, und so viele ganze Takte hat sie, wo immer sie beginnt. Steht dort „Offenes Ende“, beendet ein Druck auf den Slot die erste Runde am nächsten Startpunkt, und die anderen werden genauso lang. Der Slot nimmt dann so viele Runden auf wie verlangt, oder bis du ihn wieder drückst, und endet mit der laufenden Runde. Noch ein Druck beendet ihn am nächsten Startpunkt, und was bis dahin begonnen war, bleibt als kürzerer Take.
+„Dann spielen“ sagt, welche Runde sich nach der Aufnahme wiederholt: die letzte oder die beste. <launcher.mark> gibt der Runde, die gerade aufgenommen wird, eine Marke, höchstens dreimal, und gleich nach einer Runde zählt sie noch für die davor. Die meisten Marken gewinnen, bei Gleichstand die spätere Runde, und ohne jede Marke spielt die letzte. <launcher.takes> zeigt die Takes in Lanes unter dem Raster, wo aus ihnen wie im Arrangement ein [panel.take-lanes|Comp] entsteht. <launcher.best> geht zurück zum besten, und <launcher.arrange> schreibt den Slot samt seinen Takes und seinem Comp in das Arrangement.
+Am rechten Ende seiner ersten Zeile zeigt ein Clip, der spielt, in welcher Runde seines Loops er ist. Wo nach so und so vielen Malen etwas [page.follow|folgt], sagt er auch, wie viele Runden es werden, zum Beispiel 3 von 4. Wartet das auf das Startraster, zählen diese Runden mit. Ein Clip, der wartet, zeigt, in wie vielen Schlägen oder Takten er beginnt, und einer, der gleich aufhört, wie viele noch bleiben.
+Du kannst einen Clip bearbeiten, während er aus seinem Slot spielt. <launcher.again> startet ihn an seinem nächsten Startpunkt noch einmal, <launcher.again-now> sofort, und „Noch einmal“ unter dem Raster tut das erste, mit einem Rechtsklick das zweite. Solange die Pianorolle oder der Audio-Editor den Clip zeigt, der spielt, haben auch sie „Noch einmal“ und dazu „Hier“: <launcher.again-cursor> startet ihn ab dem Cursor des Editors, <launcher.again-cursor-now> ohne zu warten. Jeder davon zählt die Runden wieder ab eins.
+„Änderungen“ sagt, wann eine solche Änderung zu hören ist: sofort, oder ganz mit der nächsten Runde, damit niemand eine halbe hört. Ein Start oder Stopp davor bringt die neueste Fassung. Was mehr verlangt als andere Noten oder ein anderes Stück Audio, etwa ein anderes Instrument, ist immer sofort zu hören. Das ist eine Einstellung von dir und nicht vom Projekt.
+- Trigger startet den Clip, Gate spielt ihn, solange er gehalten wird, Umschalten startet und stoppt ihn.
+- „Dann“ sagt, was nach einigen Malen oder Takten [page.follow|folgt], zum Beispiel der nächste Clip oder ein zufälliger.
+- Mit „Bei Stopp schreiben“ wird das Spiel in das Arrangement geschrieben, wenn die Wiedergabe stoppt.
+! go.launcher
+- <bounce.in-place> macht den Slot mit dem Fokus zu Audio, als Loop derselben Länge.
+! launcher.*

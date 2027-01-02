@@ -74,7 +74,7 @@ impl Deed {
             Self::Duplicate { linked: false } => "Copy",
             Self::Duplicate { linked: true } => "Link",
             Self::Unique => "Unique",
-            Self::Split => "Split",
+            Self::Split => lang::twice::arm::SPLIT_CLIP,
             Self::Join => "Join",
             Self::Repeat => "Loop",
             Self::Stretch(_) => "Stretch",
@@ -334,7 +334,7 @@ impl Studio {
 
     pub(super) fn blocks_key(&mut self, place: &Place, d: Deed) -> Result<()> {
         if let Some(why) = self.blocks_refusal(place, d) {
-            anyhow::bail!(why);
+            bail!(why);
         }
         if let Some(done) = self.blocks_in_time(place, d) {
             return done;
@@ -358,7 +358,7 @@ impl Studio {
                 })?;
                 self.strand_give(Place::new(owner, param));
                 self.blocks_pick(vec![made]);
-                self.status = format!("Made an automation clip. It sounds as before   •   {undo}");
+                self.status = said!("Made an automation clip. It sounds as before   •   {undo}", undo);
             }
             Deed::Dissolve => {
                 let some = !self.arrange.strands.blocks.picked.is_empty();
@@ -377,7 +377,7 @@ impl Studio {
                     Ok(n)
                 })?;
                 let n = arrange::count(n, "automation clip");
-                self.status = format!("{n} turned into points. It sounds as before   •   {undo}");
+                self.status = said!("{n} turned into points. It sounds as before   •   {undo}", n, undo);
             }
             Deed::Step(by) | Deed::Extend(by) => {
                 self.blocks_walk(place, by, matches!(d, Deed::Extend(_)))?
@@ -430,7 +430,7 @@ impl Studio {
                 self.blocks_say();
                 match (d, b) {
                     (Deed::Slide(_), _) => {
-                        self.status = "The content moved between its edges".into()
+                        self.status = say("The content moved between its edges").into()
                     }
                     (Deed::Repeat, Some(b)) => self.status = match b.cycle {
                         Some(_) => {
@@ -441,9 +441,9 @@ impl Studio {
                     .into(),
                     (Deed::Stretch(_), Some(b)) => {
                         let now = 1e11 / b.pace as f64;
-                        self.status = format!("Lasts {now:.0}% as long as it was made")
+                        self.status = said!("Lasts {now:.0}% as long as it was made", now)
                     }
-                    (Deed::Reverse, _) => self.status = format!("{n} turned around   •   {undo}"),
+                    (Deed::Reverse, _) => self.status = said!("{n} turned around   •   {undo}", n, undo),
                     _ => {}
                 }
             }
@@ -460,7 +460,7 @@ impl Studio {
                     cut.iter().map(one).collect::<Result<Vec<_>>>()
                 })?;
                 self.blocks_pick(late);
-                self.status = format!("Split at the playhead   •   {undo}");
+                self.status = said!("Split at the playhead   •   {undo}", undo);
             }
             Deed::Join => {
                 let lanes = lanes_of(&all);
@@ -473,7 +473,7 @@ impl Studio {
                     lanes.into_iter().map(one).collect::<Result<Vec<_>>>()
                 })?;
                 self.blocks_pick(now);
-                self.status = format!("{n} joined   •   {undo}");
+                self.status = said!("{n} joined   •   {undo}", n, undo);
             }
             Deed::Mute => {
                 let on = !all
@@ -483,22 +483,22 @@ impl Studio {
                     s.each_block(&all, false, |b| std::mem::replace(&mut b.muted, on) != on)
                 })?;
                 self.status = match on {
-                    true => format!("{n} muted"),
-                    false => format!("{n} heard again"),
+                    true => said!("{n} muted", n),
+                    false => said!("{n} heard again", n),
                 };
             }
             Deed::Delete => {
                 self.blocks_change(d, false, |s| s.delete_blocks(&all))?;
-                self.status = format!("{n} deleted   •   {undo}");
+                self.status = said!("{n} deleted   •   {undo}", n, undo);
             }
             Deed::Copy => {
                 self.blocks_keep(&all);
-                self.status = format!("{n} copied   •   Ctrl+V puts it at the playhead");
+                self.status = said!("{n} copied   •   Ctrl+V puts it at the playhead", n);
             }
             Deed::Cut => {
                 self.blocks_keep(&all);
                 self.blocks_change(d, false, |s| s.delete_blocks(&all))?;
-                self.status = format!("{n} cut   •   Ctrl+V puts it at the playhead");
+                self.status = said!("{n} cut   •   Ctrl+V puts it at the playhead", n);
             }
             Deed::Paste { linked } => self.blocks_paste(place, d, linked)?,
             Deed::Duplicate { linked } => {
@@ -510,13 +510,13 @@ impl Studio {
                 })?;
                 self.blocks_pick(now);
                 self.status = match linked {
-                    true => format!("{n} linked. What changes in one changes in all   •   {undo}"),
-                    false => format!("{n} copied behind itself   •   {undo}"),
+                    true => said!("{n} linked. What changes in one changes in all   •   {undo}", n, undo),
+                    false => said!("{n} copied behind itself   •   {undo}", n, undo),
                 };
             }
             Deed::Unique => {
                 self.blocks_change(d, false, |s| s.unlink_blocks(&all))?;
-                self.status = format!("{n} with content of its own");
+                self.status = said!("{n} with content of its own", n);
             }
             Deed::Name => {
                 let name = self.blocks_get(&all[0]).map(|b| b.name.clone());
@@ -537,8 +537,8 @@ impl Studio {
                     s.each_block(&all, true, |b| std::mem::replace(&mut b.color, to) != to)
                 })?;
                 self.status = match to {
-                    0 => "The colour of the lane".into(),
-                    n => format!("Colour {n}"),
+                    0 => say("The colour of the lane").into(),
+                    n => said!("Colour {n}", n),
                 };
             }
             Deed::Points => {
@@ -548,7 +548,7 @@ impl Studio {
                 l.drop_marks();
                 l.mark = Some((b.at, b.end()));
                 l.marked = vec![(place.owner, place.param.clone())];
-                self.status = "Points of this automation clip   •   P goes back to clips".into();
+                self.status = say("Points of this automation clip   •   P goes back to clips").into();
             }
             Deed::Save => {
                 let name = self.blocks_get(&all[0]).map(|b| b.name.clone());
@@ -573,7 +573,7 @@ impl Studio {
                     return self.strand_key(Key::Escape);
                 }
                 l.blocks.picked.clear();
-                self.status = "Nothing selected".into();
+                self.status = say("Nothing selected").into();
             }
             Deed::More => {
                 let b = &mut self.arrange.strands.blocks;
@@ -673,7 +673,7 @@ impl Studio {
         self.strand_reveal();
         self.blocks_pick(now);
         let (group, name) = self.strand_name(to.owner, &to.param);
-        self.status = format!("Now in {group} • {name}");
+        self.status = said!("Now in {group} • {name}", group, name);
         Ok(())
     }
     /// Time for a new block: what is marked in the lanes or in the arrangement,
@@ -761,8 +761,8 @@ impl Studio {
         let n = arrange::count(now.len(), "automation clip");
         self.blocks_pick(now);
         self.status = match linked {
-            true => format!("{n} pasted, linked where the original is still there"),
-            false => format!("{n} pasted   •   Ctrl+Z to undo"),
+            true => said!("{n} pasted, linked where the original is still there", n),
+            false => said!("{n} pasted   •   Ctrl+Z to undo", n),
         };
         Ok(())
     }
@@ -784,30 +784,31 @@ impl Studio {
     /// The selected blocks in the status line.
     pub(super) fn blocks_say(&mut self) {
         let all = &self.arrange.strands.blocks.picked;
-        self.status = match &all[..] {
-            [] => "No automation clip selected".into(),
+        let said = match &all[..] {
+            [] => say("No automation clip selected").into(),
             [p] => {
                 let Some(b) = self.blocks_get(p) else { return };
                 let name = match b.name.is_empty() {
-                    true => "Automation clip",
+                    true => say("Automation clip"),
                     false => &b.name,
                 };
                 let secs = b.len as f64 / RATE as f64;
-                let mut text = format!("{name}   •   {}   •   {secs:.2} s", self.strand_time(b.at));
+                let mut text = told!("{name}   •   {strand_time}   •   {secs:.2} s", name = own(name), strand_time = self.strand_time(b.at), secs);
                 let links = self.now.session.links_of(b);
                 if links > 1 {
-                    text += &format!("   •   Linked with {} more", links - 1);
+                    text += &told!("   •   Linked with {links} more", links = links - 1);
                 }
                 if b.cycle.is_some() {
-                    text += "   •   Repeats";
+                    text += say("   •   Repeats");
                 }
                 if b.muted {
-                    text += "   •   Muted";
+                    text += say("   •   Muted");
                 }
-                text
+                text.into()
             }
-            all => format!("{} automation clips selected", all.len()),
+            all => said!("{all} automation clips selected", all = all.len()),
         };
+        self.status = said;
     }
     /// Why something cannot be done now.
     pub(super) fn blocks_refusal(&self, place: &Place, d: Deed) -> Option<&'static str> {

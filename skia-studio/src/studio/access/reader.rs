@@ -442,7 +442,7 @@ impl Stage {
         self.r.events.clear();
         if let Err(e) = super::super::shell_tests::key(&mut self.a, k) {
             // As the main loop reports it.
-            self.a.status = format!("{e:#}");
+            self.a.status = format!("{e:#}").into();
             self.a.access_fail(&format!("{e:#}"));
         }
         self.settle();

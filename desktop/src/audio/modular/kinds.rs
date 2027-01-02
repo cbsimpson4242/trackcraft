@@ -6,6 +6,7 @@
 //! and settings to the end of their list.
 use super::spec::{choice, lin, log, Spec, Unit::*};
 use crate::audio::io::{ports::MOST, Jack};
+use crate::lang::twice::{self, LEVEL_METER, MATHS_ADD, MATHS_POWER, MATHS_SCALE, MATHS_WRAP};
 
 /// The rate of the engine in Hz.
 /// Where the crusher leaves the sound alone.
@@ -123,7 +124,7 @@ impl Family {
             Family::Math => "Maths",
             Family::Logic => "Logic",
             Family::Sequence => "Sequences",
-            Family::Display => "Displays",
+            Family::Display => twice::arm::PICTURES,
         }
     }
 }
@@ -141,7 +142,7 @@ pub struct Info {
 }
 
 macro_rules! kinds {
-    ($($id:ident $name:literal $family:ident $about:literal
+    ($($id:ident $name:tt $family:ident $about:literal
         [$($i:expr),*] [$($o:expr),*] $params:expr;)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
         pub enum Kind {
@@ -506,7 +507,7 @@ kinds! {
     Drive "Drive" Shaper "Soft, hard or folding distortion"
         [AUDIO, ctl("Drive")] [AUDIO]
         [
-            choice("Shape", &["Soft", "Hard", "Fold"]),
+            choice("Shape", &["Soft", "Hard", twice::WAVE_FOLD]),
             lin("Drive", 0., 36., 6., Db),
             lin("Output", -36., 12., 0., Db),
             MIX
@@ -530,7 +531,7 @@ kinds! {
         ];
     Math "Math" Math "Five operations in one"
         [ctl("A"), ctl("B").or(Normal::Param(1))] [ctl("Out")]
-        [choice("Do", &["Add", "Subtract", "Multiply", "Lowest", "Highest"]), B];
+        [choice("Do", &[twice::MATHS_ADD, "Subtract", "Multiply", "Lowest", "Highest"]), B];
     Slew "Slew" Envelope "Rounds off steps, up and down apart"
         [ctl("In")] [ctl("Out")]
         [log("Rise", 0.1, 5000., 50., Ms), log("Fall", 0.1, 5000., 50., Ms)];
@@ -632,11 +633,11 @@ kinds! {
         [phase("Phase"), ctl("Bend")] [phase("Phase")] [lin("Bend", -1., 1., 0.5, Number)];
     Pinch "Pinch" Phase "Squeezes both halves towards the middle or the ends"
         [phase("Phase"), ctl("Pinch")] [phase("Phase")] [lin("Pinch", -1., 1., 0.5, Number)];
-    Wrap "Wrap" Phase "Keeps only the fraction, 0 to 1"
+    Wrap MATHS_WRAP Phase "Keeps only the fraction, 0 to 1"
         [ctl("In")] [phase("Phase")] [];
     Reverse "Reverse" Phase "Runs a phase backwards" [phase("Phase")] [phase("Phase")] [];
     PhaseScale "Phase scale" Phase "Several cycles for each one coming in, hard-synced"
-        [phase("Phase"), ctl("Scale")] [phase("Phase")] [lin("Scale", 0., 32., 2., Number)];
+        [phase("Phase"), ctl("Scale")] [phase("Phase")] [lin(MATHS_SCALE, 0., 32., 2., Number)];
     PhaseShift "Phase shift" Phase "Starts the cycle somewhere else"
         [phase("Phase"), ctl("Shift")] [phase("Phase")] [lin("Shift", 0., 1., 0.25, Percent)];
     PhaseReset "Phase reset" Phase "Starts the cycle over on a trigger"
@@ -932,7 +933,7 @@ kinds! {
             lin("High", 0., 1., 1., Percent),
             lin("Curve", -1., 1., 0., Number)
         ];
-    Meter "Meter" Display "Shows a level and passes it on" [AUDIO] [AUDIO] [];
+    Meter LEVEL_METER Display "Shows a level and passes it on" [AUDIO] [AUDIO] [];
     Scope "Scope" Display "Draws a signal and passes it on" [ctl("In")] [ctl("Out")] [];
 
     // ------------------------------------------------------------- pitch
@@ -960,7 +961,7 @@ kinds! {
     // ------------------------------------------------------------- maths
     Constant "Constant" Math "A steady value over a wide range"
         [] [ctl("Out")] [lin("Value", -128., 128., 1., Number)];
-    Add "Add" Math "A + B" [ctl("A"), ctl("B").or(Normal::Param(0))] [ctl("Out")] [B];
+    Add MATHS_ADD Math "A + B" [ctl("A"), ctl("B").or(Normal::Param(0))] [ctl("Out")] [B];
     Subtract "Subtract" Math "A - B" [ctl("A"), ctl("B").or(Normal::Param(0))] [ctl("Out")] [B];
     Multiply "Multiply" Math "A x B"
         [ctl("A"), ctl("B").or(Normal::Param(0))] [ctl("Out")] [B_ONE];
@@ -972,7 +973,7 @@ kinds! {
         [ctl("A"), ctl("B").or(Normal::Param(0))] [ctl("Out")] [B];
     Absolute "Absolute" Math "Distance from 0" [ctl("In")] [ctl("Out")] [];
     Negate "Negate" Math "Changes the sign" [ctl("In")] [ctl("Out")] [];
-    Power "Power" Math "A to the power of B, keeping the sign of A"
+    Power MATHS_POWER Math "A to the power of B, keeping the sign of A"
         [ctl("A"), ctl("B").or(Normal::Param(0))] [ctl("Out")] [lin("B", 0., 8., 2., Number)];
     Exponent "Exponent" Math "2 to the power of the input"
         [ctl("In")] [ctl("Out")] [];
@@ -1168,7 +1169,7 @@ kinds! {
     PhaseLag "Phase lag" Phase "Follows a phase the shorter way round, with a delay"
         [phase("Phase")] [phase("Phase")] [log("Time", 0.1, 10000., 20., Ms)];
     PhaseMirror "Phase mirror" Phase "Scales a phase and folds it back at both ends"
-        [phase("Phase"), ctl("Scale")] [phase("Phase")] [lin("Scale", 0., 32., 2., Number)];
+        [phase("Phase"), ctl("Scale")] [phase("Phase")] [lin(MATHS_SCALE, 0., 32., 2., Number)];
     PhaseWave "Phase wave" Phase "Bends a phase by a sine that runs along with it"
         [phase("Phase"), ctl("Depth")] [phase("Phase")]
         [
@@ -1257,7 +1258,7 @@ kinds! {
                 choice("Clock", &["Time", "Tempo"]),
                 log("Length", 1., 60000., 1000., Ms),
                 log("Beats", 0.0625, 64., 4., Beats),
-                choice("Held", &["Through", "Hold", "Loop", "Bounce"]),
+                choice("Held", &["Through", "Hold", "Loop", twice::BALL_BOUNCE]),
                 lin("Hold at", 1., 16., 3., Whole),
                 lin("Loop at", 1., 16., 2., Whole)
             ],
@@ -1293,7 +1294,7 @@ kinds! {
                 "Model",
                 &["Low 12 dB", "Low 24 dB", "High 12 dB", "High 24 dB", "Band 6 dB", "Band 12 dB"]
             ),
-            choice("Clips", &["Softly", "Hard", "One side"])
+            choice(twice::WAVE_CLIPS, &["Softly", "Hard", "One side"])
         ];
     DriveSvf "Driven multi" Filter "Low, band and high from a filter that growls when driven"
         [AUDIO, pitch("Cutoff"), ctl("Resonance")]
@@ -1393,7 +1394,7 @@ kinds! {
     Character "Colour drive" Shaper "Five drives behind one knob, from round to splintered"
         [AUDIO, ctl("Drive")] [AUDIO]
         [
-            choice("Colour", &["Round", "Snap", "Lift", "Whistle", "Splinter"]),
+            choice("Colour", &["Round", twice::DRUM_SNAP, "Lift", "Whistle", "Splinter"]),
             lin("Drive", 0., 1., 0.4, Percent),
             choice("Smooth", OFF_ON),
             OUTPUT,
@@ -1540,7 +1541,7 @@ kinds! {
             ["Copy 1", "Copy 2", "Copy 3", "Copy 4", "Copy 5", "Copy 6", "Copy 7", "Copy 8"],
         ]);
     StackGate "Stack switch" Mix "Lets some copies of a stack through"
-        [AUDIO, ctl("Only")] [AUDIO, gate("Open")]
+        [AUDIO, ctl("Only")] [AUDIO, gate(twice::IS_OPEN)]
         [
             choice("Copy 1", ON_OFF),
             choice("Copy 2", ON_OFF),
@@ -1564,7 +1565,7 @@ kinds! {
         [AUDIO] [AUDIO] [lin("Amount", 0., 1., 1., Percent), lin("Curve", -1., 1., 0., Number)];
     Average "Average" Level "Mean of the last moments"
         [ctl("In")] [ctl("Out")]
-        [log("Time", 0.05, 1000., 10., Ms), choice("Of", &["Values", "Power"])];
+        [log("Time", 0.05, 1000., 10., Ms), choice("Of", &["Values", twice::MATHS_POWER])];
     Bender "Curve" Level "Bends a signal between 0 and 1, or on both sides of 0"
         [ctl("In"), ctl("Bend")] [ctl("Out")]
         [lin("Bend", -1., 1., 0.5, Number), choice("Range", &["Positive", "Both ways"])];
@@ -1690,7 +1691,7 @@ kinds! {
     ToDb "To dB" Math "Decibels of a level" [ctl("In")] [ctl("Out")] [];
     FromDb "From dB" Math "Level of so many decibels" [ctl("In")] [ctl("Out")] [];
     WholePower "Whole power" Math "The input multiplied by itself so many times"
-        [ctl("In")] [ctl("Out")] [lin("Power", -9., 9., 2., Whole)];
+        [ctl("In")] [ctl("Out")] [lin(MATHS_POWER, -9., 9., 2., Whole)];
     Root "Root" Math "Square, cube and higher roots, keeping the sign"
         [ctl("In")] [ctl("Out")] [lin("Degree", 1., 9., 2., Whole)];
 

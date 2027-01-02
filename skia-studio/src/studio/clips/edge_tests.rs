@@ -147,7 +147,7 @@ fn several_clips_of_every_kind_get_one_factor_and_one_step() -> Result<()> {
     a.press(x, y)?;
     a.motion(x + by, y);
     let s = a.clips_stretching().context("nothing is stretched")?;
-    assert_eq!((s.label.as_str(), s.edge), ("\u{d7}1.5", (KEYS, BAR + 2 * BEAT)));
+    assert_eq!((s.label.as_ref(), s.edge), ("\u{d7}1.5", (KEYS, BAR + 2 * BEAT)));
     assert_eq!(s.later, [(SOUND, 0, 3 * BAR), (HITS, 0, 3 * BAR)]);
     assert!(a.status.contains("1.5"));
     assert_eq!(spans(&a, BASS), [(0, BAR + 2 * BEAT)], "notes are there at once");

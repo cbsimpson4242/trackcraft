@@ -53,7 +53,7 @@ fn all_keys() -> impl Iterator<Item = Option<ProjectKey>> {
     [None].into_iter().chain(keys.map(Some))
 }
 fn name_of(key: Option<ProjectKey>) -> String {
-    key.map_or("No key".into(), |k| k.label())
+    key.map_or(say("No key").into(), |k| k.told())
 }
 
 impl Studio {
@@ -67,11 +67,11 @@ impl Studio {
     fn key_set(&mut self, key: Option<ProjectKey>) -> Result<()> {
         let at = self.cursor;
         let label = match key {
-            Some(k) => format!("Key {}", k.label()),
-            None => "No key".into(),
+            Some(k) => told!("Key {what}", what = k.told()),
+            None => say("No key").into(),
         };
         if key == self.key_here() {
-            self.status = format!("{label} already");
+            self.status = said!("{label} already", label);
             return Ok(());
         }
         self.arrange_change(&label, |s| {
@@ -87,7 +87,7 @@ impl Studio {
     /// Begin a key at the playhead.
     fn key_begin(&mut self, key: Option<ProjectKey>) -> Result<()> {
         let at = self.cursor;
-        let label = format!("{} from {}", name_of(key), self.now.session.position(at));
+        let label = told!("{name_of} from {position}", name_of = name_of(key), position = self.now.session.position(at));
         self.arrange_change(&label, |s| s.tonal.change(at, key))
     }
     pub(super) fn key_scope(&mut self, change: bool) -> Result<()> {
@@ -128,7 +128,7 @@ impl Studio {
     /// Take the change before the playhead away, or the key of the start.
     pub(in crate::studio) fn key_remove(&mut self) -> Result<()> {
         if let Some(why) = self.no_key_here() {
-            anyhow::bail!(why);
+            bail!(why);
         }
         let at = self.cursor;
         self.arrange_change("Key removed", |s| {
@@ -163,7 +163,7 @@ impl Studio {
         if !(self.start..self.start + self.span).contains(&at) {
             self.start = at.saturating_sub(self.span / 8).min(last);
         }
-        self.status = name_of(self.key_here());
+        self.status = name_of(self.key_here()).into();
         Ok(())
     }
     /// Where the change in force would go, a grid step away.
@@ -185,7 +185,7 @@ impl Studio {
     }
     /// Move the change in force by a grid step, and the playhead with it.
     pub(in crate::studio) fn key_nudge(&mut self, d: i32) -> Result<()> {
-        let (i, to) = self.key_place(d).map_err(|why| anyhow::anyhow!(why))?;
+        let (i, to) = self.key_place(d).map_err(|why| anyhow!(why))?;
         self.arrange_change("Move key change", |s| {
             s.tonal.marks[i].frame = to;
             Ok(())
@@ -219,9 +219,9 @@ impl Studio {
                 let mark = if on { "✓ " } else { "" };
                 entry(
                     n,
-                    format!("{mark}{}", l.name),
-                    format!("Track {}", i + 1),
-                    about.into(),
+                    told!("{mark}{name}", mark, name = l.name),
+                    told!("Track {number}", number = i + 1),
+                    say(about).into(),
                 )
             };
             return self
@@ -234,17 +234,17 @@ impl Studio {
         let line = |(n, key): (usize, Option<ProjectKey>)| match key {
             None => entry(
                 n,
-                "No key".into(),
-                "Key".into(),
-                "Every note belongs".into(),
+                say("No key").into(),
+                say("Key").into(),
+                say("Every note belongs").into(),
             ),
             Some(k) => {
                 let root = i32::from(k.root);
                 let notes: Vec<_> = (0..k.count()).map(|i| k.letter(k.nth(i))).collect();
                 entry(
                     n,
-                    k.label(),
-                    format!("Key of {}", k.letter(root)),
+                    k.told(),
+                    told!("Key of {letter}", letter = k.letter(root)),
                     notes.join("  "),
                 )
             }
@@ -327,15 +327,15 @@ impl Studio {
                 let on = s.on;
                 self.midi.roll.step_drop();
                 self.status = match on {
-                    true => format!(
-                        "Step input   •   Steps of {}   •   {}",
-                        self.midi.roll.desk_value(Act::StepLength),
-                        match self.control.ports.listening() {
-                            Some(name) => format!("Listening to {name}"),
-                            None => "Choose a MIDI input on F4".into(),
+                    true => said!(
+                        "Step input   •   Steps of {desk_value}   •   {what}",
+                        desk_value = self.midi.roll.desk_value(Act::StepLength),
+                        what = match self.control.ports.listening() {
+                            Some(name) => told!("Listening to {name}", name),
+                            None => say("Choose a MIDI input on F4").into(),
                         }
                     ),
-                    false => "Step input off".into(),
+                    false => say("Step input off").into(),
                 };
                 Ok(())
             }
@@ -354,14 +354,14 @@ impl Studio {
                 }
                 self.midi.roll.tools.ghosted = on;
                 self.status = match (on, self.ghost_tracks().len()) {
-                    (false, _) => "Ghost notes off".into(),
-                    (_, 0) => "No other track has notes".into(),
-                    (_, n) => format!("Ghost notes of {}", arrange::count(n, "track")),
+                    (false, _) => say("Ghost notes off").into(),
+                    (_, 0) => say("No other track has notes").into(),
+                    (_, n) => said!("Ghost notes of {what}", what = arrange::count(n, "track")),
                 };
                 Ok(())
             }
             Act::GhostTracks => match self.note_tracks().is_empty() {
-                true => Err(anyhow::anyhow!("No other track has notes")),
+                true => Err(anyhow!("No other track has notes")),
                 false => self.show_list(Scope::Ghosts),
             },
             Act::Tint => self.note_tint(d.into()),
@@ -421,7 +421,7 @@ impl Studio {
     pub(super) fn desk_done(&mut self, act: Act, d: i8) {
         let item = desk::item_of(act, d).filter(|i| i.look != Look::Do);
         if let Some(item) = item {
-            self.status = format!("{}   •   {}", item.name, self.midi.roll.desk_value(act));
+            self.status = said!("{name}   •   {desk_value}", name = item.name, desk_value = self.midi.roll.desk_value(act));
         }
         let roll = &self.midi.roll;
         match act {
@@ -432,10 +432,10 @@ impl Studio {
                 self.tools_ring(&chord);
             }
             Act::Fold if roll.tools.fold == Fold::Key && !roll.keyed() => {
-                self.status = "Every row belongs   •   Choose a key for the project first".into();
+                self.status = say("Every row belongs   •   Choose a key for the project first").into();
             }
             Act::InKey if roll.tools.in_key && !roll.keyed() => {
-                self.status = "Steps are semitones until the project has a key".into();
+                self.status = say("Steps are semitones until the project has a key").into();
             }
             Act::Rest | Act::Tie | Act::Back => {
                 if act == Act::Tie {
@@ -445,7 +445,7 @@ impl Studio {
                 self.midi.roll.step_show(grid);
                 let roll = &self.midi.roll;
                 let at = roll.meters.place(roll.step_at());
-                self.status = format!("{}   •   Next step at {at}", item_name(act));
+                self.status = said!("{item_name}   •   Next step at {at}", item_name = item_name(act), at);
             }
             _ => {}
         }
@@ -611,7 +611,7 @@ impl Studio {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
                 Err(e) => {
                     self.midi.roll.audition = false;
-                    self.status = format!("Note preview off   •   {e}");
+                    self.status = said!("Note preview off   •   {e}", e);
                     return false;
                 }
             }
@@ -637,7 +637,7 @@ impl Studio {
         let cue = self.play.as_mut().map(|p| &mut p.cue);
         if let Some(cue) = cue.or(self.midi.idle_cue.as_mut()) {
             if let Err(e) = cue.send(m) {
-                self.status = e.to_string();
+                self.status = e.to_string().into();
             }
         }
     }
@@ -679,9 +679,9 @@ impl Studio {
                 let all = keys.iter().map(|k| key::note_name(*k, named));
                 all.collect::<Vec<_>>().join(" ")
             }
-            _ => "No notes".into(),
+            _ => say("No notes").into(),
         };
-        self.status = format!("{what} at {}", self.midi.roll.meters.place(tick as u32));
+        self.status = said!("{what} at {place}", what, place = self.midi.roll.meters.place(tick as u32));
     }
     /// Move the playhead along the grid and hear the notes there.
     fn scrub(&mut self, d: i8) -> Result<()> {

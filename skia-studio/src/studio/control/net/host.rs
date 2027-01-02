@@ -148,7 +148,7 @@ pub fn target(text: &str) -> Option<SocketAddr> {
 /// A message as the monitor shows it.
 pub fn shown(address: &str, values: &[Value]) -> String {
     let all: Vec<String> = values.iter().take(16).map(Value::show).collect();
-    let text = format!("{address} {}", all.join(" "));
+    let text = format!("{address} {all}", all = all.join(" "));
     text.trim_end().chars().take(200).collect()
 }
 /// Kinds of command that a message may run. A kind that is not here, such as
@@ -226,6 +226,7 @@ pub fn allowed(id: &str) -> bool {
         "mixer.open",
         "view.theme",
         "view.scale",
+        "help.language",
         "go.display",
         "go.start",
         "go.templates",
@@ -283,21 +284,21 @@ impl Net {
             _ => None,
         };
         let Some(to) = at.and_then(|a| target(a)) else {
-            return Err(format!(
-                "Messages to {} are not allowed. Add the address on the controllers page",
-                to.show()
+            return Err(told!(
+                "Messages to {show} are not allowed. Add the address on the controllers page",
+                show = to.show()
             ));
         };
         let fine = address.starts_with('/')
             && address.len() <= osc::ADDRESS
             && address.bytes().all(|b| (33..127).contains(&b));
         if !fine {
-            return Err(format!("\"{address}\" is no address. It begins with /"));
+            return Err(told!("\"{address}\" is no address. It begins with /", address = lang::own(address)));
         }
         let m = Message::new(address, values.iter().flat_map(Arg::of).collect());
         let bytes = osc::write(&m);
         if bytes.len() > osc::PACKET {
-            return Err("This message is too long".into());
+            return Err(crate::lang::say("This message is too long").into());
         }
         if let Some(s) = self
             .server
@@ -312,7 +313,7 @@ impl Net {
                 let host: IpAddr = match (near, to.is_ipv4()) {
                     (true, true) => Ipv4Addr::LOCALHOST.into(),
                     (false, true) => Ipv4Addr::UNSPECIFIED.into(),
-                    _ => return Err("Only addresses with four numbers can be sent to".into()),
+                    _ => return Err(crate::lang::say("Only addresses with four numbers can be sent to").into()),
                 };
                 let s = UdpSocket::bind((host, 0)).map_err(|e| e.to_string())?;
                 s.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -322,7 +323,7 @@ impl Net {
                 let _ = s.send_to(&bytes, to);
             }
         }
-        Ok(format!("{to}   {}", shown(address, values)))
+        Ok(format!("{to}   {shown}", shown = shown(address, values)))
     }
     fn answer(&self, to: SocketAddr, all: &[Message]) {
         if let Some(s) = &self.server {
@@ -557,13 +558,13 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
                     (Spot::Command, _) if many => Err("Commands are run one by one".into()),
                     // What comes after one that is gone is counted anew.
                     (Spot::Song(_) | Spot::Mover(_), Some(_)) if many => {
-                        Err(format!("{} is done one by one", x.address))
+                        Err(format!("{address} is done one by one", address = x.address))
                     }
                     _ => within(w, x.place, &x.at, |w| w.act(x.place, &x.at, &values)),
                 }
             }
             _ if values.is_empty() && !readable(x.place) => {
-                Err(format!("{} takes a value", x.address))
+                Err(format!("{address} takes a value", address = x.address))
             }
             _ if values.is_empty() => match w.read(x.place, &x.at, x.aspect) {
                 Ok(v) => {
@@ -578,7 +579,7 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
             _ if !x.place.write
                 || matches!(x.aspect, Aspect::Text | Aspect::Name | Aspect::Steps) =>
             {
-                Err(format!("{} can only be read", x.address))
+                Err(format!("{address} can only be read", address = x.address))
             }
             _ => within(w, x.place, &x.at, |w| {
                 w.write(x.place, &x.at, x.aspect, &values[0])
@@ -635,20 +636,21 @@ impl Studio {
         self.net_change(|s| s.on ^= true);
         let n = &self.control.net;
         self.status = match (n.set.on, n.listening(), n.trouble()) {
-            (false, ..) => "Network control off".into(),
+            (false, ..) => crate::lang::say("Network control off").into(),
             (_, Some(at), _) if at.ip().is_loopback() => {
-                format!(
-                    "Network control on port {}   •   This computer only",
-                    at.port()
+                said!(
+                    "Network control on port {port}   •   This computer only",
+                    port = at.port()
                 )
             }
             (_, Some(at), _) => {
-                format!(
-                    "Network control on port {}   •   Any computer can reach it",
-                    at.port()
+                said!(
+                    "Network control on port {port}   •   Any computer can reach it",
+                    port = at.port()
                 )
             }
-            (.., why) => why.unwrap_or("Network control is starting").into(),
+            (.., Some(why)) => why.to_string().into(),
+            _ => crate::lang::say("Network control is starting").into(),
         };
         Ok(())
     }
@@ -769,7 +771,7 @@ impl Studio {
     fn net_message(&mut self, from: SocketAddr, m: Message, at: Instant) {
         let i = self.net_client(from, at);
         let values: Vec<Value> = m.args.iter().map(Arg::value).collect();
-        let line = format!("{from}   {}", shown(&m.address, &values));
+        let line = format!("{from}   {shown}", shown = shown(&m.address, &values));
         self.control.net.feed.add(at, Way::In, line);
         if self.stations_far(from, &m.address, &values, at) {
             return;
@@ -836,7 +838,7 @@ impl Studio {
         let now = Instant::now();
         for m in all.iter().take(8) {
             let values: Vec<Value> = m.args.iter().map(Arg::value).collect();
-            let line = format!("{to}   {}", shown(&m.address, &values));
+            let line = format!("{to}   {shown}", shown = shown(&m.address, &values));
             self.control.net.feed.add(now, Way::Out, line);
         }
         self.control.net.answer(to, &all);
@@ -861,8 +863,8 @@ impl Studio {
         let count = out.len();
         if all.len() > count {
             out.push(trouble(format!(
-                "{whose} has {} settings, and a list holds {count}",
-                all.len()
+                "{whose} has {all} settings, and a list holds {count}",
+                all = all.len()
             )));
         }
         let count = Arg::Int(count as i32);

@@ -60,8 +60,8 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     triangle(d, x + 13., y + 15., g.open, ink);
     // The whole of it is written below, where the fader of others is.
     let rest = s.lane == Lane::Stem(REST);
-    let name = if rest { "No type" } else { &s.name };
-    let name = fit_bold(d, name, 11., w - 28.);
+    let name = if rest { say("No type") } else { &s.name };
+    let name = fit_bold(d, own(name), 11., w - 28.);
     d.bold(x + 22., y + 15., 11., &name, TEXT);
     d.hit(fold, x + 3., y + 5., 19., 20.);
     let (ix, iw) = (x + 6., w - 12.);
@@ -75,7 +75,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     let count = g.strips.len();
     if lines > 0 {
         let hidden = (count + 1).saturating_sub(lines);
-        let label = format!("{count} strip{}", if count == 1 { "" } else { "s" });
+        let label = counted!(count, "{n} strip", "{n} strips");
         let hot = heat(v, fold);
         d.text(ix + 4., at + 7.5, 10., &label, mix(DIM, TEXT, hot));
         for k in 1..lines {
@@ -84,7 +84,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
             if hidden > 0 && k + 1 == lines {
                 let left = g.strips[k - 1..].iter().filter_map(|i| m.strips.get(*i));
                 let names: Vec<&str> = left.map(|s| &*s.name).collect();
-                let text = fit(d, &names.join(", "), 10., iw - 8.);
+                let text = fit(d, names.join(", "), 10., iw - 8.);
                 d.text(ix + 4., ly + 7.5, 10., &text, MID);
                 break;
             }
@@ -109,7 +109,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     d.text(ix + 4., py, 10., "Trim", DIM);
     let a = part(Part::Volume(id));
     let gain = v.studio.value_now(a).map_or(s.gain as f32, |x| x * 2.);
-    d.right(x + w - 8., py, 10., &told(gain), TEXT);
+    d.right(x + w - 8., py, 10., told(gain), TEXT);
     at += pan_h();
     let keys_y = y + h - key_h() - 7.;
     let level = m.level(s.lane);

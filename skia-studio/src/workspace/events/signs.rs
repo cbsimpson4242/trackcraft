@@ -173,10 +173,10 @@ pub fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, at: (f32, f
         let first = f(&o);
         match all.iter().all(|o| f(o) == first) {
             true => first,
-            false => "Mixed".into(),
+            false => lang::say("Mixed").into(),
         }
     };
-    let signed = |x: i8| if x == 0 { "0".into() } else { format!("{x:+}") };
+    let signed = |x: i8| if x == 0 { "0".into() } else { told!("{x:+}", x) };
     let any = |f: fn(&Operators) -> bool| all.iter().any(f);
     let knob = |a: Act, name: &'static str, value: String, on: bool| (Part::Knob(Dial::Act(a)), name, value, on);
     let go = Part::Do;
@@ -190,8 +190,8 @@ pub fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, at: (f32, f
         let plays = |o: &Operators| i < o.cycles && o.mask >> i & 1 != 0;
         let value = say(&|o| match (i < o.cycles, plays(o)) {
             (false, _) => "-".into(),
-            (_, true) => "Plays".into(),
-            _ => "Rests".into(),
+            (_, true) => lang::say("Plays").into(),
+            _ => lang::say("Rests").into(),
         });
         let on = all.iter().any(|o| o.cycles > 1 && plays(o));
         (go(Key::Turn(Some(i))), name, value, on)
@@ -199,8 +199,8 @@ pub fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, at: (f32, f
     let fills = Play::FILLS.iter().find(|f| f.0 == v.session.play.fill);
     let slices = on_slices(own.slices);
     let rows: [(Part, &str, String, bool); 21] = [
-        knob(Act::Chance, "Chance", say(&|o| format!("{}%", o.chance)), any(|o| o.chance < 100)),
-        (go(Key::When(1)), "Plays", say(&|o| o.occurrence.name().into()), any(|o| o.occurrence != Occurrence::Always)),
+        knob(Act::Chance, "Chance", say(&|o| told!("{chance}%", chance = o.chance)), any(|o| o.chance < 100)),
+        (go(Key::When(1)), "Plays", say(&|o| lang::say(o.occurrence.name()).into()), any(|o| o.occurrence != Occurrence::Always)),
         (go(Key::Fills(1)), "Fills", fills.map_or("-", |f| f.1).into(), v.session.play.fill > 0),
         knob(Act::Passes, "Passes", say(&|o| o.cycles.to_string()), any(|o| o.cycles > 1)),
         pass(0, "Pass 1"),
@@ -212,10 +212,10 @@ pub fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, at: (f32, f
         pass(6, "Pass 7"),
         pass(7, "Pass 8"),
         knob(Act::Repeats, "Repeats", say(&|o| if o.rate > 0 { "-".into() } else { o.repeats.to_string() }), any(|o| o.repeats > 1 && o.rate == 0)),
-        knob(Act::Rate, "Rate", say(&|o| rate_name(o.rate).into()), any(|o| o.rate > 0)),
+        knob(Act::Rate, "Rate", say(&|o| lang::say(rate_name(o.rate)).into()), any(|o| o.rate > 0)),
         knob(Act::Timing, "Speed up", say(&|o| signed(o.curve)), any(|o| o.curve != 0)),
         knob(Act::Loudness, "Louder", say(&|o| signed(o.ramp)), any(|o| o.ramp != 0)),
-        (go(Key::OnSlices(1)), "On slices", slices.0.into(), !slices.1.is_default()),
+        (go(Key::OnSlices(1)), "On slices", crate::lang::say(slices.0).into(), !slices.1.is_default()),
         run(Key::Plain, "Remove"),
         run(Key::Reseed, "New seed"),
         run(Key::WriteOut(false), "Write out"),

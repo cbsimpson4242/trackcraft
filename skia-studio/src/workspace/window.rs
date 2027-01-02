@@ -4,6 +4,7 @@
 //! `studio/windows.rs`.
 use super::*;
 use crate::bridge::Hit;
+use crate::paint::fitting;
 use crate::studio::{
     keymap::Chord,
     touch::held::Mod,
@@ -45,12 +46,15 @@ pub(super) fn button(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
 pub fn pane(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     wear(v.look);
     d.rect(0., 0., w, h, 0., INK);
-    panels(d, v, w, h);
-    browser::carried(d, v);
-    hands::mark(d, v, w, h);
+    fitting::within(d, |d| {
+        panels(d, v, w, h);
+        browser::carried(d, v);
+        hands::mark(d, v, w, h);
+    });
 }
 /// Behind everything.
 pub fn ground(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    fitting::begin();
     wear(v.look);
     room::set(v.studio.touch_mode());
     d.rect(0., 0., w, h, 0., INK);
@@ -58,6 +62,16 @@ pub fn ground(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
 /// Everything around the panes, and lists and questions above them. `end` is
 /// where the panes end, and `seen` what can be pointed at in them.
 pub fn frame(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    panes: &[(Rect, String)],
+    seen: &[Hit],
+    (w, h): (f32, f32),
+    end: f32,
+) {
+    fitting::within(d, |d| around(d, v, panes, seen, (w, h), end));
+}
+fn around(
     d: &mut Draw<'_>,
     v: &View<'_>,
     panes: &[(Rect, String)],
@@ -123,14 +137,16 @@ pub fn frame(
     d.canvas.scale((zoom, zoom));
     let (sx, sy) = (d.sx, d.sy);
     (d.sx, d.sy) = (sx * zoom, sy * zoom);
-    d.over();
-    entry::draw(d, v, w / zoom, h / zoom);
-    d.over();
-    dialog::draw(d, v, w / zoom, h / zoom);
-    d.over();
-    comment::draw(d, v, w / zoom, h / zoom);
-    d.over();
-    palette::draw(d, v, w / zoom, h / zoom);
+    fitting::apart(d, |d| {
+        d.over();
+        entry::draw(d, v, w / zoom, h / zoom);
+        d.over();
+        dialog::draw(d, v, w / zoom, h / zoom);
+        d.over();
+        comment::draw(d, v, w / zoom, h / zoom);
+        d.over();
+        palette::draw(d, v, w / zoom, h / zoom);
+    });
     (d.sx, d.sy) = (sx, sy);
     d.canvas.restore();
     for h in &mut d.hits[first..] {
@@ -151,7 +167,8 @@ fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, k: Option<usize>) {
     d.rect(w / 2. - 18., y + 2., 36., 2., 0., mix(FAINT, TEXT, hot));
     d.hit(a, 0., y - 2., w, GAP + 4.);
 }
-fn folded(d: &mut Draw<'_>, v: &View<'_>, k: usize, name: &str, w: f32, y: f32) {
+fn folded(d: &mut Draw<'_>, v: &View<'_>, k: usize, name: impl Show, w: f32, y: f32) {
+    let name = &name.said();
     let a = Action::Window(Part::Pane(k as u8));
     let hot = heat(v, a);
     d.shade(0., y, w, BAR, mix(BAR_HIGH, LIFT, hot * 0.1), BAR_LOW);
@@ -177,10 +194,11 @@ fn plate(
     x: f32,
     y: f32,
     w: f32,
-    label: &str,
+    label: impl Show,
     lit: bool,
     sign: bool,
 ) {
+    let label = &label.said();
     let h = DECK - 5.;
     let solid = matches!(a, Action::Play | Action::Record);
     key(
@@ -249,16 +267,16 @@ fn above(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
             v.status
         };
         let at = bars(v, v.cursor);
-        if d.measure(text, 10.) <= room {
+        if d.measure(own(text), 10.) <= room {
             d.bold(x + 8., 17., 15., &at, TEXT);
-            let (text, size) = snug(d, text, 11., room);
+            let (text, size) = snug(d, own(text), 11., room);
             d.text(x + 8., 37., size, &text, MID);
         } else {
             // In two lines, and what is left over goes as ever.
             d.bold(x + 8., 13., 13., &at, TEXT);
-            let lines = palette::wrap(d, text, 10., room);
+            let lines = palette::wrap(d, own(text), 10., room);
             d.text(x + 8., 29., 10., &lines[0], MID);
-            let rest = fit(d, &lines[1..].join(" "), 10., room);
+            let rest = fit(d, lines[1..].join(" "), 10., room);
             d.text(x + 8., 41., 10., &rest, MID);
         }
     }

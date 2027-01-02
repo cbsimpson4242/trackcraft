@@ -1,0 +1,17 @@
+area: Sounds and presets
+note: Written without a review by a native speaker, and needs one. The same goes for the words of the interface in interface.lang.
+order: 40
+
+# page.browser
+title: Navegador
+see: guide.sounds, page.project-inside, panel.browser-filters, page.previews, page.presets, page.collections, panel.browser-window, page.settings-library
+Una lista de todo lo que se puede poner en un proyecto: dispositivos tal como vienen, presets, muestras, archivos MIDI, proyectos y plug-ins. <file.library> la abre como un panel a la derecha del arreglo. La misma tecla la cierra, o le devuelve las teclas si las tiene otra cosa.
+Escribe para buscar. Cada palabra tiene que estar en algún lugar del nombre, las etiquetas, el autor o el comentario de un resultado, en cualquier orden. Los nombres del programa valen en su idioma y en inglés. Las flechas recorren los resultados, y la parte inferior del panel cuenta más sobre el elegido.
+## Usar un resultado
+<browse.use> lo pone donde corresponde. Un dispositivo o un efecto va a la pista seleccionada, o al bus cuya página está abierta. Un instrumento ocupa el lugar del que hay; si la pista contiene audio, recibe una pista propia. Una curva de automatización va a la curva de la [page.automation|página de automatización], y una [panel.curves|curva dibujada] al modulador, módulo o dispositivo que tiene el foco. Las muestras, los clips y los patrones de batería van al cabezal, o a la ranura elegida del lanzador de clips. Un proyecto se abre en una pestaña, y <browse.inside> muestra en su lugar [page.project-inside|lo que hay en él]. Un archivo MIDI se convierte en pistas nuevas. <browse.use-new> hace siempre una pista nueva.
+Con el puntero, haz doble clic en un resultado, o arrástralo a una pista, una ranura, un dispositivo, un pad de batería o el espacio vacío bajo las pistas. Un marco muestra adónde irá. Deshacer lo quita en un solo paso.
+## Teclas y letras
+Mientras el navegador tiene las teclas, las letras son de la búsqueda, también cuando el teclado del ordenador toca notas. <browse.close> devuelve las teclas al proyecto y deja el panel abierto. Si la ayuda está abierta al lado, las teclas las tiene aquello a lo que fuiste por última vez.
+! file.library browse.use browse.use-new browse.close browse.swap
+! browse.up browse.down browse.page-up browse.page-down browse.first browse.last
+! browse.erase browse.wipe browse.sort browse.sort-back

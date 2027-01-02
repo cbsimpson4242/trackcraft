@@ -130,7 +130,7 @@ pub(super) fn autos(
             (true, _) => ON_AMBER,
             _ => MID,
         };
-        let label = fit(d, label, 10., w - 2.);
+        let label = fit(d, known(label), 10., w - 2.);
         d.center(at + w / 2., y + h / 2., 10., &label, ink);
         d.hit(a, at, y - 1., w, h + 2.);
         at += w + 3.;
@@ -248,7 +248,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32, f32)) {
     // Its whole name, as a send or a setting of a device needs one.
     let plain = matches!(now, Param::Volume | Param::Balance | Param::Mute);
     if !plain {
-        let name = fit(d, &v.studio.row_name(), 10., 150f32.min(end - at - 8.));
+        let name = fit(d, v.studio.row_name(), 10., 150f32.min(end - at - 8.));
         d.text(at + 6., y + h / 2. + 0.5, 10., &name, TEXT);
         at += d.measure(&name, 10.) + 8.;
     }
@@ -431,7 +431,7 @@ pub(super) fn menu(d: &mut Draw<'_>, v: &View<'_>, right: f32, y: f32) {
             d.rect(x + 15., cy - 3., 6., 6., 1., HOT);
         }
         d.text(x + 32., cy, 11., name, TEXT);
-        d.right(x + w - 12., cy, 10., &key_of(v, a), DIM);
+        d.right(x + w - 12., cy, 10., key_of(v, a), DIM);
         d.hit(a, x + 4., ry, w - 8., tall);
     }
 }

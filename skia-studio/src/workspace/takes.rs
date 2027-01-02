@@ -49,7 +49,7 @@ pub(super) fn badge(
     let l = axis.at(c.start as f64).max(axis.x);
     let n = t.takes.len();
     let open = v.arrange.lanes_of.is_open(i);
-    let text = format!("{n} take{}", if n == 1 { "" } else { "s" });
+    let text = counted!(n, "{n} take", "{n} takes");
     let w = d.measure(&text, 10.) + 22.;
     if r - l < w + 14. || h < 32. {
         return;
