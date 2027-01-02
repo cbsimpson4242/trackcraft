@@ -243,7 +243,7 @@ fn a_free_sweep_goes_on_in_a_new_mix() {
             new.section(section(133.));
             // A rack is only resumed by one like it.
             match change {
-                true => new.keep_rounds(&mut old),
+                true => new.keep_devices(&mut old, true),
                 false => assert!(new.resume(&mut old)),
             }
             run(&mut new, 2000, 2001, 133.);

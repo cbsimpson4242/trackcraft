@@ -760,3 +760,23 @@ fn drawing_hundreds_of_tracks_and_strips_stays_quick() -> Result<()> {
     }
     Ok(())
 }
+
+/// Choosing a clip, to edit it, leaves a song that plays where it is. While
+/// nothing plays, the playhead goes there.
+#[test]
+fn a_song_plays_on_while_clips_are_chosen() -> Result<()> {
+    let mut a = small()?;
+    click(&mut a, Clip(0, 2))?;
+    assert!(a.cursor > 4 * BAR && a.cursor < 5 * BAR);
+    a.cursor = 0;
+    let (play, mut out) = Playback::simulated(&a.now.session, 0, false, RATE)?;
+    a.live.base = Some(a.now.session.clone());
+    a.play = Some(play);
+    out.settle();
+    out.frames(4000);
+    let at = a.play.as_ref().map(Playback::position);
+    click(&mut a, Clip(1, 3))?;
+    assert_eq!(a.play.as_ref().map(Playback::position), at);
+    assert_eq!((a.now.track, a.now.clip), (1, 3));
+    Ok(())
+}

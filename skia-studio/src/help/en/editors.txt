@@ -5,7 +5,7 @@ order: 20
 title: Arrangement
 see: page.clips, page.tools, guide.grid, panel.track-head, page.folders, page.markers, page.automation, page.launcher
 The song from left to right, with a row for every track. Clips on it play when the playhead reaches them.
-Click a clip to select it, drag it to move it, also to another track. Drag its edges to trim it, and the handles at its top to fade. On empty space a click moves the playhead, and a drag frames several clips. Mark a stretch of time in the narrow band under the ruler, or by dragging with Alt held; edits such as split, delete, duplicate and loop then work on that time.
+Click a clip to select it, drag it to move it, also to another track. While nothing plays, that click moves the playhead too; a song that plays goes on. Drag its edges to trim it, and the handles at its top to fade. On empty space a click moves the playhead, and a drag frames several clips. Mark a stretch of time in the narrow band under the ruler, or by dragging with Alt held; edits such as split, delete, duplicate and loop then work on that time.
 Click the arrangement or press <view.switch> to give it the keys. Then <arrange.next-clip> goes from clip to clip and the arrows go from track to track.
 - The wheel zooms at the pointer. With Shift it moves along the song, with Alt it changes the height of the rows. Over the names of the tracks it scrolls the tracks.
 - Snap holds edits to the [guide.grid|grid]. Switch it off, or use the fine keys, to place something freely.
