@@ -97,7 +97,8 @@ fn a_newcomer_finds_the_topic() {
     for (query, _, topics) in NEWCOMER {
         let rows = index.find(query);
         let rows: Vec<&Place> = rows.iter().take(3).map(|f| &f.place).collect();
-        if !topics.split(' ').any(|t| rows.contains(&&Place::topic(t))) {
+        // A row of a page leads there as well.
+        if !topics.split(' ').any(|t| rows.iter().any(|p| p.topic == t)) {
             missed.push(format!("{query}: {rows:?}"));
         }
     }

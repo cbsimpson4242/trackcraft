@@ -104,6 +104,7 @@ impl Index {
     /// The best matches for a search, first of all those by name.
     pub fn find(&self, query: &str) -> Vec<Found> {
         const MOST: usize = 200;
+        const EXACT: i32 = 500;
         let low = query.trim().to_lowercase();
         let mut hits: Vec<(i32, usize)> = vec![];
         for (i, (f, worth)) in self.all.iter().enumerate() {
@@ -121,7 +122,9 @@ impl Index {
                     Some(own) if !low.is_empty() && own.starts_with(&low) => 40,
                     _ => 0,
                 };
-                hits.push((s + worth + begins, i));
+                // Its very name comes before all that is meant by other words.
+                let whole = f.place.row.is_none() && f.title.to_lowercase() == low;
+                hits.push((s + worth + begins + if whole { EXACT } else { 0 }, i));
             }
         }
         // Topics that only speak of it come last. Every word has to be there.

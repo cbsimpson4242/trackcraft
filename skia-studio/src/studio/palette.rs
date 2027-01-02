@@ -235,6 +235,10 @@ impl Studio {
                         _ => 0,
                     };
                     let s = s + if recent { 8 } else { 0 } - far;
+                    // Whoever types the very name of an action gets that one
+                    // first, and is told why it cannot run.
+                    let whole = far == 0 && e.name.to_lowercase() == query.to_lowercase();
+                    let s = if whole { s + 500 } else { s };
                     let not = if meant.is_some() { 20 } else { 65 };
                     Some((s - if e.why.is_some() { not } else { 0 }, e))
                 })

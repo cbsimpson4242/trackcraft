@@ -18,7 +18,7 @@ Three layouts share out the room. <view.arrange> shows the arrangement above a p
 
 # guide.sound-path
 title: The way of the sound
-see: page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
+see: guide.no-sound, page.instruments, page.notefx, page.devices, page.buses, page.mixer, page.export, page.audio
 A track plays clips, and every clip holds audio or notes. Notes go through the [page.notefx|note effects] of the track first, then to its [page.instruments|instrument], which turns them into sound. Audio skips both.
 From there the sound runs through the devices of the track in the order in which they stand, from left to right. After the last one come the fader and the pan. Then it goes to its output: the master, or a [page.buses|bus] that collects several tracks. Sends branch off a copy for another bus, before or after the fader.
 The master is the last stop before the audio device and before an [page.export|export]. What you hear is what is exported, apart from the metronome, the [page.cue|cue], the signals that you only monitor, and tracks that play to an [panel.track-ports|output of their own]. The levels of your [page.audio-monitors|speakers and headphones] come after all this.
@@ -53,7 +53,7 @@ Rest the pointer on a control for a moment, and a note with its name, value and 
 
 # guide.first-song
 title: A first song
-see: guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
+see: guide.no-sound, guide.sounds, page.piano, page.instruments, page.launcher, page.recording, page.export
 This is one way from an empty project to a file. The order is up to you, and every step can be undone.
 - Start a project with <file.new>. It opens in a tab of its own.
 - Open the MIDI page with <go.midi> and choose “New sequence”. This adds a track with an empty sequence and an instrument.
@@ -144,7 +144,7 @@ The song makes no sound of its own, or something keeps it back.
 - <track.clear-mutes> lets every track be heard again. <track.clear-solos> does the same if a solo somewhere silences all others.
 - Look at the faders with <go.mixer>, the one of the master too.
 - A track of notes needs an instrument, or its notes are kept and not heard. Choose one from the [page.browser|browser] with <file.library>.
-- A clip with “(muted)” behind its name is kept back. Select it, and <arrange.mute> lets it be heard again.
+- A clip with the word “muted” behind its name is kept back. Select it, and <arrange.mute> lets it be heard again.
 - A track that plays to an output of [panel.track-ports|its own] is heard there and not in the master.
 ## The keys of a connected keyboard make no sound
 Press <go.ports>, choose your device under “Port” and switch on “Notes” under “Use it for”. Then select a track with an instrument. Without a device, <keys.piano> lets you play with the letters of the computer: if you hear those, the sound works and the port is what is missing. More about both is in [guide.playing|What you hear when you play].
