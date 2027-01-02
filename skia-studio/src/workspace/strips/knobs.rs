@@ -43,7 +43,7 @@ pub fn draw(
         return;
     };
     let on = keys && focus == Some(Spot::Page);
-    let rim = if on { TEXT } else { RULE };
+    let rim = if on { TEXT } else { EDGE };
     d.bezel(x, y, w, line_h() - 2., 2., rim, PANEL);
     let wide = room::or(15., room::LEAST);
     let mid = y + (line_h() - 2.) / 2.;
@@ -95,13 +95,13 @@ pub fn draw(
         let ly = y + (i + 1) as f32 * line_h();
         let on = keys && focus == Some(Spot::Knob(k));
         let Some(knob) = v.studio.strip_knob(s.lane, k) else {
-            let rim = if on { TEXT } else { RULE };
+            let rim = if on { TEXT } else { EDGE };
             d.bezel(x, ly, w, line_h() - 2., 2., rim, PANEL);
             continue;
         };
         let a = part(Part::Knob(id, k as u8));
         let hot = heat(v, a);
-        let rim = if on { TEXT } else { mix(RULE, FAINT, hot) };
+        let rim = if on { TEXT } else { mix(EDGE, FAINT, hot) };
         let high = line_h() - 2.;
         d.bezel(x, ly, w, high, 2., rim, WELL);
         let long = (w - 2.) * knob.value.clamp(0., 1.);
