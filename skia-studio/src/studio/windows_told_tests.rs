@@ -12,6 +12,10 @@ struct Found(BTreeMap<String, BTreeMap<String, BTreeSet<String>>>, usize);
 impl Found {
     fn look(&mut self, a: &mut Studio, what: &str) {
         let _ = a.tick();
+        self.judge(a, what);
+    }
+    /// As it is right now, without what threads have to say.
+    fn judge(&mut self, a: &mut Studio, what: &str) {
         a.access_listen();
         for (w, id) in a.window_ids().into_iter().enumerate() {
             // What was drawn first may be laid out for another size.
@@ -97,6 +101,53 @@ also! {
     whatever_a_command_opens_is_told every_opening
     every_question_is_told every_question
     what_explains_the_program_is_told every_hint
+}
+
+/// Threads work out what the browser finds, so a picture of it can come before
+/// they answer or after that. It is told at both times, with the keys in any
+/// column, as the panel with one column and as the window with all of them.
+#[test]
+fn the_browser_is_told_before_and_after_it_has_found_something() -> Result<()> {
+    use crate::studio::browser::{tests::settle, Place, RESULTS};
+    let mut found = Found::default();
+    for place in [Place::Panel, Place::Popup] {
+        let new = || -> Result<Studio> {
+            let mut a = wide(4)?;
+            a.browser_show(place, None)?;
+            ensure!(a.browser.shown == Some(place), "{:?}", a.browser.shown);
+            Ok(a)
+        };
+        for focus in 0..=RESULTS {
+            let mut a = new()?;
+            ensure!(a.browser.found.is_none(), "It was not asked yet");
+            a.browser.focus = focus;
+            found.judge(&mut a, &format!("{place:?}, {focus}, before"));
+        }
+        let mut a = new()?;
+        settle(&mut a)?;
+        let full = (0..RESULTS).filter(|k| !a.browser.column(*k).is_empty()).count();
+        let most = (0..RESULTS).map(|k| a.browser.column(k).len()).max();
+        ensure!(most > Some(120), "No column is long: {most:?}");
+        ensure!(full > 3 && a.browser.count() > 20, "{full} columns hold something");
+        for focus in 0..=RESULTS {
+            a.browser.focus = focus;
+            found.judge(&mut a, &format!("{place:?}, {focus}, after"));
+            // The wheel goes to the end of the other columns.
+            for k in (0..RESULTS).filter(|k| place == Place::Popup && *k != focus) {
+                a.browser.values[k].1 = a.browser.column(k).len().saturating_sub(6);
+            }
+            found.judge(&mut a, &format!("{place:?}, {focus}, after the wheel"));
+            a.browser.values = Default::default();
+            if focus < RESULTS && !a.browser.column(focus).is_empty() {
+                a.browser_value(focus, 0)?;
+                settle(&mut a)?;
+                found.judge(&mut a, &format!("{place:?}, {focus}, chosen"));
+                a.browser_value(focus, 0)?;
+                settle(&mut a)?;
+            }
+        }
+    }
+    found.none()
 }
 
 /// What a command opens takes the keys, and gives them back to where they were
