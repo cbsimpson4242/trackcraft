@@ -2,6 +2,7 @@
 //! Controllers and MIDI connections as a project keeps them: what moves which
 //! parameter, pages of remote controls, and where the notes of a track come
 //! from and go to.
+use super::LiveMidi;
 use crate::lang::say;
 use crate::audio::automation::Param;
 use serde::{Deserialize, Serialize};
@@ -302,12 +303,57 @@ pub struct Input {
     pub channel: Option<u8>,
     #[serde(skip_serializing_if = "is_default")]
     pub off: bool,
+    /// The lowest and the highest key that it takes, or all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keys: Option<[u8; 2]>,
+    /// The softest and the loudest velocity, or any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force: Option<[u8; 2]>,
 }
 impl Input {
-    pub fn hears(&self, port: &str, channel: u8) -> bool {
-        !self.off
-            && self.port.as_ref().is_none_or(|p| p == port)
-            && self.channel.is_none_or(|c| c == channel & 15)
+    pub const KEYS: [u8; 2] = [0, 127];
+    pub const FORCE: [u8; 2] = [1, 127];
+    /// Whether a message is for this track, both while it is played live and
+    /// when it is recorded. `port` is None for keys of the program itself, which
+    /// have neither a port nor a channel.
+    pub fn hears(&self, port: Option<&str>, m: LiveMidi) -> bool {
+        let from = port.is_none_or(|port| {
+            !self.off
+                && self.port.as_ref().is_none_or(|p| p == port)
+                && self.channel.is_none_or(|c| c == m.channel() & 15)
+        });
+        from && self.takes(m)
+    }
+    /// Whether a note is in the ranges of this track. What is about a key goes
+    /// with the key, whatever its velocity was: nothing comes of it where the
+    /// key was not struck. What is about a whole channel goes everywhere.
+    pub fn takes(&self, m: LiveMidi) -> bool {
+        let within = |all: Option<[u8; 2]>, x: u8| all.is_none_or(|[a, b]| (a..=b).contains(&x));
+        match m {
+            LiveMidi::On {
+                key,
+                velocity: velocity @ 1..,
+                ..
+            } => within(self.keys, key) && within(self.force, velocity),
+            LiveMidi::On { key, .. }
+            | LiveMidi::Off { key, .. }
+            | LiveMidi::Lift { key, .. }
+            | LiveMidi::Express { key, .. }
+            | LiveMidi::Pressure { key: Some(key), .. } => within(self.keys, key),
+            _ => true,
+        }
+    }
+    /// Whether it leaves some keys or velocities to others.
+    pub fn part(&self) -> bool {
+        self.keys.is_some() || self.force.is_some()
+    }
+    fn valid(&self) -> bool {
+        let range = |all: Option<[u8; 2]>, [low, high]: [u8; 2]| {
+            all.is_none_or(|[a, b]| low <= a && a <= b && b <= high)
+        };
+        self.channel.is_none_or(|c| c < 16)
+            && range(self.keys, Self::KEYS)
+            && range(self.force, Self::FORCE)
     }
 }
 /// An instrument outside of the computer that plays the notes of a track.
@@ -368,7 +414,7 @@ impl Midi {
         *self == Self::default()
     }
     pub fn valid(&self) -> bool {
-        self.input.channel.is_none_or(|c| c < 16)
+        self.input.valid()
             && self.output.as_ref().is_none_or(|o| {
                 o.channel < 16
                     && o.members <= 15
@@ -398,6 +444,50 @@ mod tests {
         assert_eq!(read(Reading::Offset, [65, 69, 63, 59]), [1, 5, -1, -5]);
         assert_eq!(read(Reading::Signed, [1, 5, 65, 69]), [1, 5, -1, -5]);
         assert_eq!(Reading::Absolute.steps(1), None);
+    }
+
+    #[test]
+    fn a_track_takes_its_part_of_the_keyboard() -> anyhow::Result<()> {
+        let on = |channel, key, velocity| LiveMidi::On {
+            channel,
+            key,
+            velocity,
+        };
+        let all = Input::default();
+        assert!(all.hears(Some("Keys"), on(3, 0, 1)) && all.hears(None, on(0, 127, 127)));
+        assert_eq!(serde_json::to_string(&all)?, "{}");
+        let part = Input {
+            channel: Some(3),
+            keys: Some([48, 59]),
+            force: Some([1, 80]),
+            ..all
+        };
+        let hears = |m| part.hears(Some("Keys"), m);
+        assert!(hears(on(3, 48, 80)) && hears(on(19, 59, 1)));
+        for m in [on(2, 48, 80), on(3, 47, 80), on(3, 60, 80), on(3, 48, 81)] {
+            assert!(!hears(m), "{m:?}");
+        }
+        // The program's own keys have no channel.
+        assert!(part.hears(None, on(2, 48, 80)) && !part.hears(None, on(2, 60, 80)));
+        // A key comes up whatever its velocity was, and a wheel is for all.
+        assert!(hears(LiveMidi::Off { channel: 3, key: 50 }));
+        assert!(!hears(LiveMidi::Off { channel: 3, key: 60 }));
+        assert!(hears(LiveMidi::Bend { channel: 3, value: 9 }));
+        let text = serde_json::to_string(&part)?;
+        assert_eq!(text, r#"{"channel":3,"keys":[48,59],"force":[1,80]}"#);
+        assert_eq!(serde_json::from_str::<Input>(&text)?, part);
+        let mut midi = Midi::default();
+        for (keys, force, good) in [
+            (Some([0, 127]), Some([1, 127]), true),
+            (Some([5, 5]), None, true),
+            (Some([6, 5]), None, false),
+            (Some([0, 128]), None, false),
+            (None, Some([0, 9]), false),
+        ] {
+            (midi.input.keys, midi.input.force) = (keys, force);
+            assert_eq!(midi.valid(), good, "{keys:?} {force:?}");
+        }
+        Ok(())
     }
 
     #[test]

@@ -390,7 +390,7 @@ fn matrix(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
             let depth = p.get(&format!("to{}.from{}", i + 1, j + 1)).unwrap_or(0.);
             let cx = x + 16. + j as f32 * cw;
             let face = mix(POPUP, accent, depth / 100.);
-            d.bezel(cx + 1., ry + 1., cw - 3., rh - 3., 2., RULE, face);
+            d.bezel(cx + 1., ry + 1., cw - 3., rh - 3., 2., EDGE, face);
             if depth > 0. && rh >= 14. {
                 let ink = ink_on(face);
                 d.center(cx + cw / 2., ry + rh / 2., 9., &told!("{depth:.0}", depth), ink);

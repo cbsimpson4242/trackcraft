@@ -42,7 +42,7 @@ fn spread(d: &mut Draw<'_>, all: &[f32], (l, t, w, h): (f32, f32, f32, f32), c: 
         d.rect(x, y, wide, tall, 0., mix(WELL, c, 0.7));
         if each > 13. {
             let text = (i + 1).to_string();
-            d.center(x + wide / 2., t + h - 7., 9., &text, DIM);
+            plated(d, x + wide / 2., t + h - 7., 9., &text, DIM);
         }
     }
 }

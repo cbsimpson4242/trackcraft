@@ -4,7 +4,7 @@
 use super::{
     model::{Focus, Row, Sheet, Way},
     names::{room, Card, Room},
-    tree::{Act, Role},
+    tree::Role,
     *,
 };
 use crate::session::notefx::{
@@ -19,6 +19,11 @@ impl Studio {
     }
     pub(super) fn steps_card(&self, part: rows::Part) -> Option<Card> {
         let d = self.rows_device()?;
+        // What is on the screen may still be that of a device before this one.
+        let most = d.kind.specs().len();
+        if at(ROWS - 1, own::MUTE).max(at(ROWS - 1, own::PLAYS)) >= most {
+            return None;
+        }
         let says = |r: usize, k: usize| d.kind.specs()[at(r, k)].show(d.get(at(r, k)));
         Some(match part {
             // Told as a list, whether it is in view or not.
@@ -43,7 +48,7 @@ impl Studio {
     }
     /// The steps of the chosen row. The one that is chosen has the keys, if the
     /// steps have them.
-    pub(super) fn tell_steps(&self, s: &mut Sheet) -> Option<Focus> {
+    pub(super) fn tell_steps(&self, s: &mut Sheet, hits: &[Hit]) -> Option<Focus> {
         let d = self.rows_device()?;
         let strum = d.kind == Kind::Strum;
         let sight = self.rows_sight();
@@ -56,16 +61,33 @@ impl Studio {
         };
         let page = s.rooms(&[self.page_room()]);
         let about = self.about(&help::Place::topic("page.step-rows"));
-        let list = s.list(page, &room("steps", Role::List, name), count, Some(chosen), |i| {
+        s.list(page, &room("steps", Role::List, name), count, Some(chosen), |i| {
             let name = say::status(&rows::told(&d, (row, i)));
             let mut r = Row::new(format!("step {row} {i}"), name, Way::Step(row, i));
             r.about.clone_from(&about);
+            r.steps = true;
             r
         });
-        for i in s.tree.nodes[list].children.clone() {
-            s.tree.nodes[i].acts = vec![Act::Press, Act::Up, Act::Down];
+        let mut told = vec![row];
+        for h in hits {
+            let Action::Rows(rows::Part::Cell(r, _)) = h.action else { continue };
+            let r = usize::from(r);
+            if !strum && !told.contains(&r) {
+                told.push(r);
+                self.tell_row(s, page, &d, r);
+            }
         }
         Some(Focus::Key(format!("step {row} {chosen}")))
+    }
+    /// The steps of another row that is in view.
+    fn tell_row(&self, s: &mut Sheet, page: usize, d: &crate::session::notefx::Device, row: usize) {
+        let all = room(format!("steps {row}"), Role::List, told!("Steps of row {row}", row = row + 1));
+        s.list(page, &all, rows::steps(d, row), None, |i| {
+            let name = say::status(&rows::told(d, (row, i)));
+            let mut r = Row::new(format!("step {row} {i}"), name, Way::Step(row, i));
+            r.steps = true;
+            r
+        });
     }
     /// One of the controls below the histogram in row `k`.
     pub(super) fn dial_card(&self, k: usize, dial: Dial) -> Option<Card> {

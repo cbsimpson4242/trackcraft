@@ -402,7 +402,7 @@ impl Studio {
         let names = READY.map(|r| r.0.to_string()).to_vec();
         let hint = "Studio and the time, or project, take and part";
         let items = vec![
-            Item::pick("Ready-made", names, ready, ""),
+            Item::pick("Ready-made", names, ready, "Puts a name of this kind into the field below"),
             Item::text("Files", set.files, hint, TEXT),
             Item::text("Stems", set.stems, "Number and name of the track", TEXT),
         ];

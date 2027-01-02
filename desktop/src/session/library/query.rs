@@ -85,6 +85,13 @@ impl Facet {
         Self::Rating,
         Self::Source,
     ];
+    /// What one of its values is called in the chosen language.
+    pub fn word(self, value: &str) -> lang::Words<'_> {
+        match self {
+            Self::Tag => lang::tag(value),
+            _ => lang::known(value).words(),
+        }
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Collection => "Collection",
@@ -514,7 +521,7 @@ pub fn run(from: &Arc<Catalogue>, filter: &Filter, order: Order, book: &[Collect
                 .collect(),
             _ => {
                 let mut all: Vec<_> = names.into_iter().collect();
-                all.sort_by_cached_key(|x| (lang::order(&lang::known(x.0).words()), x.0));
+                all.sort_by_cached_key(|x| (lang::order(&f.word(x.0)), x.0));
                 all.truncate(MOST);
                 all.into_iter().map(|(x, n)| (x.into(), n)).collect()
             }

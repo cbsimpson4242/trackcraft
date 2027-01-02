@@ -466,7 +466,7 @@ impl Amplifier {
             pre: Default::default(),
             post: Default::default(),
             cabinet: (which > 0).then(|| {
-                let kernel = Kernel::new(&enclosure(which, rate));
+                let kernel = Kernel::new(&enclosure(which, rate), rate);
                 Box::new(Convolver::new(Arc::new(kernel)))
             }),
             block: Block::new(rate),

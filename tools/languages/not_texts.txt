@@ -9,12 +9,14 @@ file desktop/src/session/interchange/dawproject/
 
 ; What screen readers and the message bus call things
 file skia-studio/src/studio/access/bus.rs
+file skia-studio/src/studio/access/reader.rs
 file skia-studio/src/studio/access/speech.rs
 file skia-studio/src/studio/access/serve.rs
 file skia-studio/src/studio/access/tree.rs
 file skia-studio/src/studio/access/wire.rs
 
-; Names of sounds and presets. They are proper names, and files hold them
+; Names of sounds and presets. They are proper names, and files hold them. What
+; is said about them, and their tags, is found by `sounds` in rust.py
 file desktop/src/audio/sound/presets.rs
 file desktop/src/audio/instruments/presets.rs
 file desktop/src/audio/modular/factory.rs
@@ -125,6 +127,24 @@ text curve choice
 text comment text
 text entry text
 text shortcut wait
+text engine load
+text curve points
+text event curve points
+text wave points
+text marked time
+text board points
+text board shapes
+text bench wave
+text bench level
+text bench phase
+text bench cycles
+text bench tables
+text shortcut kinds
+text wave clip
+text event curve choice
+text patch list
+text sample view
+text lane points Session Tempo
 text clip hits
 text wave none
 text lane choice
@@ -177,3 +197,38 @@ text Mackie Control
 
 ; What the field for an expression begins with
 text sin(tau * x + 3 * y * sin(2 * tau * x))
+
+; What is wrong with the text of a supplied sound. A test reads all of them, so
+; that only whoever writes one can meet it
+text one word is not enough
+text {text} is out of range
+text no such setting
+text no amount
+text no value
+text no name
+text no place
+text {name} is nothing that a patch has
+text {word} is there already
+text no such module
+text a name without an end
+text it has no steps
+text too many steps
+text {word} has no such output
+text {one} is out of range
+text it moves nothing yet
+text no such oscillator
+text more than {SLOTS} controls
+text The tone for samplers cannot be kept
+
+; Words that a name is looked through for, and settings in the text of a sound
+text Wheel
+text moving table
+text slow swell
+text plain saw
+text low tom
+text mid tom
+text high tom
+text hit.decay Decay
+text hit.tune Tune
+text filter.cutoff Cutoff
+text filter.drive Push

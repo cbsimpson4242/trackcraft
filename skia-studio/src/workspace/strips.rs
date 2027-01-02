@@ -227,7 +227,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32, f32)) {
     d.rect(x, y, w, h - 1., 0., BAR_LOW);
     d.rect(x, y + h - 1., w, 1., 0., INK);
     let hot = heat(v, edge);
-    d.rect(x, y, w, 2., 0., mix(RULE, TEXT, hot));
+    d.rect(x, y, w, 2., 0., mix(EDGE, TEXT, hot));
     d.hit(edge, x, y - 4., w, 8.);
     let (ky, kh, end) = (y + 3., h - 6., x + w - 6.);
     let now = &v.mixer.own.row.0;

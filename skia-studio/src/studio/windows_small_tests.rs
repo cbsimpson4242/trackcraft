@@ -21,7 +21,7 @@ const TOOL: f32 = 13.5;
 const SCALES: [f32; 2] = [1., 1.25];
 
 /// What a window shows, in the order of drawing, in pixels.
-fn marked(a: &mut Studio, id: u32, dense: f32) -> Vec<Mark> {
+pub fn marked(a: &mut Studio, id: u32, dense: f32) -> Vec<Mark> {
     let pixels = |n: u32| (n as f32 * dense).round() as u32;
     let all = (pixels(SMALL.0), pixels(SMALL.1));
     let least = a.window_least().unwrap_or(LEAST);
@@ -345,6 +345,21 @@ fn arrange(a: &mut Studio, profile: &str) -> Result<()> {
     seen(a);
     Ok(())
 }
+/// The same with the page that was open, which an arrangement puts away.
+fn arrange_page(a: &mut Studio, profile: &str) -> Result<()> {
+    let (tab, sheet, mixes) = (a.tab, a.sheet(), a.layout.mixing());
+    arrange(a, profile)?;
+    if mixes || a.tab == tab && a.sheet() == sheet {
+        return Ok(());
+    }
+    match sheet {
+        Some(s) => a.open_sheet(s)?,
+        None => a.action(Action::Tab(tab))?,
+    }
+    a.windows_settle();
+    seen(a);
+    Ok(())
+}
 
 /// The page as it is, and with the bar of pinned commands, which takes some of
 /// its height.
@@ -360,6 +375,14 @@ fn both(found: &mut Found, a: &mut Studio, what: &str) -> Result<()> {
 }
 pub(super) fn pages_in(profile: &str) -> Result<()> {
     let mut found = Found::default();
+    every_place(profile, &mut |a, what| both(&mut found, a, what))?;
+    found.none()
+}
+/// What looks at the program in one of its states, and the name of that.
+pub type Look<'a> = &'a mut dyn FnMut(&mut Studio, &str) -> Result<()>;
+/// Every page in this arrangement of windows, in every state that changes what
+/// is on it.
+pub fn every_place(profile: &str, look: Look) -> Result<()> {
     let mut wrong = None;
     let mut known = vec![];
     every_page(&mut |a| {
@@ -374,7 +397,7 @@ pub(super) fn pages_in(profile: &str) -> Result<()> {
         if let Some(Err(e)) = sheet.map(|s| a.open_sheet(s)) {
             wrong = Some(e);
         }
-        let done = both(&mut found, a, &format!("{sheet:?} {profile:?}"));
+        let done = look(a, &format!("{sheet:?} {profile:?}"));
         wrong = wrong.take().or(done.err());
         a.desk.height = 740.;
         a.refresh_tools(740.);
@@ -392,29 +415,38 @@ pub(super) fn pages_in(profile: &str) -> Result<()> {
         a.perform(i).context(&c.id)?;
         a.windows_settle();
         if a.sheet().is_none_or(|s| !known.contains(&Some(s))) {
-            both(&mut found, &mut a, &format!("{} {profile:?}", c.id))?;
+            look(&mut a, &format!("{} {profile:?}", c.id))?;
             more.push(c.id.clone());
         }
     }
     for id in ["go.devices", "go.mixer", "go.notes", "go.automation", "go.help"] {
         ensure!(more.iter().any(|m| *m == id), "{id} is not among {more:?}");
     }
-    found.none()
+    Ok(())
 }
 pub(super) fn shown_in(profile: &str) -> Result<()> {
     let mut found = Found::default();
+    every_panel(profile, &mut |a, what| {
+        found.look(a, what);
+        Ok(())
+    })?;
+    found.none()
+}
+/// Everything that the pages and lists of later days show, and every page with
+/// something on it.
+pub fn every_panel(profile: &str, look: Look) -> Result<()> {
     for (name, open) in SHOWN {
         let mut a = in_layout(profile, Theme::Dark)?;
         let what = format!("{name} {profile:?}");
         open(&mut a).with_context(|| what.clone())?;
         a.windows_settle();
-        found.look(&mut a, &what);
+        look(&mut a, &what)?;
     }
     for (name, mut a) in touch::sizes::pages()? {
-        arrange(&mut a, profile)?;
-        found.look(&mut a, &format!("{name} {profile:?}"));
+        arrange_page(&mut a, profile)?;
+        look(&mut a, &format!("{name} {profile:?}"))?;
     }
-    found.none()
+    Ok(())
 }
 /// A project without a track has words of its own on many pages.
 pub(super) fn empty_in(profile: &str) -> Result<()> {
@@ -482,7 +514,7 @@ fn lists() -> Vec<Scope> {
     all
 }
 /// What lies over the page, by its words.
-fn over(a: &Studio) -> Option<String> {
+pub fn over(a: &Studio) -> Option<String> {
     let d = &a.desk;
     let ask = d.ask.as_ref().map(|q| format!("question {} {:?}", q.title, q.lines));
     let entry = d.entry.as_ref().map(|e| format!("field {} {}", e.title, e.note));
@@ -494,6 +526,13 @@ fn over(a: &Studio) -> Option<String> {
 #[test]
 pub(super) fn whatever_a_command_opens_has_room() -> Result<()> {
     let mut found = Found::default();
+    every_opening(&mut |a, what| {
+        found.look(a, what);
+        Ok(())
+    })?;
+    found.none()
+}
+pub fn every_opening(look: Look) -> Result<()> {
     let mut seen = BTreeSet::new();
     let all = &commands::registry().list;
     // What a command opens is known after a few places that it works in.
@@ -518,7 +557,7 @@ pub(super) fn whatever_a_command_opens_has_room() -> Result<()> {
                 arrange(&mut a, profile)?;
                 let there = a.blocked_in(i, &a.layers()).is_none() && a.perform(i).is_ok();
                 if there && over(&a).is_some() {
-                    found.look(&mut a, &format!("{what} on {name} {profile:?}"));
+                    look(&mut a, &format!("{what} on {name} {profile:?}"))?;
                 }
             }
         }
@@ -533,22 +572,29 @@ pub(super) fn whatever_a_command_opens_has_room() -> Result<()> {
         for scope in lists() {
             a.desk.palette = None;
             a.show_list(scope)?;
-            found.look(&mut a, &format!("list {scope:?} {profile:?}"));
+            look(&mut a, &format!("list {scope:?} {profile:?}"))?;
             if a.desk.palette.is_some() {
                 a.type_text("zzzz")?;
-                found.look(&mut a, &format!("nothing in {scope:?} {profile:?}"));
+                look(&mut a, &format!("nothing in {scope:?} {profile:?}"))?;
             }
         }
     }
-    found.none()
+    Ok(())
 }
 
 /// Every question that waits for an answer, and the longest ones that a file
 /// name or a fault of the disk can make.
 #[test]
 pub(super) fn every_question_has_room() -> Result<()> {
-    use crate::studio::entry::{Ask, Matter};
     let mut found = Found::default();
+    every_question(&mut |a, what| {
+        found.look(a, what);
+        Ok(())
+    })?;
+    found.none()
+}
+pub fn every_question(look: Look) -> Result<()> {
+    use crate::studio::entry::{Ask, Matter};
     let name = "A project with a rather long name for the second album";
     let long = |matter, title: String, choices: &[&'static str]| Ask {
         matter,
@@ -597,18 +643,25 @@ pub(super) fn every_question_has_room() -> Result<()> {
         }
         for mut a in all {
             let what = a.desk.ask.as_ref().context("no question")?.title.clone();
-            found.look(&mut a, &format!("{what} {profile:?}"));
+            look(&mut a, &format!("{what} {profile:?}"))?;
         }
     }
-    found.none()
+    Ok(())
 }
 /// The page of shortcuts with each of its questions, the tour, messages,
 /// cards and notes about controls, and the large keys for fingers.
 #[test]
 pub(super) fn what_explains_the_program_has_room() -> Result<()> {
+    let mut found = Found::default();
+    every_hint(&mut |a, what| {
+        found.look(a, what);
+        Ok(())
+    })?;
+    found.none()
+}
+pub fn every_hint(look: Look) -> Result<()> {
     use crate::studio::{help, palette};
     use sdl2::keyboard::{Keycode as K, Mod};
-    let mut found = Found::default();
     for profile in PROFILES {
         let new = || -> Result<Studio> {
             let mut a = wide(4)?;
@@ -617,7 +670,7 @@ pub(super) fn what_explains_the_program_has_room() -> Result<()> {
         };
         let mut a = new()?;
         run(&mut a, "help.shortcuts")?;
-        found.look(&mut a, &format!("shortcuts {profile:?}"));
+        look(&mut a, &format!("shortcuts {profile:?}"))?;
         let (undo, redo) = (commands::index("edit.undo"), commands::index("edit.redo"));
         let key = Some(Chord::of(K::S, Mod::LCTRLMOD));
         let ask = |add, chord| palette::Mode::Ask { command: undo, chord, add, other: redo, at: 0 };
@@ -632,18 +685,18 @@ pub(super) fn what_explains_the_program_has_room() -> Result<()> {
         ];
         for (n, mode) in modes.into_iter().enumerate() {
             a.desk.editor.as_mut().context("no page")?.mode = mode;
-            found.look(&mut a, &format!("shortcuts, question {n} {profile:?}"));
+            look(&mut a, &format!("shortcuts, question {n} {profile:?}"))?;
         }
         let mut a = new()?;
         run(&mut a, "help.tour")?;
         for n in 0..help::tour::count() {
-            found.look(&mut a, &format!("tour {n} {profile:?}"));
+            look(&mut a, &format!("tour {n} {profile:?}"))?;
             a.tour_step(1)?;
         }
         let mut a = new()?;
         let long = "The second verse begins in four bars, and the choir comes in with it";
         a.control.notice.show(long, Instant::now() + std::time::Duration::from_secs(600));
-        found.look(&mut a, &format!("message {profile:?}"));
+        look(&mut a, &format!("message {profile:?}"))?;
         // Every kind of control on the page, by the card and by the note.
         let mut a = new()?;
         a.desk.help.live = true;
@@ -655,17 +708,17 @@ pub(super) fn what_explains_the_program_has_room() -> Result<()> {
                 a.motion(h.x + h.w / 2., h.y + h.h / 2.);
                 marked(&mut a, 0, 1.);
                 a.hint_wait_over();
-                found.look(&mut a, &format!("card {card} on {:?} {profile:?}", h.action));
+                look(&mut a, &format!("card {card} on {:?} {profile:?}", h.action))?;
             }
         }
         for (name, mut a) in touch::sizes::pages()? {
-            arrange(&mut a, profile)?;
+            arrange_page(&mut a, profile)?;
             a.prefs.set.fingers = settings::Fingers::On;
             a.touch_window(1160., 740.);
-            found.look(&mut a, &format!("{name} for fingers {profile:?}"));
+            look(&mut a, &format!("{name} for fingers {profile:?}"))?;
         }
     }
-    found.none()
+    Ok(())
 }
 /// Every article, as the panel of the help lays it out.
 #[test]

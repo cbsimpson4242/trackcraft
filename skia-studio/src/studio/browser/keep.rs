@@ -20,6 +20,9 @@ pub struct Field {
     pub hint: String,
     /// Values that the arrow keys go through. Any other may be typed.
     pub choices: Vec<String>,
+    /// The same in English where they are words of the program, as files hold
+    /// them.
+    stored: Vec<String>,
     /// It was changed. Of several presets only such fields are changed.
     pub touched: bool,
     /// Typing takes the place of the text.
@@ -34,6 +37,7 @@ impl Field {
             text,
             hint: String::new(),
             choices: vec![],
+            stored: vec![],
             touched: false,
             limit,
         }
@@ -41,6 +45,16 @@ impl Field {
     fn of(mut self, choices: Vec<String>) -> Self {
         self.choices = choices;
         self
+    }
+    /// Words of the program among them are shown in the chosen language.
+    fn of_known(mut self, choices: Vec<String>) -> Self {
+        self.choices = choices.iter().map(|c| known(c).words().into()).collect();
+        self.stored = choices;
+        self
+    }
+    fn meant(&self, text: String) -> String {
+        let at = self.choices.iter().position(|c| *c == text);
+        at.and_then(|i| self.stored.get(i).cloned()).unwrap_or(text)
     }
     fn hint(mut self, hint: &str) -> Self {
         self.hint = hint.into();
@@ -93,8 +107,10 @@ impl Form {
             let text = f.text.trim().to_string();
             match f.name {
                 NAME => about.name = text,
-                CATEGORY => about.category = text,
+                CATEGORY if text == *known(&about.category).words() => {}
+                CATEGORY => about.category = f.meant(text),
                 CREATOR => about.creator = text,
+                COMMENT if text == *known(&about.comment).words() => {}
                 COMMENT => about.comment = text,
                 KEY => about.key = text,
                 RATING => about.rating = text.parse().unwrap_or(0),
@@ -102,13 +118,16 @@ impl Form {
                 TAGS => {
                     let words = text.split(',').map(str::trim).filter(|t| !t.is_empty());
                     if !many {
-                        about.tags = words.map(String::from).collect();
+                        about.tags = words.map(|w| lang::tagged(w).into()).collect();
                         continue;
                     }
                     for w in words {
                         match w.strip_prefix('-') {
-                            Some(w) => about.tags.retain(|t| !t.eq_ignore_ascii_case(w.trim())),
-                            None => about.tags.push(w.into()),
+                            Some(w) => {
+                                let w = lang::tagged(w.trim());
+                                about.tags.retain(|t| !t.eq_ignore_ascii_case(w));
+                            }
+                            None => about.tags.push(lang::tagged(w).into()),
                         }
                     }
                 }
@@ -283,7 +302,7 @@ impl Studio {
         Ok(())
     }
     fn about_fields(&self, what: What, a: &About) -> Vec<Field> {
-        let known = |pick: fn(&Item) -> &str| {
+        let given = |pick: fn(&Item) -> &str| {
             let all = self.browser.catalogue();
             let mine = all.items.iter().filter(|i| i.what == what);
             let mut names: Vec<String> = mine.map(|i| pick(i).to_string()).collect();
@@ -293,7 +312,7 @@ impl Studio {
             names
         };
         let mut categories: Vec<String> = what.categories().iter().map(|c| (*c).into()).collect();
-        for c in known(|i| &i.about.category) {
+        for c in given(|i| &i.about.category) {
             if !categories.contains(&c) {
                 categories.push(c);
             }
@@ -310,13 +329,13 @@ impl Studio {
         let minor = keys.clone().map(|k| k + "m");
         vec![
             Field::new(NAME, a.name.clone(), preset::MAX_NAME).hint("A name of its own"),
-            Field::new(CATEGORY, a.category.clone(), preset::MAX_NAME)
-                .of(categories)
+            Field::new(CATEGORY, known(&a.category).words().into(), preset::MAX_NAME)
+                .of_known(categories)
                 .hint("Left and Right choose, or type one"),
-            Field::new(TAGS, a.tags.join(", "), 400).hint("Words with commas between them"),
+            Field::new(TAGS, lang::tags(&a.tags), 400).hint("Words with commas between them"),
             Field::new(CREATOR, a.creator.clone(), preset::MAX_NAME)
-                .of(known(|i| &i.about.creator)),
-            Field::new(COMMENT, a.comment.clone(), preset::MAX_COMMENT),
+                .of(given(|i| &i.about.creator)),
+            Field::new(COMMENT, known(&a.comment).words().into(), preset::MAX_COMMENT),
             Field::new(RATING, a.rating.to_string(), 1).of(stars),
             Field::new(KEY, a.key.clone(), preset::MAX_NAME).of(keys.chain(minor).collect()),
             Field::new(TEMPO, tempo, 8).hint("Beats a minute"),
@@ -528,7 +547,7 @@ impl Studio {
             .join(DEFAULTS)
             .join(format!("{stem}.{}", preset::SUFFIX));
         let mut about = self.about_new(told!("{device} default", device), content.kind());
-        about.tags = vec![say("Default").into()];
+        about.tags = vec!["Default".into()];
         // It counts at once, not when it is written. All are read again then,
         // and what is being read now does not know this one.
         self.browser.keep.reading = None;
@@ -682,7 +701,7 @@ impl Studio {
         }
         let title = match many {
             true => told!("Describe {all} results", all = all.len()),
-            false => told!("Describe {name}", name = first.about.name),
+            false => told!("Describe {name}", name = first.called()),
         };
         let mut form = Form::new(title, "Change", Job::Describe(all), fields);
         form.note = match many {

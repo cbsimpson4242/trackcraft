@@ -3,7 +3,7 @@ use crate::{
     audio::{self, Playback, Recording},
     session::{self, tempo, Bpm, Fx, Session, Track, MAX_FRAMES, MAX_TRACKS, PEAK, RATE},
 };
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use eframe::egui::*;
 mod automation;
 mod devices;

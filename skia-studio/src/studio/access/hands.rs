@@ -31,12 +31,24 @@ impl Studio {
     /// A button that runs a command of the list.
     pub(super) fn command_card(&self, i: usize) -> Option<Card> {
         let c = commands::registry().list.get(i)?;
-        let card = Card::new(Role::Button, c.name.to_string(), vec![room("bar", Role::Panel, "Transport")]);
+        let card = Card::new(Role::Button, c.name.to_string(), self.command_rooms(&c.id));
         Some(match switched(self, i) {
             Some(on) => card.on(on),
             None if c.id == "snap.division" => card.value(&self.snap_name()),
             None => card,
         })
+    }
+
+    /// Where a button of a command stands.
+    fn command_rooms(&self, id: &str) -> Vec<Room> {
+        let own = |name: &'static str| room(format!("tools {name}"), Role::Panel, name);
+        vec![match id.split('.').next().unwrap_or_default() {
+            "snap" | "help" | "go" | "project" | "display" => room("bar", Role::Panel, "Transport"),
+            "view" => own("Overview"),
+            "arrange" | "edit" | "range" | "bounce" => own("What is selected"),
+            "track" | "key" => own("Arrangement"),
+            _ => self.page_room(),
+        }]
     }
 
     // -------------------------------------------------------------- tools
@@ -65,7 +77,7 @@ impl Studio {
                 match s {
                     Switch::Active => {
                         let state = [(l.hidden, "hidden"), (l.locked, "locked"), (l.sound, "sound")];
-                        let state = state.map(|(on, word)| if on { word } else { "" });
+                        let state = state.map(|(on, word)| if on { say(word) } else { "" });
                         let name = say::list([&*name, state[0], state[1], state[2]]);
                         let mut c = Card::new(Role::ListItem, name, list);
                         c.chosen = self.layer_active() == Some(i);
@@ -117,7 +129,8 @@ impl Studio {
             row
         });
         let turn = if r.more { "Back to the first half" } else { "More actions" };
-        let b = s.node(&format!("ring {what}", what = ring::AROUND), Role::Button, turn);
+        let mut b = s.node(&format!("ring {what}", what = ring::AROUND), Role::Button, turn);
+        b.about = say("The ring has room for half of the actions at once").into();
         s.put(at, b, way(ring::AROUND));
         Some(Focus::Key(match r.pick {
             Some(n) => format!("ring {n}"),
@@ -127,7 +140,7 @@ impl Studio {
 
     // ------------------------------------------------------- event curves
 
-    fn carried_rooms(&self) -> Vec<Room> {
+    pub(super) fn carried_rooms(&self) -> Vec<Room> {
         let own = room("event curves", Role::Panel, "Event curves");
         vec![self.page_room(), own]
     }
@@ -181,7 +194,7 @@ impl Studio {
             let list = room("event curve choice", Role::List, "Settings");
             s.list(page, &list, items.len(), Some(f.at), |i| {
                 let r = &items[i];
-                let used = if r.used { "has an event curve" } else { "" };
+                let used = if r.used { say("has an event curve") } else { "" };
                 let name = say::list([r.name.as_str(), &r.group, &say::value(&r.value), used]);
                 let way = Way::Hit(Action::Carried(curve::Part::Pick(i as u16)));
                 Row::new(format!("setting {i}"), name, way)
@@ -247,7 +260,7 @@ impl Studio {
                 Line::Mode(m) => say(m.name()).into(),
                 Line::Setting(x) => {
                     let value = map.as_ref().map_or(String::new(), |w| say::value(&x.value(w)));
-                    say::list([x.name(), &value])
+                    say::list([say(x.name()), &value])
                 }
                 Line::Usual => told!("New clips, {usual_mode}", usual_mode = self.now.session.usual_mode().name()),
             };
@@ -282,11 +295,13 @@ impl Studio {
             let own = room(format!("folder column {id}"), Role::Panel, told!("{name}, folder", name = f.name));
             Some((f, vec![self.page_room(), own]))
         };
+        let line = |id: u16| {
+            let k = s.folders.iter().position(|f| f.id == id);
+            k.map(launch::groups::Row::Folder)
+        };
         Some(match part {
             G::Group(id, j) => {
-                let (f, mut rooms) = head(id)?;
-                let list = room(format!("folder slots {id}"), Role::List, told!("Slots of {name}", name = f.name));
-                rooms.push(list);
+                let (f, _) = head(id)?;
                 let all = launch::groups::numbers(s, Some(id));
                 let clips = s.folder_tracks(id).filter(|i| !s.slot_free(*i, j));
                 let own = s.sweep(Rail::Bus(f.bus), j).filter(|_| f.bus != 0);
@@ -306,12 +321,12 @@ impl Studio {
                     None => held,
                 };
                 let name = say::list([&*told!("Scene {number}", number = j + 1), &held, &state]);
-                let mut c = Card::new(Role::ListItem, name, rooms);
+                let mut c = self.in_grid(name, line(id), Some(j));
                 c.chosen = self.live.head && self.live.folder == Some(id) && self.live.slot == j;
                 c.about = say::name(&workspace::said(v, Grid(part)));
                 c
             }
-            G::GroupLabel(id) => Card::new(Role::Button, "Select its scenes", head(id)?.1),
+            G::GroupLabel(id) => self.in_grid(told!("{name}, folder", name = head(id)?.0.name), line(id), None),
             G::GroupFold(id) => {
                 let (f, rooms) = head(id)?;
                 let mut c = Card::new(Role::Button, "Fold this folder", rooms);
@@ -325,7 +340,7 @@ impl Studio {
     }
     /// The row of a bus in the launcher, or a slot of a track with automation.
     pub(super) fn rail_card(&self, v: &View<'_>, part: launch::Part) -> Option<Card> {
-        use launch::Part as G;
+        use launch::{groups::Row as Line, Part as G};
         let s = &self.now.session;
         let (rail, j) = match part {
             G::Cell(i, j) => (Rail::Track(i), Some(j)),
@@ -336,18 +351,19 @@ impl Studio {
         let (row, name) = (rail.number(), self.rail_name(rail));
         let Some(j) = j else {
             let own = room(format!("column {row}"), Role::Panel, told!("{name}, launcher", name));
+            if let (G::RailLabel(_), Rail::Bus(id)) = (part, rail) {
+                return Some(self.in_grid(told!("{name}, bus", name), Some(Line::Bus(id)), None));
+            }
             let label = match part {
-                G::RailLabel(_) => "Select this bus",
                 G::RailStop(_) => "Stop the automation",
                 _ => "Back to the lanes",
             };
             return Some(Card::new(Role::Button, label, vec![self.page_room(), own]));
         };
-        let key = match rail {
-            Rail::Track(i) => i,
-            Rail::Bus(_) => row,
+        let line = match rail {
+            Rail::Track(i) => Line::Track(i),
+            Rail::Bus(id) => Line::Bus(id),
         };
-        let list = room(format!("slots {key}"), Role::List, told!("Slots of {name}", name));
         let held = match s.sweep(rail, j) {
             Some(x) => {
                 let own = x.cue().name.as_str();
@@ -361,7 +377,7 @@ impl Studio {
             now => lang::small(&now),
         };
         let name = say::list([&*told!("Scene {number}", number = j + 1), &held, &state]);
-        let mut c = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
+        let mut c = self.in_grid(name, Some(line), Some(j));
         c.about = match self.live.read_out(row, j) {
             Some(turn) => turn,
             None => say::name(&workspace::said(v, Grid(part))),
@@ -409,7 +425,7 @@ impl Studio {
                 name => told!("Automation clip {name}", name = lang::own(name)),
             };
             let place = told!("{what} to {with}", what = say::frame(own, b.at), with = say::frame(own, b.end()));
-            let word = |on: bool, word: &'static str| if on { word } else { "" };
+            let word = |on: bool, word: &'static str| if on { say(word) } else { "" };
             let name = say::list([
                 &*name,
                 &place,

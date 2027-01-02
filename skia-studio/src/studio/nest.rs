@@ -26,6 +26,8 @@ pub mod panel;
 #[cfg(test)]
 #[path = "nest/tests.rs"]
 mod tests;
+#[path = "nest/plain.rs"]
+mod plain;
 #[path = "nest/tree.rs"]
 pub mod tree;
 pub use panel::Part;
@@ -59,6 +61,8 @@ pub struct Nest {
     seen: Option<(usize, Option<(Way, Item)>)>,
     held: Option<panel::Held>,
     turn: Option<Turn>,
+    /// The knob of a plain device that the keys turn.
+    knob: Option<plain::Held>,
     /// What the open list of new devices is for.
     pub wants: edits::Where,
 }

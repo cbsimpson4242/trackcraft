@@ -49,8 +49,10 @@ const CYMBAL: [[f32; 2]; 2] = [[11.31, 6.71], [17.93, 9.13]];
 
 /// How far one sine may bend another in turns, so that no side tone of more
 /// than a thousandth lies beyond half the sample rate. Both pitches are shares
-/// of that rate.
-pub(super) fn depth(wish: f32, carrier: f32, by: f32) -> f32 {
+/// of that rate. A higher rate than that of files leaves no more room, or the
+/// same stroke would be brighter there.
+pub(super) fn depth(wish: f32, carrier: f32, by: f32, rate: Rate) -> f32 {
+    let (carrier, by) = (carrier * rate.room(), by * rate.room());
     // Of this side tone upwards nothing may be left.
     let nth = (0.5 - carrier) / by.max(1e-6);
     let most = 0.34 * (nth - 2.).max(0.).xpowf(1.22);
@@ -231,7 +233,7 @@ impl Hit {
                 let shares = [share, share * lerp(1.35, 3.4, k[0])];
                 // With half of their harmonics, as two multiplied reach twice
                 // as far.
-                let saws = shares.map(|x| t.saw.at(level(x * 2.)));
+                let saws = shares.map(|x| t.saw.at(level(x * 2. * rate.room())));
                 for (y, hit) in out.iter_mut().zip(side.iter_mut()) {
                     let [a, b] = from_fn(|i| pulse(saws[i], self.phase[i]));
                     self.go(0, shares[0]);
@@ -248,7 +250,7 @@ impl Hit {
             }
             FM_RIM => {
                 let ratio = between(1.41, 6.13, k[1]);
-                let most = depth(k[0] * 0.9, share, share * ratio);
+                let most = depth(k[0] * 0.9, share, share * ratio, rate);
                 for y in out.iter_mut() {
                     let by = self.bent(1, 0.) * most * self.fall[1].next();
                     let x = self.bent(0, by) * self.fall[0].next();
@@ -276,7 +278,7 @@ impl Hit {
                 let two = share * lerp(1.31, 1.63, k[1]);
                 let ratio = between(1.5, 7.07, k[2]);
                 let wish = k[0] * 0.5;
-                let most = [share, two].map(|c| depth(wish, c, share * ratio));
+                let most = [share, two].map(|c| depth(wish, c, share * ratio, rate));
                 for y in out.iter_mut() {
                     let bend = self.bent(2, 0.) * self.fall[1].next();
                     let level = self.fall[0].next();
@@ -317,7 +319,7 @@ impl Hit {
                 for y in out.iter_mut() {
                     let now = share * (1. + amount * self.fall[1].next());
                     let wish = k[1] * k[1] * 1.4 * self.fall[2].next();
-                    let by = self.bent(1, 0.) * depth(wish, now, now * ratio);
+                    let by = self.bent(1, 0.) * depth(wish, now, now * ratio, rate);
                     let x = self.bent(0, by) * self.fall[0].next();
                     self.go(0, now);
                     self.go(1, now * ratio);
@@ -364,8 +366,8 @@ impl Hit {
                         return Default::default();
                     };
                     let (c, m) = (share * carrier, share * by * bent);
-                    let loud = ((0.46 - c) / 0.04).clamp(0., 1.);
-                    (c, m, depth(wish, c, m), loud)
+                    let loud = ((0.46 - c * rate.room()) / 0.04).clamp(0., 1.);
+                    (c, m, depth(wish, c, m, rate), loud)
                 });
                 // A little apart in pitch they beat.
                 let beat = if hat { 0. } else { k[5] * 0.0035 };

@@ -25,7 +25,7 @@ const READ: f32 = 0.55;
 const PLAIN: f32 = 0.34;
 
 /// Key list, shown over the canvas. Gestures of the pointer come last.
-const KEYS: [roll::Line; 55] = [
+const KEYS: [roll::Line; 56] = [
     (&["patch.add"], "Add a module"),
     (
         &["patch.left", "patch.right", "patch.up", "patch.down"],
@@ -41,6 +41,7 @@ const KEYS: [roll::Line; 55] = [
     (&["patch.reset"], "Setting back to normal"),
     (&["patch.automate"], "Automate this setting"),
     (&["patch.next-cable"], "Next cable here"),
+    (&["patch.follow-cable"], "To its other end"),
     (&["patch.unplug"], "Unplug port or cable"),
     (
         &[

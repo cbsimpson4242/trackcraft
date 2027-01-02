@@ -79,6 +79,12 @@ impl Rate {
         }
         ((n as u128 * RATE as u128 + self.0 as u128 / 2) / self.0 as u128) as u64
     }
+    /// The first frame of files that is no sooner than one here. What is drawn
+    /// at a moment goes by this, as whatever comes with a beat comes on the
+    /// first frame behind it: so the same is drawn at nearly every rate.
+    pub const fn due(self, n: u64) -> u64 {
+        (n as u128 * RATE as u128).div_ceil(self.0 as u128) as u64
+    }
     /// `long` for places that may lie before the start.
     pub const fn signed(self, n: i64) -> i64 {
         if self.0 == RATE {
@@ -104,6 +110,12 @@ impl Rate {
             64_001..=128_000 => 2,
             _ => 4,
         }
+    }
+    /// What makes a share of this rate one of the rate of files. A limit that is
+    /// there so that nothing folds back goes by that share, or a sound would get
+    /// brighter with the rate. Lower rates do have less room.
+    pub fn room(self) -> f32 {
+        (self.f32() / Self::FILE.f32()).max(1.)
     }
     /// The longest arrangement, in frames.
     pub const fn most(self) -> u64 {

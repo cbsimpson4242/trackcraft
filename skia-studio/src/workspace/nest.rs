@@ -138,8 +138,8 @@ fn line(
         let ink = mix(MID, TEXT, heat(v, a) * 2.);
         let (cx, cy) = (from + 4., mid);
         let arrow = match folded {
-            true => [(cx - 2.5, cy - 4.), (cx + 3.5, cy), (cx - 2.5, cy + 4.)],
-            false => [(cx - 4., cy - 2.5), (cx + 4., cy - 2.5), (cx, cy + 3.5)],
+            true => [(cx - 3., cy - 5.), (cx + 4.5, cy), (cx - 3., cy + 5.)],
+            false => [(cx - 5., cy - 3.), (cx + 5., cy - 3.), (cx, cy + 4.5)],
         };
         d.poly(&arrow, ink);
         d.hit(a, from - 4., y, 16., h);

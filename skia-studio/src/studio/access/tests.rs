@@ -19,6 +19,8 @@ mod front;
 mod hands;
 #[path = "steps_tests.rs"]
 mod steps;
+#[path = "walks_tests.rs"]
+mod walks;
 #[path = "words_tests.rs"]
 mod words;
 
@@ -1074,7 +1076,7 @@ fn automation_in_slots_is_told() {
     a.slots_with_automation().unwrap();
     a.action(Tab(Tab::Tools(9))).unwrap();
     let mut s = Stage::new(a);
-    let t = s.find("list item", "Scene 1, Rise, automation of Volume");
+    let t = s.find("table cell", "Scene 1, Rise, automation of Volume");
     s.does(&t, "activate");
     assert_eq!(s.a.live.bus.map(|_| s.a.live.slot), Some(0));
 }

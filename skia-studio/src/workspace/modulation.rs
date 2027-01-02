@@ -799,7 +799,7 @@ fn stages(
             told!("{ms:.0} ms", ms)
         };
         if each > 34. {
-            d.center(l + each * (i as f32 + 0.5), t + h - 6., 9., &text, DIM);
+            plated(d, l + each * (i as f32 + 0.5), t + h - 6., 9., &text, DIM);
         }
     }
 }
@@ -845,7 +845,7 @@ fn bars(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, (l, t, w, h): (f32, f32, 
                 _ => (i + 1).to_string(),
             };
             let ink = if i == chosen { TEXT } else { DIM };
-            d.center(x + wide / 2., t + h - 7., 9., &text, ink);
+            plated(d, x + wide / 2., t + h - 7., 9., &text, ink);
         }
     }
 }
@@ -888,6 +888,13 @@ fn curve(
         d.circle(x, y, if on { 5. } else { 3.5 }, if on { TEXT } else { c });
     }
 }
+/// A text on a plate, where bars may lie behind it.
+pub(super) fn plated(d: &mut Draw<'_>, x: f32, y: f32, size: f32, text: &str, ink: u32) {
+    let text = lang::own(text);
+    let w = d.measure(text, size) + 4.;
+    d.rect(x - w / 2., y - size * 0.6, w, size * 1.2, 2., WELL);
+    d.center(x, y, size, text, ink);
+}
 /// The corners of a blend and the point between them.
 fn blend(
     d: &mut Draw<'_>,
@@ -918,8 +925,9 @@ fn blend(
         } else {
             0.
         };
-        d.circle(cx, cy, r, mix(EDGE, c, 0.25 + 0.75 * live));
-        d.center(cx, cy, 10., (i + 1).to_string(), TEXT);
+        let face = mix(EDGE, c, 0.25 + 0.75 * live);
+        d.circle(cx, cy, r, face);
+        d.center(cx, cy, 10., (i + 1).to_string(), ink_on(face));
     }
     d.circle(x, y, 6., INK);
     d.circle(x, y, 5., c);
@@ -929,7 +937,8 @@ fn choices(d: &mut Draw<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f32, f32), 
     let last = m.param(1) as usize + 1;
     for i in 0..=last {
         let x = l + w * i as f32 / last as f32;
-        d.rect(d.px(x).min(l + w - 1.), t, 1., h, 0., EDGE);
+        // It ends above its number.
+        d.rect(d.px(x).min(l + w - 1.), t, 1., h - 14., 0., EDGE);
         let at = x.clamp(l + 7., l + w - 7.);
         d.center(at, t + h - 7., 10., (i + 1).to_string(), MID);
     }

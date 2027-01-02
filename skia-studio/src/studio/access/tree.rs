@@ -18,20 +18,28 @@ pub enum Role {
     Tab = 37,
     Tabs = 38,
     Panel = 39,
+    /// How far something has come.
+    Progress = 42,
     Button = 43,
     Slider = 51,
     /// Steps through a few choices.
     Spin = 52,
     StatusBar = 54,
+    Table = 55,
+    Cell = 56,
+    ColumnHead = 57,
+    RowHead = 58,
     Toggle = 62,
     Tree = 65,
     Application = 75,
     Entry = 79,
     TreeItem = 91,
+    /// A level that moves by itself.
+    Level = 103,
 }
 impl Role {
     #[cfg(test)]
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 23] = [
         Self::Dialog,
         Self::Frame,
         Self::Label,
@@ -49,6 +57,12 @@ impl Role {
         Self::Application,
         Self::Entry,
         Self::TreeItem,
+        Self::Progress,
+        Self::Table,
+        Self::Cell,
+        Self::ColumnHead,
+        Self::RowHead,
+        Self::Level,
     ];
     /// The protocol's own word for it.
     pub fn word(self) -> &'static str {
@@ -70,6 +84,12 @@ impl Role {
             Self::Application => "application",
             Self::Entry => "entry",
             Self::TreeItem => "tree item",
+            Self::Progress => "progress bar",
+            Self::Table => "table",
+            Self::Cell => "table cell",
+            Self::ColumnHead => "table column header",
+            Self::RowHead => "table row header",
+            Self::Level => "level bar",
         }
     }
 }
@@ -213,6 +233,13 @@ pub struct Node {
     /// the place of the first child that is, and how many there really are.
     pub first: usize,
     pub total: usize,
+    /// Of a table: how many rows and columns it has, with its heads.
+    pub grid: Option<[usize; 2]>,
+    /// Of a cell or a head: its row and its column. The heads are in the first.
+    pub cell: Option<[usize; 2]>,
+    /// Its value goes by itself. It is there for who asks, and nobody is told
+    /// of each change.
+    pub moves: bool,
 }
 impl Node {
     pub fn new(id: Id, role: Role, name: impl Into<crate::lang::Said>) -> Self {
@@ -231,6 +258,9 @@ impl Node {
             children: vec![],
             first: 0,
             total: 0,
+            grid: None,
+            cell: None,
+            moves: false,
         }
     }
     /// How many children it has, with those that are not made.
@@ -239,7 +269,7 @@ impl Node {
     }
     /// Its selected child is of interest.
     pub fn selects(&self) -> bool {
-        matches!(self.role, Role::List | Role::Tree | Role::Tabs)
+        matches!(self.role, Role::List | Role::Tree | Role::Tabs | Role::Table)
     }
 }
 
@@ -288,6 +318,11 @@ impl Tree {
     pub fn child(&self, i: usize, place: usize) -> Option<usize> {
         let n = &self.nodes[i];
         n.children.get(place.checked_sub(n.first)?).copied()
+    }
+    /// The cell or head of a table at this row and column, if it is made.
+    pub fn cell(&self, table: usize, at: [usize; 2]) -> Option<usize> {
+        let mut all = self.nodes[table].children.iter().copied();
+        all.find(|c| self.nodes[*c].cell == Some(at))
     }
     /// The window that a node is in.
     pub fn frame(&self, mut i: usize) -> Option<usize> {

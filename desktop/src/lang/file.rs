@@ -426,6 +426,21 @@ impl Tongue {
             _ => None,
         }
     }
+    /// A word with a place of its own.
+    pub(super) fn known_at(&self, place: &str, text: &str) -> Option<&'static str> {
+        match self.words.get(format!("{place}{OR}{OR}{text}").as_str()) {
+            Some(Words::Plain(word)) => Some(word),
+            _ => None,
+        }
+    }
+    /// The English of such a word.
+    pub(super) fn back_at(&self, place: &str, text: &str) -> Option<&'static str> {
+        let (begin, text) = (format!("{place}{OR}{OR}"), text.to_lowercase());
+        self.words.iter().find_map(|(key, own)| match own {
+            Words::Plain(own) if own.to_lowercase() == text => key.strip_prefix(begin.as_str()),
+            _ => None,
+        })
+    }
     pub(super) fn back(&self, text: &str) -> Option<&str> {
         self.back.get(text).map(String::as_str)
     }

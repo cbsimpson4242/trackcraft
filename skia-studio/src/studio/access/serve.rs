@@ -154,6 +154,44 @@ const FACES: &[(&str, &[&str], &[&str])] = &[
             "IsChildSelected:i:b",
         ],
     ),
+    (
+        "org.a11y.atspi.Table",
+        &[
+            "NRows:i",
+            "NColumns:i",
+            "Caption:(so)",
+            "Summary:(so)",
+            "NSelectedRows:i",
+            "NSelectedColumns:i",
+        ],
+        &[
+            "GetAccessibleAt:ii:(so)",
+            "GetIndexAt:ii:i",
+            "GetRowAtIndex:i:i",
+            "GetColumnAtIndex:i:i",
+            "GetRowDescription:i:s",
+            "GetColumnDescription:i:s",
+            "GetRowExtentAt:ii:i",
+            "GetColumnExtentAt:ii:i",
+            "GetRowHeader:i:(so)",
+            "GetColumnHeader:i:(so)",
+            "GetSelectedRows::ai",
+            "GetSelectedColumns::ai",
+            "IsRowSelected:i:b",
+            "IsColumnSelected:i:b",
+            "IsSelected:ii:b",
+            "GetRowColumnExtentsAtIndex:i:biiiib",
+        ],
+    ),
+    (
+        "org.a11y.atspi.TableCell",
+        &["ColumnSpan:i", "Position:(ii)", "RowSpan:i", "Table:(so)"],
+        &[
+            "GetRowHeaderCells::a(so)",
+            "GetColumnHeaderCells::a(so)",
+            "GetRowColumnSpan::iiii",
+        ],
+    ),
 ];
 fn faces(
     n: &Node,
@@ -173,6 +211,8 @@ fn faces(
         n.text.is_some(),
         n.text.is_some(),
         n.selects(),
+        n.grid.is_some(),
+        n.cell.is_some(),
     ];
     FACES.iter().zip(on).filter(|(_, on)| *on).map(|(f, _)| f)
 }
@@ -279,6 +319,14 @@ pub fn answer(t: &Tree, home: &Home, m: &Message) -> Done {
         let on = |c: &&usize| t.nodes[**c].state.has(State::SELECTED);
         n.children.iter().filter(on).copied()
     };
+    // Cells of a table, and the head of one.
+    let cell = |r: Option<usize>, c: Option<usize>| t.cell(i, [r?, c?]);
+    let head = |of: usize, at: [usize; 2], role: Role| {
+        t.cell(of, at).filter(|c| t.nodes[*c].role == role)
+    };
+    let named = |c: Option<usize>| c.map_or("", |c| t.nodes[c].name.as_str());
+    let at_index = |k: usize| place(0).and_then(|n| t.nodes[t.child(i, n)?].cell).map(|c| c[k] as i32);
+    let is_on = |c: Option<usize>| c.is_some_and(|c| t.nodes[c].state.has(State::SELECTED));
     let act = || place(0).and_then(|k| n.acts.get(k));
     let text = || n.text.clone().unwrap_or_default();
     match m.member.as_str() {
@@ -301,7 +349,16 @@ pub fn answer(t: &Tree, home: &Home, m: &Message) -> Done {
                     all.push(("setsize".into(), t.nodes[n.parent].count().to_string()));
                 }
             }
-            if !n.value.is_empty() {
+            if let Some([r, c]) = n.cell {
+                all.push(("rowindex".into(), (r + 1).to_string()));
+                all.push(("colindex".into(), (c + 1).to_string()));
+            }
+            if let Some([r, c]) = n.grid {
+                all.push(("rowcount".into(), r.to_string()));
+                all.push(("colcount".into(), c.to_string()));
+            }
+            // Whoever keeps this would not hear when it has moved on.
+            if !n.value.is_empty() && !n.moves {
                 all.push(("valuetext".into(), n.value.clone()));
             }
             one(Arg::words(all))
@@ -412,6 +469,40 @@ pub fn answer(t: &Tree, home: &Home, m: &Message) -> Done {
             Some(k) => Done::Ask(n.id, Deed::Pick(k)),
             None => one(false.into()),
         },
+        // ----------------------------------------------------------- tables
+        "GetAccessibleAt" => one(child(cell(place(0), place(1)))),
+        "GetIndexAt" => one(cell(place(0), place(1)).map_or(-1, |c| index(t, c)).into()),
+        "GetRowAtIndex" => one(at_index(0).unwrap_or(-1).into()),
+        "GetColumnAtIndex" => one(at_index(1).unwrap_or(-1).into()),
+        "GetRowDescription" => one(named(cell(place(0), Some(0))).into()),
+        "GetColumnDescription" => one(named(cell(Some(0), place(0))).into()),
+        "GetRowExtentAt" | "GetColumnExtentAt" => one(1.into()),
+        "GetRowHeader" => one(child(cell(place(0), Some(0)))),
+        "GetColumnHeader" => one(child(cell(Some(0), place(0)))),
+        "GetSelectedRows" | "GetSelectedColumns" => one(Arg::List("i".into(), vec![])),
+        "IsRowSelected" | "IsColumnSelected" => one(false.into()),
+        "IsSelected" => one(is_on(cell(place(0), place(1))).into()),
+        "GetRowColumnExtentsAtIndex" => {
+            let c = place(0).and_then(|k| t.child(i, k));
+            let at = c.and_then(|c| t.nodes[c].cell);
+            let [r, k] = at.unwrap_or_default().map(|x| Arg::I32(x as i32));
+            let on = Arg::Bool(is_on(c));
+            say(vec![at.is_some().into(), r, k, 1.into(), 1.into(), on])
+        }
+        "GetRowHeaderCells" | "GetColumnHeaderCells" => {
+            let [r, c] = n.cell.unwrap_or_default();
+            let (at, role) = match m.member.as_str() {
+                "GetRowHeaderCells" => ([r, 0], Role::RowHead),
+                _ => ([0, c], Role::ColumnHead),
+            };
+            let own = head(n.parent, at, role).filter(|h| *h != i);
+            let all = own.map(|h| ours(t.nodes[h].id)).into_iter().collect();
+            one(Arg::List("(so)".into(), all))
+        }
+        "GetRowColumnSpan" => {
+            let [r, c] = n.cell.unwrap_or_default().map(|x| Arg::I32(x as i32));
+            say(vec![r, c, 1.into(), 1.into()])
+        }
         _ => unknown("UnknownMethod"),
     }
 }
@@ -444,6 +535,13 @@ fn property(t: &Tree, home: &Home, i: usize, m: &Message) -> Option<Done> {
                 let on = |c: &&usize| t.nodes[**c].state.has(State::SELECTED);
                 (n.children.iter().filter(on).count() as i32).into()
             }
+            "NRows" => (n.grid?[0] as i32).into(),
+            "NColumns" => (n.grid?[1] as i32).into(),
+            "Caption" | "Summary" => pointer("", NOBODY.into()),
+            "NSelectedRows" | "NSelectedColumns" => 0.into(),
+            "ColumnSpan" | "RowSpan" => 1.into(),
+            "Position" => Arg::Group(n.cell?.map(|x| Arg::I32(x as i32)).into()),
+            "Table" => pointer(&home.name, path(t.nodes[n.parent].id)),
             _ => return None,
         })
     };
@@ -619,7 +717,7 @@ pub fn events(old: Option<&Tree>, new: &Tree, name: &str) -> Vec<Message> {
             if let (Some(a), Some(b)) = (&was.text, &n.text) {
                 typed(n.id, a, b, out);
             }
-            if was.value != n.value {
+            if was.value != n.value && !n.moves {
                 let v = n.value.as_str().into();
                 out.push(event(
                     n.id,
@@ -630,7 +728,7 @@ pub fn events(old: Option<&Tree>, new: &Tree, name: &str) -> Vec<Message> {
                     v,
                 ));
             }
-            if let Some(x) = n.number.as_ref().filter(|_| left != Some(n.id)) {
+            if let Some(x) = n.number.as_ref().filter(|_| left != Some(n.id) && !n.moves) {
                 if was.value != n.value || was.number.as_ref().map(|x| x.now) != Some(x.now) {
                     let now = x.now.into();
                     late.push(event(
@@ -821,6 +919,19 @@ mod tests {
             n.state.put(State::SELECTED, i == 1);
             t.add(list, n);
         }
+        let mut g = Node::new(mark("table"), Role::Table, "Zones");
+        g.grid = Some([2, 2]);
+        let g = t.add(f, g);
+        for (name, role, at) in [
+            ("Zone", Role::ColumnHead, [0, 0]),
+            ("Lowest key", Role::ColumnHead, [0, 1]),
+            ("Zone 1", Role::RowHead, [1, 0]),
+            ("C 2", Role::Cell, [1, 1]),
+        ] {
+            let mut n = Node::new(mark(name), role, name);
+            n.cell = Some(at);
+            t.add(g, n);
+        }
         let mut e = Node::new(mark("entry"), Role::Entry, "Search");
         e.text = Some(Text {
             text: "two words".into(),
@@ -930,6 +1041,31 @@ mod tests {
         assert_eq!(body(far), [Arg::Bool(false)]);
         let near = ask("list", "Selection", "SelectChild", vec![3.into()]);
         assert_eq!(near, Done::Ask(mark("list"), Deed::Pick(3)));
+    }
+    #[test]
+    fn a_table_is_walked_by_rows_and_columns_with_its_heads() {
+        let whole = |k: i32| Arg::I32(k);
+        let to = |d: Vec<Arg>| d[0].items().get(1).cloned();
+        let at = |r: i32, c: i32| {
+            to(body(ask("table", "Table", "GetAccessibleAt", vec![whole(r), whole(c)])))
+        };
+        assert_eq!(at(1, 1), Some(Arg::Path(path(mark("C 2")))));
+        assert_eq!(at(5, 1), Some(Arg::Path(NOBODY.into())));
+        let index = body(ask("table", "Table", "GetIndexAt", vec![whole(1), whole(0)]));
+        assert_eq!(index, [Arg::I32(2)]);
+        let row = body(ask("table", "Table", "GetRowAtIndex", vec![whole(3)]));
+        assert_eq!(row, [Arg::I32(1)]);
+        let name = body(ask("table", "Table", "GetColumnDescription", vec![whole(1)]));
+        assert_eq!(name, ["Lowest key".into()]);
+        for (call, name) in [("GetRowHeaderCells", "Zone 1"), ("GetColumnHeaderCells", "Lowest key")] {
+            let all = body(ask("C 2", "TableCell", call, vec![]));
+            assert_eq!(all[0].items()[0].items()[1], Arg::Path(path(mark(name))));
+        }
+        let t = tree();
+        let get = Message::call("", &path(mark("C 2")), PROPERTIES, "Get");
+        let get = get.with(["org.a11y.atspi.TableCell".into(), "Position".into()]);
+        let place = Arg::any(Arg::Group(vec![whole(1), whole(1)]));
+        assert_eq!(body(answer(&t, &home(), &get)), [place]);
     }
     /// Events in short: member, detail, first number and what it is about.
     fn short(all: &[Message], t: &Tree) -> Vec<String> {

@@ -916,11 +916,9 @@ impl Studio {
             if records(session::mixed::Kind::Notes) {
                 row!(T, Field::Channel, "Channel", agree(from, text), false);
             }
-            if records(session::mixed::Kind::Audio) {
-                let heard = all().map(|l| l.record.monitor);
-                let heard = agree(heard, |m| say(m.name()).to_string());
-                row!(T, Field::Heard, "Heard", heard, false);
-            }
+            let heard = all().map(|l| l.record.monitor);
+            let heard = agree(heard, |m| say(m.name()).to_string());
+            row!(T, Field::Heard, "Heard", heard, false);
             let input = self.device_title(true).to_string();
             row!(T, Field::Input, "Input, all", (input, false), false);
             row!(

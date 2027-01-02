@@ -392,6 +392,9 @@ fn paint(d: &Draw<'_>, all: Vec<Waits>) {
         d.canvas.restore();
     }
     for w in all {
+        if let Some(whole) = &w.whole {
+            super::words::short(whole, &w.line.label);
+        }
         d.canvas.save();
         d.canvas.reset_matrix();
         d.canvas.clip_rect(Rect::from(w.clip), None, false);

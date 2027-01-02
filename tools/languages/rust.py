@@ -257,6 +257,43 @@ def _is_text(all_, i, text, to, part):
     return not re.fullmatch(r'[A-Z0-9]+_[A-Z0-9_]+', bare)
 
 
+# The sounds that come with the program. Their names are names and stay as they
+# are; what is said about them is translated. A tag has a place of its own, as
+# "light" or "still" are other words elsewhere.
+SOUNDS = 'desktop/src/session/library/supplied/text'
+TABLES = 'desktop/src/audio/wavetable/supply.rs'
+TAG = 'tag'
+# In these a heading is the name of a device, or no sound is described at all.
+NO_CATEGORIES = ('effects', 'modulators', 'older')
+NO_SOUNDS = ('first-patches', 'older-misses')
+
+
+def sounds(root=ROOT):
+    """The categories, tags and lines of the supplied sounds."""
+    out = []
+    for path in sorted((root/SOUNDS).glob('*.txt')):
+        if path.stem in NO_SOUNDS:
+            continue
+        # Entries are named after the file.
+        at = path.relative_to(root).as_posix().replace('/text/', '/')[:-4] + '.rs'
+        for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if line.startswith('== ') and path.stem not in NO_CATEGORIES:
+                out.append(Text(line[3:].strip(), None, at, n, ''))
+            elif line and line[0] not in '#=* ':
+                _, tags, about, *_ = (part.strip() for part in line.split('|'))
+                out += [Text(tag, None, at, n, TAG) for tag in tags.split()]
+                out.append(Text(about, None, at, n, ''))
+    path = root/TABLES
+    if path.exists():
+        source = path.read_text(encoding='utf-8')
+        line = lambda m: source.count('\n', 0, m.start()) + 1  # noqa: E731
+        for m in re.finditer(r'^const FAMILIES:[^=]*=\s*(.*?);', source, re.M | re.S):
+            out += [Text(text, None, TABLES, line(m), '') for text in re.findall(r'"([^"]+)"', m[1])]
+        for m in re.finditer(r'^    \d+ "[^"]+" \[([^\]]*)\]', source, re.M):
+            out += [Text(tag, None, TABLES, line(m), TAG) for tag in re.findall(r'"([^"]+)"', m[1])]
+    return out
+
+
 def found(root=ROOT, not_texts=None):
     """Every text for the user, in the order of the files. Names that differ by
     their numbers alone come as one."""
@@ -296,7 +333,7 @@ def found(root=ROOT, not_texts=None):
                     not_texts.used.add(plain(text))
                 else:
                     out.append(Text(plain(text), None, path, line, ''))
-    return _numbered(out)
+    return _numbered(out) + sounds(root)
 
 
 NUMBER = re.compile(r'\d+(?:\.\d+)?')

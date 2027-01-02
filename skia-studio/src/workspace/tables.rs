@@ -40,7 +40,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             return all
                 .get(top * COLUMNS + n as usize)
                 .map_or(String::new(), |i| {
-                    told!("{name}, {category}. Click uses it", name = i.about.name, category = i.about.category)
+                    told!("{name}, {category}. Click uses it", name = i.about.name, category = lang::known(&i.about.category))
                 });
         }
         Part::Do(k) => {
@@ -349,13 +349,13 @@ fn list(d: &mut Draw<'_>, v: &View<'_>, b: &Bench, (x, y, w, h): Area) {
         );
         let (cw, ch) = (wide - 4., CELL - 4.);
         let part = Part::Row(n as u16);
-        let edge = match (at == b.pick, b.listing()) {
-            (true, true) => TEXT,
-            (true, false) => MID,
-            _ => RULE,
-        };
+        let (picked, keys) = (at == b.pick, b.listing());
+        let edge = if picked && keys { TEXT } else { RULE };
         let warm = heat(v, Action::Tables(part)) > 0.;
         d.bezel(cx, cy, cw, ch, 4., edge, if warm { RAISED } else { WELL });
+        if picked && !keys {
+            corners(d, (cx, cy, cw, ch), MID);
+        }
         let own = !matches!(i.origin, Origin::Factory(_));
         let hue = if own { TEAL } else { VIOLET };
         let inner = (cx + 6., cy + 5., cw - 12., PICTURE - 7.);

@@ -54,7 +54,7 @@ pub use kinds::{Family, Kind, Normal, Port, Signal, FEW, POINT, POINTS, STEPS, S
 pub use many::Many;
 #[cfg(test)]
 pub use remarks::MAX_REMARKS;
-pub use remarks::{Frame as Region, Note as Remark, MAX_TEXT};
+pub use remarks::{lines, Frame as Region, Note as Remark, MAX_TEXT};
 pub use run::{curve, rough, sixteen, spoken};
 pub use sample::{Sample, MAX_SECONDS};
 pub use spec::{key_name, Spec, Unit};

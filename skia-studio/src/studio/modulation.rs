@@ -783,7 +783,7 @@ impl Studio {
         let (owner, param) = self.sway_address(a)?;
         Some((owner, self.sway_inner(owner, &param)?))
     }
-    fn sway_address(&self, a: Action) -> Option<(Owner, Param)> {
+    pub(super) fn sway_address(&self, a: Action) -> Option<(Owner, Param)> {
         if let Tool(i) = a {
             let label = self.panel.tools.get(i).map(|t| &*t.label);
             if label == Some("Reset") {

@@ -2,7 +2,8 @@
   {"name": "graphs", "filters": ["audio::graph_tests::", "audio::device_tests::", "audio::size_tests::"]},
   {"name": "automation", "filters": ["audio::automation::", "audio::modulation::", "audio::notes::"]},
   {"name": "plug-ins", "filters": ["audio::plugins::", "audio::rig::", "audio::instruments::", "audio::guests::"]},
-  {"name": "devices", "filters": ["audio::sound::", "audio::modular::", "audio::tail_tests::", "audio::rates_tests::"]},
+  {"name": "devices", "filters": ["audio::sound::", "audio::modular::", "audio::tail_tests::"]},
+  {"name": "rates", "filters": ["audio::rates_tests::"]},
   {"name": "audio", "filters": ["audio::"],
    "skip": ["audio::graph_tests::", "audio::device_tests::", "audio::size_tests::",
             "audio::automation::", "audio::modulation::", "audio::notes::",
@@ -10,8 +11,11 @@
             "audio::sound::", "audio::modular::", "audio::tail_tests::", "audio::rates_tests::"]},
   {"name": "commands", "filters": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::"]},
   {"name": "languages", "filters": ["studio::windows::tests::words::", "studio::languages::"]},
+  {"name": "windows", "filters": ["studio::windows::"],
+   "skip": ["studio::windows::tests::told::", "studio::windows::tests::seen::", "studio::windows::tests::words::"]},
+  {"name": "told-and-seen", "filters": ["studio::windows::tests::told::", "studio::windows::tests::seen::"]},
   {"name": "editor", "filters": ["studio::"],
-   "skip": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::",
-            "studio::windows::tests::words::", "studio::languages::"]},
+   "skip": ["studio::commands::", "studio::touch::", "studio::help::", "studio::sync::", "studio::windows::",
+            "studio::languages::"]},
   {"name": "session"}
 ]

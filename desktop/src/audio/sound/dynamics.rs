@@ -732,7 +732,7 @@ pub(super) const fn linear_taps(rate: Rate) -> usize {
     3072 * rate.fold() + 1
 }
 pub(super) const fn linear_late(rate: Rate) -> usize {
-    (linear_taps(rate) - 1) / 2 + Bank::BLOCK
+    (linear_taps(rate) - 1) / 2 + Bank::block(rate)
 }
 
 /// Fourth order crossover whose halves add up to an allpass.
@@ -788,7 +788,7 @@ impl Multi {
                     h.into_iter().map(|x| x as f32).collect()
                 })
                 .collect();
-            Crossover::Linear(Box::new(Bank::new(&filters)), Wait::new(linear_late(rate)))
+            Crossover::Linear(Box::new(Bank::new(&filters, rate)), Wait::new(linear_late(rate)))
         } else {
             Crossover::Minimum(Default::default(), Default::default())
         };

@@ -526,6 +526,8 @@ pub(super) struct Window {
     shell: Shell,
     /// What was drawn around and above the panes.
     over: Vec<Hit>,
+    /// What was written in it, while somebody listens.
+    words: crate::paint::words::Page,
     pub size: (f32, f32),
     pub place: Option<Place>,
     /// Where the window should go next.
@@ -544,6 +546,7 @@ impl Window {
                 ..Shell::default()
             },
             over: vec![],
+            words: Default::default(),
             size: (1440., 900.),
             place: None,
             go: None,
@@ -1537,6 +1540,7 @@ impl Studio {
         let note = shown.take_if(|_| noted != at);
         let bare = self.desk.help.hint.bare.take_if(|_| noted != at);
         let stacked = self.windows.list[at].stacked();
+        crate::paint::words::watch(self.access_reading());
         if !stacked && self.windows.mode != Mode::Tablet {
             self.sit(at, 0);
             self.refresh_tools(h);
@@ -1555,6 +1559,7 @@ impl Studio {
             self.paint_stack(at, canvas, fonts, (sx, sy), (w, h), noted == at);
             self.paint_glass(at, canvas, fonts, (sx, sy), (w, h), noted == at);
         }
+        self.windows.list[at].words = crate::paint::words::taken();
         if ask.is_some() {
             self.desk.ask = ask;
         }

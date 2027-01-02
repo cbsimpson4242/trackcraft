@@ -330,7 +330,7 @@ fn line(
     ink: u32,
 ) {
     let hot = heat(v, a);
-    let rim = if focus { TEXT } else { mix(RULE, FAINT, hot) };
+    let rim = if focus { TEXT } else { mix(KEY_EDGE, MID, hot) };
     d.bezel(x, y, w, line_h() - 2., 2., rim, WELL);
     if let Some(l) = level {
         d.rect(
@@ -412,7 +412,7 @@ fn held(d: &mut Draw<'_>, v: &View<'_>, n: usize, (x, y, w): (f32, f32, f32), l:
     } else {
         mix(WELL, FAINT, hot * 0.4)
     };
-    d.bezel(x, y, w, 16., 2., if l.clip { RED } else { RULE }, face);
+    d.bezel(x, y, w, 16., 2., if l.clip { RED } else { KEY_EDGE }, face);
     let text = match l.hold {
         x if x < 0.002 => "-inf".to_string(),
         x => told!("{what:.1}", what = 20. * x.log10() + 0.),
@@ -564,7 +564,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             if let Some(h) = d.hits.last_mut() {
                 h.h = high;
             }
-            let rim = if focus(Spot::Insert(k)) { TEXT } else { mix(RULE, FAINT, heat(v, a)) };
+            let rim = if focus(Spot::Insert(k)) { TEXT } else { mix(EDGE, FAINT, heat(v, a)) };
             let area = (ix, ly + line_h() - 1., iw, high - line_h() - 2.);
             more_of::pictures::draw(d, v, (n, pic), i.on && !i.off, area, rim);
         }
@@ -688,7 +688,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let (kx, hot) = (ix + iw - 18., heat(v, a));
         let (label, ink, rim) = match s.side {
             Some(side) => (side.name(), HOT, HOT),
-            None => ("–", mix(DIM, TEXT, hot * 2.), mix(RULE, FAINT, hot)),
+            None => ("–", mix(DIM, TEXT, hot * 2.), mix(KEY_EDGE, MID, hot)),
         };
         if !s.lane.inner() {
             d.bezel(kx, at, 18., line_h() - 2., 2., rim, WELL);
@@ -951,8 +951,9 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
         let ink = if bad { RED } else { TEXT };
         if low {
             let ly = d.py(ly);
-            let (lh, cy) = (each - 1., ly + (each - 1.) / 2.);
-            d.bezel(lx, ly, lw, lh, 3., mix(RULE, TEXT, hot * 0.4), WELL);
+            // Two edges so close need more than a hair between them.
+            let (lh, cy) = (each - 2., ly + (each - 2.) / 2.);
+            d.bezel(lx, ly, lw, lh, 3., mix(EDGE, TEXT, hot * 0.4), WELL);
             d.text(lx + 4., cy, 10., short, DIM);
             d.right(lx + lw - 4., cy, 10., show(value), ink);
             continue;
@@ -961,7 +962,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
         d.text(lx, ly + 5., 10., &label, DIM);
         // As high as the next name leaves room for.
         let box_h = (each - 13.).clamp(13., 20.);
-        d.bezel(lx, ly + 12., lw, box_h, 3., mix(RULE, TEXT, hot * 0.4), WELL);
+        d.bezel(lx, ly + 12., lw, box_h, 3., mix(EDGE, TEXT, hot * 0.4), WELL);
         d.center(lx + lw / 2., ly + 12. + box_h / 2., 12., show(value), ink);
     }
     d.hit(a, lx, fy - 8., lw, each * rows);

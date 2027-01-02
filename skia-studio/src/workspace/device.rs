@@ -117,7 +117,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         // What has no effect now steps back, but can still be set.
         let param = v.device.param(n, first);
         if param.is_some_and(|p| idle(m, p)) && v.focus != Some(FIXED + n) {
-            d.haze(px, py, wide - 6., each - 4., 0.45);
+            d.haze(px, py, wide - 6., each - 4., 0.25);
         }
     }
 
@@ -263,10 +263,14 @@ fn trace(d: &mut Draw<'_>, curve: &[(f32, f32)], c: u32, bold: bool) {
             i += 1;
         }
         let part = &curve[from..i];
+        let mut line = |w: f32, c: u32| {
+            let (part, w) = d.level(part.to_vec(), w);
+            d.path(&part, w, c);
+        };
         if bold {
-            d.path(part, 5., mix(WELL, c, 0.3));
+            line(5., mix(WELL, c, 0.3));
         }
-        d.path(part, if bold { 2. } else { 1.4 }, c);
+        line(if bold { 2. } else { 1.4 }, c);
     }
 }
 
@@ -345,12 +349,18 @@ pub(super) fn graph(
     }
     // The chosen point lies on top, where it can be reached.
     let chosen = |i: usize| s.module.kind == Kind::EqPlus && i == v.device.set;
-    for top in [false, true] {
-        for (i, h) in s.handles.iter().enumerate() {
-            if chosen(i) == top {
-                handle(d, v, s, &p, i, h, accent);
-            }
-        }
+    let mut order: Vec<usize> = (0..s.handles.len()).collect();
+    order.sort_by_key(|i| chosen(*i));
+    let places: Vec<_> = s.handles.iter().map(|h| place(d, s, &p, h)).collect();
+    for (k, i) in order.iter().copied().enumerate() {
+        let Some(at) = places[i] else { continue };
+        // The number of one that lies below another would look out beside it.
+        let over = |j: &usize| {
+            let far = |(x, y): (f32, f32)| (x - at.0).hypot(y - at.1);
+            (s.handles[*j].on || chosen(*j)) && places[*j].is_some_and(|q| far(q) < 15.)
+        };
+        let below = order[k + 1..].iter().any(over);
+        handle(d, v, s, at, i, &s.handles[i], accent, below);
     }
 }
 
@@ -503,8 +513,14 @@ fn response(
             _ => COOL,
         };
         if i == 0 && s.module.on {
-            let base = if single { zero } else { p.b };
+            let base = d.py(if single { zero } else { p.b });
+            // Where the curve is level its shade ends on a whole pixel too.
             let mut all = points.clone();
+            for i in 1..all.len() {
+                if (points[i - 1].1 - points[i].1).abs() < 0.01 {
+                    (all[i - 1].1, all[i].1) = (d.py(points[i].1), d.py(points[i].1));
+                }
+            }
             all.extend([(p.r, base), (p.l, base)]);
             d.glaze(&all, RED, 0.13);
         }
@@ -759,7 +775,10 @@ fn decay(
     }
     if labels && curves.len() == 3 {
         let y = p.t + 7.;
-        d.right(p.r - 4., y, 9., "Middle", accent);
+        // The curves pass behind the names.
+        let wide = d.measure("Middle", 9.).max(d.measure("Treble", 9.)) + 8.;
+        d.rect(p.r - wide, p.t, wide, 38., 3., WELL);
+        d.right(p.r - 4., y, 9., "Middle", written(accent));
         d.right(p.r - 4., y + 12., 9., "Treble", COOL);
         d.right(p.r - 4., y + 24., 9., "Bass", ORANGE);
     }
@@ -823,7 +842,14 @@ fn field(d: &mut Draw<'_>, s: &Shown, p: &Plot, f: &[f32; 4], accent: u32) {
         d.line(cx, cy, x, y, 2., accent);
         d.circle(x, y, 6.5, WELL);
         d.circle(x, y, 5.5, accent);
-        d.center(x, y, 9., name, INK);
+        d.center(x, y, 9., name, ink_on(accent));
+    }
+}
+/// The colour of a curve, for its name: a red to draw with is too pale to read.
+fn written(accent: u32) -> u32 {
+    match accent {
+        RED => HOT,
+        c => c,
     }
 }
 fn diamond(d: &mut Draw<'_>, cx: f32, cy: f32, r: f32) {
@@ -935,7 +961,11 @@ fn bars(d: &mut Draw<'_>, p: &Plot, all: &[Option<f32>], accent: u32, small: boo
 fn waiting(d: &mut Draw<'_>, p: &Plot) {
     let (x, y) = ((p.l + p.r) / 2., (p.t + p.b) / 2.);
     if p.r - p.l > 150. {
-        d.center(x, y, 11., "Play to see the signal", DIM);
+        let label = "Play to see the signal";
+        let w = d.measure(label, 11.) + 12.;
+        // No line of the grid goes through it.
+        d.rect(x - w / 2., y - 9., w, 18., 3., WELL);
+        d.center(x, y, 11., label, DIM);
     }
 }
 fn scope(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
@@ -996,7 +1026,7 @@ fn scope(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
         d.poly(&[(p.l, y - 4.), (p.l + 6., y), (p.l, y + 4.)], HOT);
     }
     if labels && q[4] < 0.5 {
-        d.right(p.r - 4., p.t + 7., 9., "Left", accent);
+        d.right(p.r - 4., p.t + 7., 9., "Left", written(accent));
         d.right(p.r - 4., p.t + 19., 9., "Right", COOL);
     }
 }
@@ -1050,14 +1080,14 @@ fn spectrum(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
             p.t + 7.,
             9.,
             names[0],
-            if own { accent } else { DIM },
+            if own { written(accent) } else { DIM },
         );
         d.right(
             p.r - 4.,
             p.t + 19.,
             9.,
             names[1],
-            if own { COOL } else { accent },
+            if own { COOL } else { written(accent) },
         );
     }
 }
@@ -1110,8 +1140,8 @@ fn vector(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32, labels: bool) {
 
 // ------------------------------------------------------------------ handles
 
-#[allow(clippy::too_many_arguments)]
-fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Handle, accent: u32) {
+/// Where a point of a graph lies.
+fn place(d: &Draw<'_>, s: &Shown, p: &Plot, h: &Handle) -> Option<(f32, f32)> {
     let (x, y) = match &s.picture {
         Picture::Response { range, .. } => {
             let y = if h.up.is_some() || s.module.kind == Kind::DeEsser {
@@ -1138,9 +1168,21 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
             (q.x(1. - h.x / low), q.y(1. - h.y.min(0.) / low))
         }
         Picture::Pad { .. } => (p.x(h.x), p.y(h.y)),
-        _ => return,
+        _ => return None,
     };
-    let (x, y) = (d.px(x), d.py(y));
+    Some((d.px(x), d.py(y)))
+}
+#[allow(clippy::too_many_arguments)]
+fn handle(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    s: &Shown,
+    (x, y): (f32, f32),
+    i: usize,
+    h: &Handle,
+    accent: u32,
+    below: bool,
+) {
     let part = Part::Handle(i);
     let held = v.device.grabbed() == Some(i);
     let hot = held || v.hover == Some(Action::Device(part));
@@ -1164,11 +1206,13 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
     }
     d.circle(x, y, r + 1., INK);
     let face = if h.on { accent } else { FAINT };
-    d.circle(x, y, r, if hot { mix(face, LIFT, 0.25) } else { face });
-    if s.handles.len() > 1 {
+    let face = if hot { mix(face, LIFT, 0.25) } else { face };
+    d.circle(x, y, r, face);
+    let many = s.handles.len() > 1;
+    if many && !below {
         let size = if i >= 9 { 9. } else { 10. };
-        d.center(x, y, size, (i + 1).to_string(), INK);
-    } else {
+        d.center(x, y, size, (i + 1).to_string(), ink_on(face));
+    } else if !many {
         d.circle(x, y, 2.5, TEXT);
     }
     put(d, part, x - 12., y - 12., 24., 24.);

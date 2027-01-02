@@ -131,7 +131,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 75] = [
+pub const SHOWN: [(&str, Way); 80] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -202,6 +202,21 @@ pub const SHOWN: [(&str, Way); 75] = [
     }),
     ("a zone that is stretched", |a| stretched(a, true)),
     ("a pad that is stretched", |a| stretched(a, false)),
+    ("zone map", |a| zones(a, |p| matches!(p, sampler::Part::Map))),
+    ("recording of a zone", |a| zones(a, |p| matches!(p, sampler::Part::Wave))),
+    ("slices of a zone", |a| zones(a, |p| matches!(p, sampler::Part::Cut(_)))),
+    ("strips of pads", |a| zones(a, |p| matches!(p, sampler::Part::Strip(..)))),
+    ("equalizer", |a| {
+        use crate::audio::sound::{Kind, Module};
+        let lane = &mut a.now.session.tracks[0].lane;
+        lane.sound.enabled = true;
+        lane.sound.insert(None, Module::new(Kind::EqPlus)).context("No room")?;
+        a.tidy();
+        a.now.track = 0;
+        a.open_device(0)?;
+        seen(a);
+        run(a, "device.add-band")
+    }),
     ("event curves", carrying),
     ("settings for curves", |a| {
         carrying(a)?;
@@ -410,6 +425,41 @@ fn stretched(a: &mut Studio, zone: bool) -> Result<()> {
     for _ in 0..12 {
         seen(a);
         if a.panel.tools.iter().any(|t| t.group == "Clip stretch") {
+            return Ok(());
+        }
+        a.midi_tool(0, 1)?;
+    }
+    anyhow::bail!("No page for it: {}", a.status)
+}
+/// The page of an instrument with two zones, or of a kit, that shows such a
+/// part of a picture.
+fn zones(a: &mut Studio, part: fn(sampler::Part) -> bool) -> Result<()> {
+    use crate::audio::instruments::{Kind, Patch, Zone};
+    let kind = match part(sampler::Part::Strip(0, sampler::Fader::Level)) {
+        true => Kind::Drums,
+        false => Kind::Sampler,
+    };
+    let mut patch = Patch::new(kind);
+    if kind == Kind::Sampler {
+        for (i, (low, high)) in [(36, 47), (48, 72)].into_iter().enumerate() {
+            let name = format!("A long name of recording {}", i + 1);
+            let mut z = Zone::new(name, 0, 48_000, 48);
+            (z.low, z.high, z.soft, z.loud) = (low, high, 1, 100);
+            z.marks = vec![12_000, 24_000];
+            patch.zones.push(z);
+        }
+    }
+    let mut seq = session::Sequence::new(120, 2);
+    seq.play_with(patch);
+    let hits: Vec<f32> = (0..96_000).map(|i| (i % 24_000 < 600) as u8 as f32 * 0.5).collect();
+    let bank = vec![session::bank::keep(&hits)?];
+    a.now.session.tracks[0] =
+        session::sequence::instrument_track("Notes".into(), seq, 0, bank)?;
+    a.now.track = 0;
+    a.open_instrument()?;
+    for _ in 0..12 {
+        seen(a);
+        if a.hits.iter().any(|h| matches!(h.action, Action::Sampler(p) if part(p))) {
             return Ok(());
         }
         a.midi_tool(0, 1)?;

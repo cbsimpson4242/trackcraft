@@ -745,6 +745,7 @@ fn browser(r: &mut Rows) {
     add("browse.erase", &["Backspace"], "Delete a character of the search", "Delete the last character", |a| a.browser_key(B::Erase));
     add("browse.wipe", &["Ctrl+Backspace"], "Clear search and filters", "Show everything again", |a| a.browser_key(B::Wipe));
     add("browse.hear", &["Ctrl+Space"], "Hear result", "Play the chosen result, or stop. The project is not changed", |a| a.browser_key(B::Hear));
+    add("browse.all", &["Alt+H"], "Hear all results", "Play what the filters leave one after the other, a few seconds each, or stop", |a| a.browser_key(B::All));
     add("browse.auto", &["Alt+A"], "Hear while choosing", "Play every result as it is chosen, or only when asked", |a| a.browser_key(B::Auto));
     add("browse.fit", &["Alt+B"], "Samples in tempo", "Samples follow the tempo of the song and begin on a beat, or stay as they are", |a| a.browser_key(B::Fit));
     add("browse.keep", &["Alt+R"], "Keep mappings", "Whether curves, mappings and modulation go on with a new device", |a| a.browser_key(B::Keep));
@@ -1212,6 +1213,9 @@ fn controllers(r: &mut Rows) {
     }
     r.section("Controllers", Context::Global, 0);
     r.add("midi.panic", &["Ctrl+Shift+P"], "All notes off", "Let go of every note, here and on instruments outside", Call(Studio::panic));
+    r.add("midi.heard", &[], "Next way to hear what you play", "Hear keys on the selected tracks as they are armed, always, or never", Call(Studio::keys_heard_step)).when(Studio::keys_heard_refusal);
+    r.add("midi.split", &[], "Split the keyboard", "The first of two selected tracks gets the keys below the one played last, the second the rest", Call(Studio::split_keys)).when(Studio::keys_split_refusal);
+    r.add("midi.whole", &[], "Whole keyboard again", "The selected tracks take every key and every velocity", Call(Studio::whole_keys)).when(Studio::keys_whole_refusal);
     r.add("remote.next-page", &[], "Next remote page", "Put the eight knobs on the next page of the device, and after those on the pages of the track and the project", Call(|a| a.remote_turn(1))).when(devices);
     r.add("remote.previous-page", &[], "Previous remote page", "Put the eight knobs on the page before", Call(|a| a.remote_turn(-1))).when(devices);
     r.add("remote.next-device", &[], "Next remote device", "Put the eight knobs on the next device of the track", Call(|a| a.remote_device(1))).when(devices);
@@ -2070,6 +2074,7 @@ fn canvas(r: &mut Rows) {
     r.add("patch.next", &["Tab"], "Next port or setting", "Go through the ports and settings of the node with the focus", P(Nodes::Tab(1)));
     r.add("patch.previous", &["Shift+Tab"], "Previous port or setting", "Go through the ports and settings the other way", P(Nodes::Tab(-1)));
     r.add("patch.next-cable", &["C"], "Next cable here", "Pick a cable of this port or node, then the next one", P(Nodes::NextCable)).loose(SHIFT);
+    r.add("patch.follow-cable", &["J"], "Other end of the cable", "Go along the picked cable, or the first one here, to the port at its other end", P(Nodes::Follow));
     r.add("patch.whole", &["T"], "Settings of the whole patch", "Move the focus to voices, stack, glide and macro knobs, or back", P(Nodes::Settings)).loose(SHIFT);
     r.add("patch.escape", &["Esc"], "Drop, close or choose nothing", "Drop a cable or drag, close the key list, or choose no nodes", P(Nodes::Escape)).loose(SHIFT);
 
@@ -2416,7 +2421,7 @@ pub(super) const NO_TRACKS: &str = "Record or import a track first";
 pub(super) const TAKING: &str = "Stop recording first";
 pub(super) const LIVE: &str = "Stop the performance first";
 pub(super) const BUSY: &str = "Wait for the current file to finish";
-fn recording_or_live(a: &Studio) -> Option<&'static str> {
+pub(super) fn recording_or_live(a: &Studio) -> Option<&'static str> {
     let live = a.live.running.then_some(LIVE);
     live.or_else(|| a.capturing().then_some(TAKING))
 }
@@ -3121,12 +3126,9 @@ impl Studio {
             (Sheet::Modulators, ..) => return self.sway_missing(group, label),
             (Sheet::Takes, "Track", "Channel" | "Heard") => {
                 let t = self.now.session.tracks.get(self.now.track)?;
-                let [notes, audio] = session::mixed::Kind::ALL.map(|k| t.lane.records(k));
-                return match label {
-                    "Channel" if !notes => Some("This track records audio. Choose notes under Kind"),
-                    "Heard" if !audio => Some("Notes are heard through MIDI cue on F4"),
-                    _ => None,
-                };
+                let notes = t.lane.records(session::mixed::Kind::Notes);
+                let none = label == "Channel" && !notes;
+                return none.then_some("This track records audio. Choose notes under Kind");
             }
             (Sheet::Midi, "Instrument", "Preset" | "Listen") => true,
             (Sheet::Detail, "Touch", _) => true,

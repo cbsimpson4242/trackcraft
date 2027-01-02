@@ -394,6 +394,7 @@ fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
     crate::paint::fitting::cut(label, &short);
     #[cfg(test)]
     crate::paint::marks::short(label, &short);
+    crate::paint::words::short(label, &short);
     short
 }
 /// The width that each of some things may have at most, so that all of them have
@@ -582,6 +583,23 @@ fn fade(c: &Clip, src: f64) -> f32 {
 /// Raised key cap. `lit` fills it with `accent`.
 #[allow(clippy::too_many_arguments)]
 fn key(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, lit: bool, accent: u32, heat: f32) {
+    key_face(d, x, y, w, h, lit, accent, heat);
+    // A light that is hardly brighter than the key needs a sign of its own.
+    if lit && crate::theme::ratio(accent, KEY) < 3. {
+        d.rect(x + 4., y + h - 4., w - 8., 2., 0., HOT);
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn key_face(
+    d: &mut Draw<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    lit: bool,
+    accent: u32,
+    heat: f32,
+) {
     let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     d.rect(x, y, w, h + uy, 4., KEY_EDGE);
     let face = if lit { accent } else { KEY };
@@ -897,7 +915,10 @@ fn control(
     d.center(cx - r * 0.98, cy + r * 1.2, 10., known(ends.0), DIM);
     d.center(cx + r * 0.98, cy + r * 1.2, 10., known(ends.1), DIM);
     let y = cy + r * 1.28 + 11.;
-    let rim = if hot > 0. { FAINT } else { RULE };
+    let rim = if hot > 0. { FAINT } else { EDGE };
+    if v.studio.plain_focus() == Some(a) {
+        d.bezel(cx - 39., y - 3., 78., 26., 5., TEXT, WELL);
+    }
     d.bezel(cx - 36., y, 72., 20., 4., rim, WELL);
     d.center(cx, y + 10., 11., readout, TEXT);
     d.hit(
@@ -919,7 +940,7 @@ fn pan(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, cy: f32, w: f32, accent
     let at = d.px(mid + p * (w / 2. - 4.));
     let ux = d.unit().0;
     d.rect(x, cy - 2., w, 4., 2., INK);
-    d.rect(x + 1., cy - 1., w - 2., 2., 0., EDGE);
+    d.rect(x + 1., cy - 1., w - 2., 2., 0., KEY_EDGE);
     d.rect(mid.min(at), cy - 1., (at - mid).abs(), 2., 0., accent);
     d.rect(mid, cy - 5., ux, 10., 0., FAINT);
     // One hairline wider than even, so the groove is truly central.
@@ -1154,11 +1175,11 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         if v.playing { HOT } else { TEXT },
     );
     d.text(x + 12., 36., 10., "Bar", DIM);
-    d.rect(x + 96., 13., 1., 24., 0., RULE);
+    d.rect(x + 96., 13., 1., 24., 0., EDGE);
     d.text(x + 106., 20., 13., clock(v.cursor), TEXT);
     d.text(x + 106., 36., 10., "Time", DIM);
     sync_mark::draw(d, v, x + 184., 36.);
-    d.rect(x + 188., 13., 1., 24., 0., RULE);
+    d.rect(x + 188., 13., 1., 24., 0., EDGE);
     tempo_lane::values(d, v, x + 189.);
     if v.recording {
         d.right(x + 88., 36., 10., "REC", HOT);
@@ -1986,8 +2007,26 @@ fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
         d.circle(x, y, 3., RED);
         d.circle(x - 0.7, y - 0.8, 1.1, SPARK);
     } else {
-        d.circle(x, y, 3.2, LAMP_OFF);
+        hollow(d, x, y, 4.);
     }
+}
+/// Where one was, while the keys are somewhere else: its corners, where the
+/// focus has all four sides.
+fn corners(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
+    let (x, y, w, h) = d.snap(x, y, w, h);
+    let (ux, uy) = d.unit();
+    let (l, t) = ((w / 4.).clamp(2. * ux, 6.), (h / 4.).clamp(2. * uy, 6.));
+    for (cx, lx) in [(x, x), (x + w - ux, x + w - l)] {
+        for (cy, ly) in [(y, y), (y + h - uy, y + h - t)] {
+            d.rect(lx, cy, l, uy, 0., c);
+            d.rect(cx, ly, ux, t, 0., c);
+        }
+    }
+}
+/// What is off is a ring and not only darker.
+fn hollow(d: &mut Draw<'_>, x: f32, y: f32, r: f32) {
+    d.circle(x, y, r, MID);
+    d.circle(x, y, r - 1., WELL);
 }
 
 // ------------------------------------------------------------ lower panel
@@ -2210,36 +2249,40 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             _ => groups.push(vec![(i, tool)]),
         }
     }
-    // Short neighbours share it. The order of the controls stays.
-    let mut columns: Vec<Vec<_>> = groups.into_iter().map(|g| vec![g]).collect();
     // A long card may have two columns of its own.
     let parts = |c: &[Vec<(usize, &Tool)>]| folded(c[0].len(), h).0;
     let units = |all: &[Vec<Vec<(usize, &Tool)>>]| all.iter().map(|c| parts(c)).sum::<usize>();
     let wide = |n: usize| ((w - 24. - 10. * (n as f32 - 1.)) / n as f32).min(360.);
     let rows = |c: &[Vec<(usize, &Tool)>]| c.iter().map(|g| folded(g.len(), h).1).sum::<usize>();
-    let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
+    let most = groups.iter().map(|g| folded(g.len(), h).1).max().unwrap_or(0);
     // What is left for a row below so many headings.
     let share = |cards: usize, rows: usize| (h - 6. - 42. * cards as f32) / rows as f32;
-    while columns.len() > many && wide(units(&columns)) < least {
-        let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
-        let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
-        let fits = |i: &usize| {
-            let row = share(cards(i), both(i));
-            let short = parts(&columns[*i]) + parts(&columns[*i + 1]) == 2;
-            short && (row >= LOW || both(i) <= most && row >= FLAT)
-        };
-        let pairs = (0..columns.len() - 1).filter(fits);
-        let Some(i) = pairs.min_by_key(both) else {
-            break;
-        };
-        let next = columns.remove(i + 1);
-        columns[i].extend(next);
-    }
-    let unit = wide(units(&columns));
-    let across = |c: &Vec<_>| (unit + 10.) * parts(c) as f32 - 10.;
-    let mut widths: Vec<f32> = columns.iter().map(across).collect();
-    let mut gap = 10.;
-    if unit < least {
+    // Short neighbours share it. The order of the controls stays.
+    let joined = |low: f32| {
+        let mut columns: Vec<Vec<_>> = groups.iter().map(|g| vec![g.clone()]).collect();
+        while columns.len() > many && wide(units(&columns)) < least {
+            let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
+            let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
+            let fits = |i: &usize| {
+                let row = share(cards(i), both(i));
+                let short = parts(&columns[*i]) + parts(&columns[*i + 1]) == 2;
+                short && (row >= low || both(i) <= most && row >= FLAT)
+            };
+            let pairs = (0..columns.len() - 1).filter(fits);
+            let Some(i) = pairs.min_by_key(both) else {
+                break;
+            };
+            let next = columns.remove(i + 1);
+            columns[i].extend(next);
+        }
+        columns
+    };
+    let gapped = |columns: &[Vec<Vec<(usize, &Tool)>>]| {
+        let unit = wide(units(columns));
+        let across = |c: &Vec<_>| (unit + 10.) * parts(c) as f32 - 10.;
+        if unit >= least {
+            return (columns.iter().map(across).collect::<Vec<f32>>(), 10.);
+        }
         // No room for equal ones: each is as wide as what it says.
         let need = |t: &Tool| d.measure(&t.label, 11.) + d.measure(&t.value, 11.) + 48.;
         let most = |c: &Vec<Vec<(usize, &Tool)>>| {
@@ -2247,15 +2290,38 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             all.fold(SLIM, f32::max).ceil() * parts(c) as f32
         };
         let needs: Vec<f32> = columns.iter().map(most).collect();
-        gap = 8.;
+        let gap = 8.;
         let room = w - 24. - gap * (needs.len() as f32 - 1.);
-        widths = shared(&needs, room);
-    }
-    let (y, (mut row, mut tall)) = (y + 8., row_height(v, h));
-    for c in columns.iter().filter(|c| c.len() > 1) {
+        (shared(&needs, room), gap)
+    };
+    let lowest = |columns: &[Vec<Vec<(usize, &Tool)>>]| {
+        let joint = columns.iter().filter(|c| c.len() > 1);
         // A heading and a gap more for every card below the first.
-        row = row.min(share(c.len(), rows(c)));
+        joint.fold(row_height(v, h).0, |row, c| row.min(share(c.len(), rows(c))))
+    };
+    // Whether every name and every value finds room, below or beside the other.
+    let says = |columns: &[Vec<Vec<(usize, &Tool)>>]| {
+        let row = lowest(columns);
+        let two = row - spare(row) >= TWICE;
+        let (widths, _) = gapped(columns);
+        columns.iter().zip(widths).all(|(c, cw)| {
+            let inner = (cw - 8.) / parts(c) as f32 - 31.;
+            c.iter().flatten().all(|(_, t)| {
+                let (a, b) = (d.measure(&t.label, TINY), d.measure(&t.value, TINY));
+                if two { a.max(b) <= inner } else { a + b + 8. <= inner }
+            })
+        })
+    };
+    // Lower rows only where that leaves more to read.
+    let mut columns = joined(LOW[0]);
+    if !says(&columns) {
+        let low = joined(LOW[1]);
+        if says(&low) {
+            columns = low;
+        }
     }
+    let (widths, gap) = gapped(&columns);
+    let (y, row, mut tall) = (y + 8., lowest(&columns), row_height(v, h).1);
     if columns.iter().any(|c| c.len() > 1) {
         // As high as the highest column with such rows.
         let height = |c: &Vec<_>| rows(c) as f32 * row + 42. * c.len() as f32 - 10.;
@@ -2275,7 +2341,8 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, man
             let own = (cw - 8.) / parts as f32;
             for (n, (i, t)) in group.iter().enumerate() {
                 let (c, r) = ((n / deep) as f32, (n % deep) as f32);
-                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., row - 5.);
+                let high = row - spare(row);
+                tool(d, v, *i, t, x + 8. + c * own, top + 26. + r * row, own - 8., high);
             }
             top += h + 10.;
         }
@@ -2308,8 +2375,17 @@ const NARROW: f32 = 200.;
 /// The narrowest card that is still easy to hit.
 const SLIM: f32 = 168.;
 const MANY: usize = 6;
-/// The lowest row that can still be read and hit, with the gap below it.
-const LOW: f32 = 23.;
+/// The lowest rows that can still be read and hit, with the gap below them: as
+/// a rule, and where a page says more that way.
+const LOW: [f32; 2] = [23., 20.5];
+/// The gap below a row. Where rows are low it gives way first.
+fn spare(row: f32) -> f32 {
+    (row - 18.).clamp(2.5, 5.)
+}
+/// A control of this height has its value below its name.
+const TWICE: f32 = 20.;
+/// The smallest letters of a control.
+const TINY: f32 = SIZES[SIZES.len() - 1];
 /// The least height of a row whose text stays on its control.
 const FLAT: f32 = 18.5;
 /// What the settings need above the usual height, so that short cards can
@@ -2336,7 +2412,7 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.rect(x - 3., y - 2., w + 6., h + 5., 5., TEXT);
         d.rect(x - 1., y - 0.5, w + 2., h + 2., 4., INK);
     }
-    key(d, x, y, w, h, t.active, LIT, heat(v, a));
+    key_face(d, x, y, w, h, t.active, LIT, heat(v, a));
     if t.active {
         // Shape as well as colour marks an active control.
         d.rect(x + 4., y + 6., 3., h - 11., 1., HOT);
@@ -2365,7 +2441,7 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
     let choice = t.value.starts_with(char::is_alphabetic) && d.measure(own(says), least) <= inner;
     // Two lines need more height where letters have signs above them.
     let signs = lang::now().is_some() && !(t.label.said().is_ascii() && t.value.is_ascii());
-    let low = if signs { 22. } else { 20. };
+    let low = if signs { 22. } else { TWICE };
     if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
         d.text(left, cy, size, &t.label, TEXT);
         d.right(left + inner, cy, size, &t.value, ink);

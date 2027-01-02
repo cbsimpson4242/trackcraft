@@ -98,6 +98,7 @@ impl Draw<'_> {
         fitting::solid(self, rect);
         #[cfg(test)]
         marks::fill(self.canvas, rect);
+        words::fill(self.canvas, rect, (self.sx, self.sy));
         let mut p = fill(c);
         if r > 0. {
             self.canvas.draw_round_rect(rect, r, r, &p);
@@ -143,6 +144,7 @@ impl Draw<'_> {
         fitting::solid(self, rect);
         #[cfg(test)]
         marks::fill(self.canvas, rect);
+        words::fill(self.canvas, rect, (self.sx, self.sy));
         let colors = [argb(top), argb(bottom)];
         let mut p = fill(top);
         p.set_anti_alias(false)
@@ -372,6 +374,11 @@ impl Draw<'_> {
         audit::text(self.canvas, &font, (x, base), &label, l.color);
         #[cfg(test)]
         marks::text(self.canvas, &font, (x, base), &l.label, l.from);
+        #[cfg(test)]
+        if audit::blank() {
+            return;
+        }
+        words::text(self.canvas, &font, (x, base), &l.label, (self.sx, self.sy));
         self.canvas.draw_str(&*label, (x, base), &font, &fill(l.color));
     }
     #[cfg_attr(test, track_caller)]
@@ -449,6 +456,8 @@ pub fn draft(
     Some(caret)
 }
 
+#[path = "paint/words.rs"]
+pub mod words;
 #[cfg(test)]
 #[path = "paint/marks.rs"]
 pub mod marks;
@@ -463,6 +472,14 @@ pub mod audit {
     pub type Seen = (String, u32, f32);
     thread_local!(static SEEN: RefCell<Option<Vec<Seen>>> = const { RefCell::new(None) });
     thread_local!(static FILLS: RefCell<Option<BTreeSet<u32>>> = const { RefCell::new(None) });
+    thread_local!(static BLANK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    /// Leave out every text from now on, to see what else there is.
+    pub fn leave_out(on: bool) {
+        BLANK.set(on);
+    }
+    pub fn blank() -> bool {
+        BLANK.get()
+    }
     /// Remember every colour from now on.
     pub fn watch_fills() {
         FILLS.with(|s| *s.borrow_mut() = Some(BTreeSet::new()));

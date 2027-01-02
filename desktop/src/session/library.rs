@@ -20,6 +20,7 @@ use std::{fs, time::UNIX_EPOCH};
 pub mod book;
 pub mod factory;
 pub mod query;
+pub mod supplied;
 pub mod scan;
 #[cfg(test)]
 mod tests;
@@ -166,8 +167,9 @@ impl Item {
     pub(super) fn local_text(&self) -> String {
         let a = &self.about;
         let mut text = self.called().to_lowercase();
-        for part in std::iter::once(&a.category).chain(&a.tags).chain(&self.devices) {
-            let said = lang::known(part).words();
+        let known = [&a.category, &a.comment].into_iter().chain(&self.devices);
+        let known = known.map(|part| lang::known(part).words());
+        for said in known.chain(a.tags.iter().map(|t| lang::tag(t))) {
             if !said.is_empty() {
                 text.push('\n');
                 text.push_str(&said.to_lowercase());
@@ -187,6 +189,8 @@ impl Item {
     pub fn called(&self) -> lang::Words<'_> {
         match self.origin {
             Origin::File(_) => lang::own(&self.about.name).words(),
+            // The name of a sound stays what it is.
+            Origin::Factory(t) if !t.is_word() => lang::own(&self.about.name).words(),
             _ => lang::known(&self.about.name).words(),
         }
     }

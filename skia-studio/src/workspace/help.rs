@@ -433,7 +433,11 @@ fn button(
         RED,
         if can { heat(v, a) } else { 0. },
     );
-    let ink = if can { TEXT } else { DIM };
+    let ink = match (can, on) {
+        (_, true) => ink_on(RED),
+        (true, _) => TEXT,
+        _ => DIM,
+    };
     d.center(x + w / 2., y + (BUTTON - 2.) / 2., 11., label, ink);
     d.hit(a, x, y, w, BUTTON - 1.);
     x + w + 5.

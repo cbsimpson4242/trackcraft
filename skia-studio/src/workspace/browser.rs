@@ -73,13 +73,16 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     for (k, label, lit) in [
         (Key::Close, "Close", false),
         (Key::Swap, "Window", false),
+        (Key::All, if v.studio.parading() { "Stop" } else { "All" }, v.studio.parading()),
         (Key::Auto, "Hear", v.settings.browser.hear),
         (Key::Fit, "In tempo", v.settings.browser.fit),
     ] {
-        let kw = d.measure(label, 10.) + 14.;
+        // As wide while it says "Stop", so that nothing beside it moves.
+        let widest = if k == Key::All { "Stop" } else { label };
+        let kw = d.measure(widest, 10.) + 10.;
         right -= kw;
         small(d, v, k, right, y + 6., kw, label, lit);
-        right -= 4.;
+        right -= 3.;
     }
     if let Some(i) = &b.inside {
         inside::panel(d, v, i, (x, y, PANEL, h), keys);
@@ -343,7 +346,7 @@ fn values(
         let cy = ry + (line - 1.) / 2.;
         let number = count.to_string();
         d.right(x + room - 4., cy, 9., &number, DIM);
-        let name = fit(d, lang::known(name), size, room - 16. - d.measure(&number, 9.));
+        let name = fit(d, Facet::ALL[k].word(name), size, room - 16. - d.measure(&number, 9.));
         let ink = match (on, *count) {
             (true, _) => TEXT,
             (_, 0) => DIM,
@@ -376,13 +379,18 @@ fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.rect(x, y, ux, h, 0., TEXT);
     d.rect(x + w - ux, y, ux, h, 0., TEXT);
 }
-fn star(d: &mut Draw<'_>, x: f32, y: f32, r: f32, c: u32) {
+/// A full star, or only the outline of one.
+fn star(d: &mut Draw<'_>, x: f32, y: f32, full: bool, c: u32) {
+    let r = if full { 6. } else { 5.5 };
     let point = |i: usize| {
-        let r = if i.is_multiple_of(2) { r } else { r * 0.42 };
+        let r = if i.is_multiple_of(2) { r } else { r * 0.45 };
         polar(x, y, r, i as f32 * 36. - 90.)
     };
-    let all: Vec<_> = (0..10).map(point).collect();
-    d.poly(&all, c);
+    let all: Vec<_> = (0..11).map(point).collect();
+    match full {
+        true => d.poly(&all, c),
+        false => d.path(&all, 1., c),
+    }
 }
 /// One colour for each family of things.
 fn hue_of(what: What) -> u32 {
@@ -490,10 +498,10 @@ fn results(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), shown: us
         let s = Action::Library(Part::Star(n as u16));
         let ink = match (i.favourite, heat(v, s) > 0.) {
             (true, _) => ORANGE,
-            (false, true) => MID,
-            (false, false) => EDGE,
+            (false, true) => TEXT,
+            (false, false) => DIM,
         };
-        star(d, end - 12., ry + 11., 6., ink);
+        star(d, end - 12., ry + 11., i.favourite, ink);
         d.hit(s, end - 24., ry, 24., 22.);
         let mut stars = 0.;
         if i.about.rating > 0 {
@@ -612,10 +620,10 @@ fn about(
         lines.push((made.join("  •  "), MID));
     }
     if !a.tags.is_empty() {
-        lines.push((told!("Tags: {tags}", tags = a.tags.join(", ")), MID));
+        lines.push((told!("Tags: {tags}", tags = lang::tags(&a.tags)), MID));
     }
     if !a.comment.is_empty() {
-        lines.push((a.comment.clone(), TEXT));
+        lines.push((lang::known(&a.comment).words().into(), TEXT));
     }
     if !tight {
         if i.devices.len() > 2 {
@@ -679,6 +687,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
     let mut keys = vec![
         (Key::Close, "Cancel", false),
         (Key::Swap, "Panel", false),
+        (Key::All, if v.studio.parading() { "Stop" } else { "All in turn" }, v.studio.parading()),
         (Key::Auto, "Hear", set.hear),
         (Key::Fit, "In tempo", set.fit),
     ];
@@ -834,6 +843,7 @@ pub(super) fn describe(p: Part) -> String {
             Key::Hear => "Hear the chosen result, or stop",
             Key::Describe => "Change name, category, tags and more, for all marked results",
             Key::Order(_) => "Sort by something else. A right click goes back one",
+            Key::All => "Hear all results one after the other, or stop",
             Key::Auto => "Hear every result as it is chosen",
             Key::Fit => "Samples follow the tempo of the song and begin on a beat",
             Key::Level(_) => "Level of what is heard here. The song is not changed",

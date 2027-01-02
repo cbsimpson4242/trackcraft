@@ -159,7 +159,7 @@ fn import(old: &Path, folder: &Path, known: &BTreeSet<String>, creator: &str) ->
             let to = read().and_then(|(name, content)| {
                 let mut about = About::named(&name);
                 about.creator = creator.into();
-                about.tags = vec![say("Imported").into()];
+                about.tags = vec!["Imported".into()];
                 let made = path.metadata().and_then(|m| m.modified()).ok();
                 let since = made.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
                 about.date = lib::day(since.map_or(0, |d| d.as_secs()));

@@ -145,6 +145,8 @@ impl Kind {
             "Texture",
             "Effect",
             "Container",
+            "Reed",
+            "Rhythm",
         ];
         const EFFECTS: &[&str] = &[
             "Dynamics",
@@ -208,6 +210,11 @@ impl Kind {
                 "Space",
                 "Creative",
                 "Container",
+                "Arpeggio",
+                "Chord",
+                "Rhythm",
+                "Feel",
+                "Scale",
             ],
             Self::Clip => &[
                 "Drums",

@@ -58,7 +58,7 @@ impl Hit {
             // folded back again and again. The higher its pitch, the less, as
             // each fold is a harmonic.
             let wish = REST + FOLDS * k[1] * self.fall[2].next();
-            let bent = read(sine, turns(x * flavours::depth(wish, 0., add)));
+            let bent = read(sine, turns(x * flavours::depth(wish, 0., add, rate)));
             let x = lerp(x, bent, (k[1] * 4.).min(1.));
             // The tone goes on underneath after the stroke, pushed about by
             // slow noise, and swells while the stroke fades.

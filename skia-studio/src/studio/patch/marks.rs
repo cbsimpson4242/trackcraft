@@ -23,8 +23,7 @@ pub enum Mark {
     Frame(usize),
 }
 
-/// Characters in one line of a text, and how wide and high it is.
-const LINE: usize = 34;
+/// How high a line of a text is, and how much larger one is that is large.
 pub const LINE_H: f32 = 15.;
 const LARGE: f32 = 2.2;
 /// Height of a frame's title, and side of the corner that sizes it.
@@ -32,25 +31,7 @@ pub const BAR: f32 = 20.;
 pub const CORNER: f32 = 14.;
 const LEAST: u16 = 8;
 
-/// The lines a text is shown in.
-pub fn lines(text: &str, large: bool) -> Vec<String> {
-    let room = if large { LINE / 2 } else { LINE };
-    let mut out = vec![];
-    for part in text.split('\n') {
-        let mut line = String::new();
-        for word in part.split(' ') {
-            if !line.is_empty() && line.chars().count() + word.chars().count() >= room {
-                out.push(std::mem::take(&mut line));
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-        out.push(line);
-    }
-    out
-}
+pub use crate::audio::modular::lines;
 /// Room that a text takes on the canvas.
 pub fn text_area(r: &Remark) -> Area {
     let all = lines(&r.text, r.large);

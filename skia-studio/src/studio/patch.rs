@@ -20,6 +20,8 @@ use std::{borrow::Cow, collections::HashMap, fs, sync::OnceLock};
 mod gear;
 #[path = "patch/fingers.rs"]
 mod fingers;
+#[path = "patch/follow.rs"]
+mod follow;
 #[path = "patch/marks.rs"]
 mod marks;
 pub use marks::{
@@ -78,6 +80,8 @@ pub enum Key {
     Power,
     Unplug,
     NextCable,
+    /// To the other end of the picked cable.
+    Follow,
     Load,
     Save,
     Record,
@@ -1192,7 +1196,7 @@ impl Canvas {
             Key::Unplug if self.cable.is_none() && self.at_port(p).is_empty() => {
                 Some("Move the focus to a connected port first")
             }
-            Key::NextCable => {
+            Key::NextCable | Key::Follow => {
                 let mine = |c: &Cable| self.focus.is_none_or(|id| c.from == id || c.to == id);
                 let any = p.cables.iter().any(mine);
                 (!any).then_some("Nothing is connected here")
@@ -1879,7 +1883,7 @@ impl Canvas {
     // ------------------------------------------------------------ keyboard
 
     /// Stops for Tab in the focused node: itself, inputs, settings, outputs.
-    fn stops(&self, n: &Node) -> Vec<At> {
+    pub fn stops(&self, n: &Node) -> Vec<At> {
         let kind = n.kind;
         let info = kind.info();
         let ins = (0..info.ins.len()).map(|i| At::In(i as u8));
@@ -2173,6 +2177,7 @@ impl Canvas {
                 self.cable = Some(c);
                 return Ok(Outcome::Say(self.cable_text(p, &c)));
             }
+            Key::Follow => return self.follow(p),
             Key::Add => self.ask_add(None),
             Key::Insert => self.ask_into(p)?,
             Key::Swap => self.ask_swap(p)?,

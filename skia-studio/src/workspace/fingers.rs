@@ -121,7 +121,10 @@ pub fn lens(d: &mut Draw<'_>, g: &crate::studio::touch::Glass, again: impl FnOnc
         sx: d.sx * g.wide,
         sy: d.sy * g.wide,
     };
+    // It says the same once more.
+    let on = crate::paint::words::pause();
     again(&mut inner);
+    crate::paint::words::go_on(on);
     d.restore();
 }
 pub(super) fn describe(part: Part) -> &'static str {

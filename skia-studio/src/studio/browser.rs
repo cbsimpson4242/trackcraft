@@ -4,7 +4,8 @@
 //! a search finds is worked out by threads of `session/library`. Here is what
 //! is chosen, and what its keys and buttons do. `workspace/browser.rs` draws it.
 //!
-//! `take.rs` puts a result to use, `hear.rs` lets it be heard before, `keep.rs`
+//! `take.rs` puts a result to use, `hear.rs` lets it be heard before, `parade.rs`
+//! plays all of them in turn with the notes of `phrases.rs`, `keep.rs`
 //! saves presets and describes them, and `slots.rs` takes over the numbered
 //! slots of earlier versions.
 use super::*;
@@ -32,10 +33,14 @@ pub(super) mod hear;
 pub mod inside;
 #[path = "browser/keep.rs"]
 pub mod keep;
+#[path = "browser/phrases.rs"]
+mod phrases;
 #[path = "browser/slots.rs"]
 pub(super) mod slots;
 #[path = "browser/take.rs"]
 pub(super) mod take;
+#[path = "browser/parade.rs"]
+pub mod parade;
 #[cfg(test)]
 #[path = "browser/tests.rs"]
 pub mod tests;
@@ -146,6 +151,7 @@ impl Part {
             Key::Erase => "browse.erase",
             Key::Wipe => "browse.wipe",
             Key::Hear => "browse.hear",
+            Key::All => "browse.all",
             Key::Mark => "browse.mark",
             Key::Favorite => "browse.favorite",
             Key::Describe => "browse.describe",
@@ -179,6 +185,8 @@ pub enum Key {
     Erase,
     Wipe,
     Hear,
+    /// All results in turn.
+    All,
     Mark,
     Favorite,
     Describe,
@@ -836,6 +844,7 @@ impl Studio {
         self.offers_note();
         self.keep_tick()?;
         self.hear_tick();
+        self.parade_tick()?;
         self.listen_tick();
         self.tools_return();
         self.slots_tick();
@@ -1061,6 +1070,7 @@ impl Studio {
                 self.status = say("The search and all filters are cleared").into();
             }
             Key::Hear => return self.hear_toggle(),
+            Key::All => return self.parade_toggle(),
             Key::Mark => {
                 let item = self.browser.item().context("Choose a result first")?;
                 let id = item.id.clone();

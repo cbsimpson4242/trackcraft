@@ -345,7 +345,7 @@ impl Studio {
         out
     }
     /// A control of that card, counted from its first.
-    pub(super) fn slice_value(&mut self, k: usize, at: usize, d: i32, fine: bool) -> Result<()> {
+    pub(in crate::studio) fn slice_value(&mut self, k: usize, at: usize, d: i32, fine: bool) -> Result<()> {
         let (zone, slice, count) = self.slice_now()?;
         match k {
             0 => {
@@ -379,7 +379,7 @@ impl Studio {
         self.status = said!("Slice {slice}   •   {what}", slice = slice + 1, what = v.join("   •   "));
     }
     /// A slice was pressed on the waveform or in the list.
-    pub(super) fn slice_press(&mut self, slice: usize, top: Option<usize>) {
+    pub(in crate::studio) fn slice_press(&mut self, slice: usize, top: Option<usize>) {
         let cut = &mut self.midi.inst.more.cut;
         cut.slice = slice;
         cut.top = top.unwrap_or(cut.top);

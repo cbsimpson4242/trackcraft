@@ -203,11 +203,11 @@ impl Studio {
         s.list(page, &list, t.cards.len() + 1, card, |n| {
             let own = n.checked_sub(1).and_then(|i| t.cards.get(i));
             let begins = match base == own.map(|t| t.name.as_str()) {
-                true => "new projects start here",
+                true => say("new projects start here"),
                 false => "",
             };
             let (name, much) = match own {
-                None => ("Empty project", say("no tracks").to_string()),
+                None => (say("Empty project"), say("no tracks").to_string()),
                 Some(t) => (
                     &*t.name,
                     match &t.sketch {
@@ -272,7 +272,7 @@ impl Studio {
             let n = parts[k];
             let e = i.entry_at(n).expect("a part");
             let marked = match i.marked.contains(&e.part) {
-                true => "marked",
+                true => say("marked"),
                 false => "",
             };
             let name = say::list([&*e.name, &say::line(&e.about), group(i, n), marked]);

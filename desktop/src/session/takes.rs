@@ -211,7 +211,7 @@ impl Monitor {
 
 impl Takes {
     /// A stack with one take that plays throughout.
-    fn of(at: u64, len: u64, take: Take) -> Self {
+    pub(super) fn of(at: u64, len: u64, take: Take) -> Self {
         Self {
             at,
             len,

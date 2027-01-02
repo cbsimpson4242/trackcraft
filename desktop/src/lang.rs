@@ -418,6 +418,25 @@ impl Show for Known<'_> {
         now().and_then(|t| t.known(self.0)).unwrap_or(Cow::Borrowed(self.0))
     }
 }
+/// A tag. The words that come with the supplied sounds have entries of their own
+/// in a language, with `@tag` behind the name, since "light" or "still" stand
+/// for other things elsewhere. A tag that somebody gave stays as it is.
+pub fn tag(text: &str) -> Words<'_> {
+    match now().and_then(|t| t.known_at(TAG, text)) {
+        Some(word) => Words(Cow::Borrowed(word)),
+        None => known(text).words(),
+    }
+}
+/// The tag that somebody meant who reads the chosen language.
+pub fn tagged(text: &str) -> &str {
+    now().and_then(|t| t.back_at(TAG, text)).unwrap_or(text)
+}
+const TAG: &str = "tag";
+/// Several of them, with commas between.
+pub fn tags(all: &[String]) -> String {
+    let all: Vec<_> = all.iter().map(|t| tag(t).0).collect();
+    all.join(", ")
+}
 impl Show for String {
     fn show(&self) -> Cow<'_, str> {
         Cow::Borrowed(self)

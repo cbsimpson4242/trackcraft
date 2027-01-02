@@ -937,13 +937,15 @@ impl Hit {
             }
             22 => {
                 let amount = (k[0] * 7.).xexp2() - 1.;
+                // What comes back is as late at every rate, or nearly.
+                let keep = rate.keep(0.5);
                 for y in out.iter_mut() {
                     let bend = share * (1. + amount * self.fall[1].next());
                     let by = self.last * k[2] * 0.35;
                     let x = read(sine, self.phase[0].wrapping_add(turns(by)));
                     self.phase[0] = self.phase[0].wrapping_add(step(bend));
                     // Near its last value, so that high notes stay clean.
-                    self.last = (self.last + x) * 0.5;
+                    self.last = self.last * keep + x * (1. - keep);
                     let square = soften(x * 6.);
                     let x = lerp(x, square, k[4]) * self.fall[0].next();
                     let hiss = self.noise.white() * self.fall[2].next() * k[5] * 0.5;
