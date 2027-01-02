@@ -38,6 +38,7 @@ Add it on the page of a device, then draw a route from it to a setting.
 = Every frame: Works the wave out for every frame where it moves the gain, the pan or a mixer setting of the track. Otherwise it looks at it every 16 frames and goes straight in between, which is enough for almost everything. It has no effect while the wave starts with each note.
 = Own length: Beats of one cycle, for lengths that “Length” does not have. At zero, “Length” counts.
 On the gain or the volume of a track a route has “Level goes”. With “Only down” the top of the wave is the level as it stands, and the bottom takes the amount away: a tremolo that never gets louder and leaves the shape of a drawn level alone. <modulator.down> switches it.
+On a setting of a sound device a route has “Moves”. With “Gently” the device eases towards every new value, as it does after a turn of its knob, which rounds the corners of fast or stepped movements. <modulator.gently> switches it.
 
 # modulator.Adsr
 see: modulator.Ahdsr, modulator.Path, modulator.After
@@ -101,6 +102,8 @@ Draws a new value at a steady speed, or one for each note. The same place in the
 = Range
 = Start
 = Seed: Chooses another row of random values.
+= Fixed series: A numbered row of values that depends on nothing but this number, so that two modulators with the same one move alike. At zero, the seed and the place of the modulator decide.
+= Own length: Beats of one step, for lengths that “Length” does not have. At zero, “Length” counts.
 
 # modulator.Follower
 see: modulator.Signal, device.CompPlus, modulator.Compare

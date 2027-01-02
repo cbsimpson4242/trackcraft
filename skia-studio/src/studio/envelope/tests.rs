@@ -359,7 +359,7 @@ fn a_control_on_any_page_opens_its_curve() -> Result<()> {
         }
     }
     let has = |p: Param| found.iter().any(|f| f.4 == p);
-    assert!(has(Param::Macro(2)) && has(Param::Volume));
+    assert!(has(Param::Volume) && found.iter().any(|f| matches!(f.4, Param::Module { .. })));
     assert!(has(Param::Sidechain(Response::Ratio)));
     assert!(found.iter().any(|f| f.3 == Owner::Bus(bus)));
     // The A key does it for the control in focus.

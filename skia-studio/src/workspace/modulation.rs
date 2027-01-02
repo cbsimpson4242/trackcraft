@@ -179,7 +179,10 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, from: f32, w: f32, y: f32) {
     let room = right - x - d.measure(add, 11.) - 26.;
     if chips.is_empty() {
         x += text_key(d, v, Part::Add, x, top, add) + 10.;
-        let text = "Nothing moves by itself here yet";
+        let text = match s.sway_older() {
+            true => "An older kind of modulation moves this sound. “Bring project up to date” shows it",
+            false => "Nothing moves by itself here yet",
+        };
         d.text(
             x,
             top + 10.,
