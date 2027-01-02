@@ -66,6 +66,7 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
         }
         let was = value(&mut a, &label);
         keys(&mut a, "Enter")?;
+        go_on(&mut a)?;
         let next = value(&mut a, &label);
         assert_ne!(was, next, "{label}");
         keys(&mut a, "Shift+Enter")?;

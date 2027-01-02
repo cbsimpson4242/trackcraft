@@ -66,7 +66,7 @@ impl Of {
             Self::Pan => "Lanes of the pans",
             Self::Mute => "Lanes of the mutes",
             Self::Send => {
-                "Lanes of a send. Click again for the next one, right-click goes back one"
+                "Lanes of a send. Click lists them, right-click goes back one"
             }
             Self::Last => "Lanes of the setting that was moved last",
             Self::Find => "Find any setting of the chosen strip",

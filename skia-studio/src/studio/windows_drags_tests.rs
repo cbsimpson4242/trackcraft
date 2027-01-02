@@ -142,6 +142,8 @@ fn pulled(a: &mut Studio, x: f32, y: f32) -> (bool, bool) {
         back = look(a) != last;
     }
     let _ = a.release();
+    // A list of choices lies over all that comes after it.
+    a.desk.choices = None;
     look(a);
     (moved, back)
 }

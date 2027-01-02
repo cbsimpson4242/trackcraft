@@ -9,8 +9,18 @@ use super::{
 use choices::Row;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A picture of each window. What a page does beside the program may fail for
+/// what is in this project, and says so.
+fn seen(a: &mut Studio) {
+    let _ = a.tick();
+    for id in a.window_ids() {
+        draw(a, id, SIZES[0]);
+    }
+}
+
 /// What a press steps all the same, and why.
-const STEPS: [(&str, &str); 16] = [
+const STEPS: [(&str, &str); 17] = [
+    ("Folder / Empty", "a button, which asks whether that is meant"),
     ("Edit knob / Touch", "a button: the next control that is clicked is bound"),
     ("Folder / Open folder", "a button, with what is in there"),
     ("Instrument / Chain", "a button that adds what is missing"),
@@ -195,7 +205,14 @@ fn compared(a: &mut Studio, k: usize, at: (f32, f32), own: &Row) -> Result<()> {
     if same(a) != what {
         return Ok(());
     }
-    touch(a, at)?;
+    // Others may have come or gone above it.
+    let place = |a: &mut Studio| {
+        let all = spots(a);
+        let here = all.iter().find(|s| s.0 == Tool(k as _));
+        here.map_or(at, |s| s.1)
+    };
+    let there = place(a);
+    touch(a, there)?;
     let Some(next) = marked(a) else {
         return Ok(());
     };
@@ -203,7 +220,7 @@ fn compared(a: &mut Studio, k: usize, at: (f32, f32), own: &Row) -> Result<()> {
     match stepped.1 .1 > first.1 {
         true => a.action(Undo)?,
         false if next != *own => {
-            touch(a, at)?;
+            touch(a, there)?;
             // A port that is in use alone is offered no more.
             let c = a.desk.choices.as_ref().context("No list")?;
             if !c.rows.contains(own) {

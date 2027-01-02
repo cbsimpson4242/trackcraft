@@ -679,7 +679,8 @@ impl Studio {
         Ok(())
     }
     /// The second press of a double click falls beside the list that the first
-    /// one opened. A row of the inspector has a use for both.
+    /// one opened. A row of the inspector and the page of knobs on a strip have
+    /// a use for both.
     pub(super) fn choices_twice(&mut self, x: f32, y: f32) -> Result<bool> {
         let Some(c) = self.desk.choices.as_ref().filter(|_| self.wave.twice()) else {
             return Ok(false);
@@ -689,10 +690,15 @@ impl Studio {
         }) else {
             return Ok(false);
         };
+        let beside = self.hit(x, y).is_some_and(|h| h.action == Overlay(Spot::Backdrop));
+        if let (Action::Strip(part @ mixer::Part::Page(..)), true) = (h.action, beside) {
+            self.desk.choices = None;
+            self.mixer_press(part, h, x, y)?;
+            return Ok(true);
+        }
         let Action::Inspect(part @ inspector::Part::Row(i)) = h.action else {
             return Ok(false);
         };
-        let beside = self.hit(x, y).is_some_and(|h| h.action == Overlay(Spot::Backdrop));
         let typed = self.inspector.rows.get(i).is_some_and(|r| r.typed);
         if !beside || !typed && self.inspect_open_refusal().is_some() {
             return Ok(false);

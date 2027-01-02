@@ -86,7 +86,7 @@ A mix on more than one core asks the system for real-time priority, so that it g
 # page.audio
 title: Audio page
 see: page.audio-device, page.audio-set, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, page.audio-check, guide.audio-hardware, page.settings
-Everything about the audio device and its connectors, in eight parts. “Page” goes through them: the device, several devices as one, the monitors, the connectors, hardware outside of the computer, what is in use, the routes that are missing, and a check of the system.
+Everything about the audio device and its connectors, in eight parts. “Page” lists them: the device, several devices as one, the monitors, the connectors, hardware outside of the computer, what is in use, the routes that are missing, and a check of the system.
 The settings here belong to the program and not to a project. Names of ports and the settings of the monitors are kept for each device, so that a device has its own again when you come back to it. If the open project asks for a connector that this device does not have, the page opens with the missing routes.
 If the device goes away, for example because its cable is pulled out, playback stops where it was, and a recording keeps what it has so far. The program keeps looking for the device and says when it is back.
 ! go.audio

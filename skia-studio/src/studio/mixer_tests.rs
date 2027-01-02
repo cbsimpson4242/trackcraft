@@ -125,6 +125,7 @@ fn outputs_groups_and_sends() -> Result<()> {
     keys(&mut a, "Ctrl+Home")?;
     see(&mut a);
     click(&mut a, Strip(Part::Output(0)))?;
+    go_on(&mut a)?;
     assert_eq!(a.now.session.tracks[0].lane.routing.output, Output::Bus(1));
     see(&mut a);
     let (x, y) = middle(find(&a, Strip(Part::Output(0))));
@@ -132,6 +133,7 @@ fn outputs_groups_and_sends() -> Result<()> {
     assert_eq!(a.now.session.tracks[0].lane.routing.output, Output::Master);
     // The first send goes to the return, the next needs a new one.
     click(&mut a, Strip(Part::AddSend(0)))?;
+    keys(&mut a, "Down Enter")?;
     see(&mut a);
     assert_eq!(a.mixer.strips[0].sends[0].1, "Echo");
     let h = find(&a, Strip(Part::Send(0, 0)));
@@ -144,7 +146,7 @@ fn outputs_groups_and_sends() -> Result<()> {
     assert!((level(&a).level - 1.).abs() < 0.03, "{}", level(&a).level);
     a.secondary(h.x + 40., h.y + 8.)?;
     assert!(level(&a).pre);
-    keys(&mut a, "N Up T")?;
+    keys(&mut a, "N Home Enter Up T")?;
     let l = &a.now.session.tracks[0].lane.routing.sends;
     assert_eq!((l.len(), l[1].pre), (2, true));
     assert_eq!(a.now.session.routing.buses.len(), 3);
@@ -155,6 +157,7 @@ fn outputs_groups_and_sends() -> Result<()> {
     assert_eq!(a.mixer.spot, Spot::Output);
     for _ in 0..6 {
         keys(&mut a, "Enter")?;
+        go_on(&mut a)?;
         audio::routing::check(&a.now.session)?;
     }
     // A or Alt+click shows the curve of a control, here as everywhere.
@@ -363,6 +366,7 @@ fn a_strip_with_many_sends_shows_them_in_pages() -> Result<()> {
     see(&mut a);
     for _ in 0..MAX_SENDS {
         click(&mut a, Strip(Part::AddSend(0)))?;
+        keys(&mut a, "Down Enter")?;
         see(&mut a);
     }
     let sends = |a: &Studio| a.now.session.tracks[0].lane.routing.sends.len();

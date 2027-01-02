@@ -403,9 +403,9 @@ fn the_focus_and_the_values_are_heard_while_keys_are_pressed() {
     let said = s.press("Enter");
     assert!(said[0].starts_with("Choices for Contrast"), "{said:?}");
     let said = s.press("Down");
-    assert!(said[0].starts_with("Stronger") && said[0].contains("2 of"), "{said:?}");
+    assert!(said[0].starts_with("Stronger, 3 of"), "{said:?}");
     let said = s.press("Enter");
-    assert!(said.iter().any(|t| t == "Contrast, spin button, Stronger"), "{said:?}");
+    assert_eq!(said, ["Settings page: Look: Contrast, spin button, Stronger"]);
     assert_eq!(s.press("Shift+Enter"), ["Normal"]);
     // A knob with a unit.
     s.run("go.time");

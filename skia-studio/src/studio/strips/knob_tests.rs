@@ -111,6 +111,35 @@ fn the_selected_strip_has_the_knobs_of_the_program() -> Result<()> {
     assert_eq!(steps(&a), 0);
     Ok(())
 }
+/// The name of the page lists all of them, and a double click goes on to where
+/// they are set up. The arrows beside it never ask.
+#[test]
+fn the_name_of_the_page_lists_the_pages() -> Result<()> {
+    let mut a = knobs()?;
+    let first = Lane::Track(0);
+    let name = Strip(Part::Page(0, Leaf::Name));
+    click(&mut a, name)?;
+    let c = a.desk.choices.as_ref().context("no list")?;
+    let names: Vec<_> = c.rows.iter().map(|r| r.name.as_str()).collect();
+    let now = c.now.context("none is marked")?;
+    assert_eq!(names[now..][..2], ["Levels", "Second"], "{names:?}");
+    go_on(&mut a)?;
+    show(&mut a)?;
+    assert_eq!(head(&a, first).0, "Second");
+    press(&mut a, Part::Page(0, Leaf::Back))?;
+    assert!(a.desk.choices.is_none());
+    assert_eq!((head(&a, first).0.as_str(), steps(&a)), ("Levels", 0));
+    let (x, y) = middle(find(&a, name));
+    for n in 1..=2 {
+        a.wave_clicks(n);
+        a.press(x, y)?;
+        a.release()?;
+        see(&mut a);
+    }
+    assert!(a.desk.choices.is_none());
+    assert_eq!(a.sheet(), Some(controls::Sheet::Remotes));
+    Ok(())
+}
 #[test]
 fn every_strip_keeps_its_page_and_hands_it_over() -> Result<()> {
     let mut a = knobs()?;

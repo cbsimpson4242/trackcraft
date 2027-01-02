@@ -93,7 +93,7 @@ Controller scripts and network messages find them under the name “layer”, co
 title: Remote controls on strips
 see: page.mixer, page.remotes, page.mixer-meters
 Eight controls of your choice on each strip, the same that a controller with eight knobs has.
-<mixer.knobs> shows them on every strip or hides them. The line at the top names their page. The arrows beside it, or <mixer.knobs-next> and <mixer.knobs-previous>, turn it. Each window chooses for itself whether they are shown. They take the place of [page.mixer-meters|tall meters].
+<mixer.knobs> shows them on every strip or hides them. The line at the top names their page. A click on the name lists all of them. The arrows beside it, or <mixer.knobs-next> and <mixer.knobs-previous>, turn it. Each window chooses for itself whether they are shown. They take the place of [page.mixer-meters|tall meters].
 Drag a control to the left or right, or go to it with <mixer.next-part> and use Up and Down. A right click puts it back to its usual value. The name gives way to the value while the pointer is on it.
 - The strip of the selected track shows the page that the eight knobs of the program are on. Turn it here, on the [page.remotes|page of the remote controls] or at a controller: it is the same page.
 - Every other strip keeps the page that it was on last. When you select its track, the eight knobs go to that page.
@@ -107,7 +107,7 @@ Drag a control to the left or right, or go to it with <mixer.next-part> and use 
 title: Inserts page
 see: page.mixer, page.buses, page.plugins, panel.plugin-approval, page.devices
 Plug-in files, and the small effects of the selected track.
-“Find plugins” lists the plug-in files of this computer, “File” goes through them, and “Trust & run” approves the chosen one and puts it on the channel. The [page.plugins|plug-in pages] and the browser lead here when a file was never approved.
+“Find plugins” lists the plug-in files of this computer, “File” lists them, and “Trust & run” approves the chosen one and puts it on the channel. The [page.plugins|plug-in pages] and the browser lead here when a file was never approved.
 “Filter”, “Drive” and “Delay” add a small effect at the end of the chain. The [page.sound|Sound page] has devices that can do more.
 ! go.inserts
 
@@ -154,7 +154,7 @@ Order matters: a compressor before an equalizer hears other levels than one behi
 title: Sound page
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
 Where devices are added, ordered and set by the numbers. It opens with the sheet Device. “Page” turns to the others: Modules, Modulation, Sources and Library.
-“Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” switches between the track and the buses. The Library sheet loads finished sounds and keeps your own.
+“Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” lists the track and the buses. The Library sheet loads finished sounds and keeps your own.
 A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and up to 16 containers can lie inside each other, or eight with layers.
 The older modulation sheets with two LFOs, a follower and macros still work. The [page.modulation|modulators] can do more and are easier to assign.
 ! go.sound

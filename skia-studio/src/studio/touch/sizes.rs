@@ -154,7 +154,8 @@ fn everything_is_nine_millimetres_large_for_a_finger_in_a_small_window() -> Resu
                 // Below something else, as the ground of a clip with events is,
                 // or below a list that is open.
                 let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
-                let list = a.carried_desk().finder.is_some()
+                let asked = a.desk.choices.is_some() && !matches!(h.action, Overlay(_));
+                let list = asked || a.carried_desk().finder.is_some()
                     && a.hit(x, y).is_some_and(|t| matches!(t.action, Action::Carried(_)));
                 // What a window or the help lies over is worked when that is
                 // gone. Their own things and the keys for the other hand are not.
@@ -176,6 +177,8 @@ fn everything_is_nine_millimetres_large_for_a_finger_in_a_small_window() -> Resu
             let last = panel.is_some_and(|p| p.y < h.y + h.h);
             let row = match h.action {
                 Select(_) | Clip(..) | Left(..) | Right(..) => true,
+                // The ground of a list shows between its rows and its edge.
+                Overlay(crate::bridge::Spot::Panel) => true,
                 Action::Arrange(arrange::Part::Strand(Edge(_))) => last,
                 _ => false,
             };
