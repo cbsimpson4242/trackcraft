@@ -15729,7 +15729,7 @@ plural other:
 
 # session.older.mix.ducked-by-group
 < Ducked by group {number}
-> Agachado por el grupo {number}
+> Atenuado por el grupo {number}
 
 # session.older.mix.room-of
 < Room of {name}
@@ -15741,7 +15741,7 @@ plural other:
 
 # session.older.mix.ducked-by-the-dynamics-of-the-bus
 < {name}: ducked by the dynamics of the bus “{called}”
-> {name}: la dinámica del bus «{called}» lo agacha
+> {name}: la dinámica del bus «{called}» lo atenúa
 
 # session.older.mix.with-its-room
 < {name} with its room
@@ -15761,7 +15761,7 @@ plural other:
 
 # session.older.mix.ducked-by-the-dynamics-of-its-channel
 < {name}: ducked by the dynamics of its channel
-> {name}: la dinámica de su canal lo agacha
+> {name}: la dinámica de su canal lo atenúa
 
 # session.older.mix.the-room-of
 < The room of {name}
@@ -50572,7 +50572,7 @@ plural other:
 
 # inspector.ducks-it
 < {group} ducks it
-> {group} la agacha
+> {group} la atenúa
 
 # inspector.input-all
 < Input, all
@@ -54732,7 +54732,7 @@ plural other:
 
 # mixer.ducks
 < Ducks {group}
-> Agacha {group}
+> Atenúa {group}
 
 # mixer.this-strip-is-gone
 < This strip is gone
@@ -61496,7 +61496,7 @@ plural other:
 
 # mix.duck
 < Duck
-> Agachar
+> Atenuar
 
 # routing.of-2
 < {number} of {count}
@@ -74346,7 +74346,7 @@ plural other:
 
 # session.library.supplied.effects.the-whole-voice-ducks-when-it-hisses
 < The whole voice ducks when it hisses
-> Toda la voz se agacha cuando sisea
+> Toda la voz baja cuando sisea
 
 # session.library.supplied.effects.the-quiet-words-come-up-and-the
 < The quiet words come up and the loud ones down
