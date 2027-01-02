@@ -277,6 +277,19 @@ impl Studio {
         const NONE: &str = "This device has no remote controls";
         let level = self.seat_level(at);
         let n = self.seat_pages(at, level).len();
+        if choices::listing() {
+            let all = self.seat_leaves(at);
+            ensure!(!all.is_empty(), NONE);
+            let i = at.focus.leaf(level).min(n.saturating_sub(1));
+            let now = all.iter().position(|l| (l.level, l.at) == (level, i));
+            let row = |k: usize| {
+                let l = &all[k];
+                let row = choices::Row::new(&l.page.name).within(self.seat_title(at, l.level));
+                row.id(k as u64)
+            };
+            let to = choices::choose(now, all.len(), row, || Ok(now.unwrap_or(0)))?;
+            return Ok(at.on(all[to].level, all[to].at));
+        }
         let to = at.focus.leaf(level).min(n.saturating_sub(1)) as i64 + i64::from(d);
         if (0..n as i64).contains(&to) {
             return Ok(at.on(level, to as usize));
@@ -302,12 +315,14 @@ impl Studio {
         let level = self.seat_level(at);
         ensure!(all.iter().any(|l| *l != level), ALONE);
         let here = all.iter().position(|l| *l == level);
-        let level = here.map_or(all[0], |i| all[around(i, d.signum(), all.len())]);
+        let step = || Ok(here.map_or(0, |i| around(i, d.signum(), all.len())));
+        let row = |i: usize| choices::Row::new(self.seat_title(at, all[i])).id(i as u64);
+        let level = all[choices::choose(here, all.len(), row, step)?];
         Ok(Focus { level, ..at.focus })
     }
     /// Why there is no other level to go to.
     pub(in crate::studio) fn remote_alone(&self) -> Option<&'static str> {
-        self.seat_step(&self.seat(), 1).is_err().then_some(ALONE)
+        choices::by_steps(|| self.seat_step(&self.seat(), 1)).is_err().then_some(ALONE)
     }
     pub(in crate::studio) fn remote_level_step(&mut self, d: i32) -> Result<()> {
         self.control.focus = self.seat_step(&self.seat(), d)?;

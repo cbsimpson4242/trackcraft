@@ -52,6 +52,15 @@ impl From {
         Self::Tracks,
         Self::Slots,
     ];
+    fn name(self) -> &'static str {
+        match self {
+            Self::Focus => "What is selected",
+            Self::Clips => "The selected clips",
+            Self::Time => "The marked time",
+            Self::Tracks => "The selected tracks",
+            Self::Slots => "The slot of the launcher",
+        }
+    }
 }
 /// How this user bounces. Kept with the settings of the program.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -167,11 +176,6 @@ struct Held {
 /// goes on until it is silent.
 const RING: u32 = 10;
 
-/// The entry before or after one of a list whose ends meet.
-fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
-    let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
-    all[(at + d).rem_euclid(all.len() as i32) as usize]
-}
 /// Files that go away again unless everything has worked.
 struct Files(Vec<PathBuf>);
 impl Drop for Files {
@@ -925,14 +929,16 @@ impl Studio {
             2 => self.bounce_go(Way::Files)?,
             3 => self.bounce_cancel()?,
             4 => {
-                self.bouncer_set(|s| s.from = turn(&From::ALL, s.from, d));
+                let from = choices::turn(&From::ALL, &self.bouncer().from, d, |f| f.name())?;
+                self.bouncer_set(|s| s.from = from);
                 self.status = match self.bounce_what() {
                     Ok((_, name)) => format!("Bounces {name}"),
                     Err(why) => why.to_string(),
                 };
             }
             5 => {
-                self.bouncer_set(|s| s.point = turn(&Point::ALL, s.point, d));
+                let point = choices::turn(&Point::ALL, &self.bouncer().point, d, |p| p.name())?;
+                self.bouncer_set(|s| s.point = point);
                 self.status = match self.bouncer().point {
                     Point::Raw => "The clip itself, or what the instrument makes of its notes",
                     Point::Devices => "With every device, ahead of volume, pan and sends",

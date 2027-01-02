@@ -22,7 +22,8 @@ fn value(a: &mut Studio, label: &str) -> String {
 }
 fn turn(a: &mut Studio, label: &str) -> Result<()> {
     let i = spot(a, label);
-    click(a, Tool(i))
+    click(a, Tool(i))?;
+    go_on(a)
 }
 fn typed(a: &mut Studio, text: &str) -> Result<()> {
     a.type_text(text)?;

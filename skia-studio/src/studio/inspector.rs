@@ -375,6 +375,9 @@ fn fade_place(text: &str) -> Result<f64> {
     };
     Ok((n / 100.).clamp(-1., 1.))
 }
+pub(super) fn hued(c: u8) -> choices::Row {
+    choices::Row::new(color_name(c)).hue(c)
+}
 fn color_name(c: u8) -> String {
     if c == 0 {
         "Automatic".into()
@@ -462,6 +465,9 @@ impl Inspector {
         g.is_some_and(|g| g.edge.is_none() && Studio::drags(g.field))
     }
 }
+/// The colour that comes after this one, out of so many, each with its row.
+type Hue<'a> = dyn Fn(u8, u8, &dyn Fn(u8) -> choices::Row) -> Result<u8> + 'a;
+
 impl Studio {
     /// Which rows there are now, and what they say.
     pub(super) fn inspect_refresh(&mut self) {
@@ -1131,7 +1137,12 @@ impl Studio {
                 &r.value
             };
             let typed = if r.typed { "   T types a value" } else { "" };
-            self.status = format!("{} • {value}   Enter +   Shift+Enter −{typed}", r.label);
+            let keys = match (r.switch(), self.listed(r.field)) {
+                (_, true) => "Enter opens the list   Shift+Enter goes back one",
+                (true, _) => "Enter changes it over",
+                _ => "Enter uses it   Shift+Enter −",
+            };
+            self.status = format!("{} • {value}   {keys}{typed}", r.label);
         }
     }
     /// Show the panel and give it the keys.
@@ -1306,7 +1317,7 @@ impl Studio {
         let r = r.context("Nothing is selected")?;
         ensure!(
             r.typed,
-            "{} has a list of choices. Enter takes the next one",
+            "{} has a list of choices. Enter opens it",
             r.label
         );
         let (f, title) = (r.field, r.label.to_string());
@@ -1385,6 +1396,9 @@ impl Studio {
                 if self.wave.twice() && self.inspect_open_refusal().is_none() {
                     return self.inspect_open();
                 }
+                if self.desk.hand.is_some() && self.listed(field) {
+                    return self.by_choice(|a| a.inspect_adjust(1, false));
+                }
                 self.inspect_say();
                 self.inspector.grab = Some(Grab {
                     field,
@@ -1396,6 +1410,41 @@ impl Studio {
             }
         }
         Ok(())
+    }
+    /// Rows that are one of several things, and open a list.
+    pub fn listed(&self, f: Field) -> bool {
+        match f {
+            Field::Input
+            | Field::Source
+            | Field::Channel
+            | Field::Heard
+            | Field::Kind
+            | Field::Output
+            | Field::Stretch
+            | Field::Preset
+            | Field::Device
+            | Field::Ear(_)
+            | Field::Side
+            | Field::Stem
+            | Field::Law
+            | Field::Color
+            | Field::ClipColor
+            | Field::ClipCurve(_)
+            | Field::SlotCurve(_)
+            | Field::LaunchAt
+            | Field::LaunchMode
+            | Field::When
+            | Field::Event(None) => true,
+            // A container has a page of its own, which opens instead.
+            Field::Instrument => {
+                let t = self.now.session.tracks.get(self.now.track);
+                t.is_some_and(|t| t.lane.rigged().is_none() && t.lane.sequence.is_some())
+            }
+            Field::Follow(knob) => knob.listed(),
+            Field::Shape(s) => matches!(s, stretch::Setting::Gaps | stretch::Setting::After),
+            Field::Knob(uid, id) => self.hosted_listed(uid, id),
+            _ => false,
+        }
     }
     /// Rows whose value can be dragged. Others would do too much on the way.
     fn drags(f: Field) -> bool {
@@ -1558,15 +1607,15 @@ impl Studio {
         match (f, step) {
             (Field::Input, Some(d)) => return self.device_step(true, d),
             (Field::Source | Field::Kind | Field::Channel | Field::Heard, Some(d)) => {
-                for i in self.chosen().0 {
-                    match f {
-                        Field::Source => self.source_step(i, d)?,
-                        Field::Channel => self.channel_step(i, d)?,
-                        Field::Kind => self.kinds_step(i, d)?,
-                        _ => self.monitor_step(i, d)?,
-                    }
-                }
-                return Ok(());
+                let tracks = self.chosen().0;
+                return self.as_one(|a| {
+                    tracks.into_iter().try_for_each(|i| match f {
+                        Field::Source => a.source_step(i, d),
+                        Field::Channel => a.channel_step(i, d),
+                        Field::Kind => a.kinds_step(i, d),
+                        _ => a.monitor_step(i, d),
+                    })
+                });
             }
             (Field::Knob(uid, id), _) => {
                 let by = match &change {
@@ -1664,7 +1713,7 @@ impl Studio {
                 let s = &self.now.session;
                 let curve = s.sweep(at.0, at.1).and_then(|x| x.curves.get(k));
                 let param = curve.context("The curves changed")?.param.clone();
-                let next = s.next_sweep_kind(at, &param, d)?;
+                let next = self.sweep_kind_turn(at, &param, d)?;
                 return self.grid_change("Kind of automation curve", |s| {
                     s.turn_sweep_kind(at, &param, next).map(drop)
                 });
@@ -1680,7 +1729,7 @@ impl Studio {
                 let s = &self.now.session;
                 let curve = s.held_clip(at).and_then(|c| c.curves.get(k));
                 let param = curve.context("The curves changed")?.param.clone();
-                let next = s.next_kind(at, &param, d)?;
+                let next = self.clip_kind_turn(at, &param, d)?;
                 return self.arrange_change("Kind of clip curve", |s| {
                     s.turn_kind(at, &param, next).map(drop)
                 });
@@ -1742,6 +1791,10 @@ impl Studio {
             }
             (Field::Instrument, Some(d)) => {
                 self.walk_to(Path::default());
+                if choices::listing() {
+                    // The list is at the row, so the page stays as it is.
+                    return self.midi_tool(8, d);
+                }
                 let k = self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
                 return self.adjust(k, d);
             }
@@ -1756,7 +1809,11 @@ impl Studio {
                 let t = self.now.session.tracks.get(self.now.track);
                 let n = t.map_or(0, |t| t.lane.chain.len());
                 ensure!(n > 0, "This track has no devices");
-                let next = (self.device_at() as i32 + d).rem_euclid(n as i32) as usize;
+                let name = |k: usize| match t.and_then(|t| t.lane.chain.get(k)) {
+                    Some(x) => format!("{}   {:?}", k + 1, x.fx),
+                    None => String::new(),
+                };
+                let next = choices::pick(self.device_at(), d, n, name)?;
                 self.mix.set_device(next);
                 return Ok(());
             }
@@ -1769,7 +1826,8 @@ impl Studio {
                         mode.unwrap_or(self.now.session.usual_mode())
                     }
                 };
-                return self.stretch_mode(mode.step(d));
+                let all = session::stretch::Mode::ALL;
+                return self.stretch_mode(choices::turn(&all, &mode, d, |m| m.name())?);
             }
             (
                 Field::Pitch
@@ -1851,7 +1909,7 @@ impl Studio {
                 Change::Step(d, _) => on ^ (d % 2 != 0),
             })
         };
-        let hue = |now: u8, most: u8| -> Result<u8> {
+        let hue = |now: u8, most: u8, row: &dyn Fn(u8) -> choices::Row| -> Result<u8> {
             Ok(match change {
                 Change::Set(t) if t.to_lowercase().starts_with("auto") => 0,
                 Change::Set(t) => {
@@ -1863,9 +1921,13 @@ impl Studio {
                     n as u8
                 }
                 Change::Add(_) => anyhow::bail!(NO_AMOUNT),
-                Change::Step(d, _) => (now as i32 + d).rem_euclid(most as i32 + 1) as u8,
+                Change::Step(d, _) => {
+                    let n = usize::from(most) + 1;
+                    choices::pick(now.into(), *d, n, |c| row(c as u8))? as u8
+                }
             })
         };
+        let tint = |c: u8| hued(c);
         let tall = |now: u16| -> Result<i32> {
             Ok(match change {
                 Change::Set(t) => number(t)?.0.round() as i32,
@@ -1904,13 +1966,15 @@ impl Studio {
             let folder = s.folder_mut(id).context("This folder is gone")?;
             match f {
                 Field::Color => {
-                    folder.look.color = hue(folder.look.color, MAX_HUE)?;
+                    folder.look.color = hue(folder.look.color, MAX_HUE, &tint)?;
                     return Ok(());
                 }
                 Field::Stem => {
                     folder.stem = match change {
                         Change::Set(t) => Type::parse(t)?,
-                        Change::Step(d, _) => self.stem_step(&self.now.session, &folder.stem, *d),
+                        Change::Step(d, _) => {
+                            self.stem_step(&self.now.session, &folder.stem, *d)?
+                        }
                         Change::Add(_) => anyhow::bail!(NO_AMOUNT),
                     };
                     return Ok(());
@@ -1933,8 +1997,8 @@ impl Studio {
                 };
                 let at = at.context("This folder has no bus")?;
                 let now = s.routing.buses[at].output;
-                let next = self.next_output(s, now, *d, Some(bus))?;
-                s.routing.buses[at].output = next;
+                let ways = self.outputs(s, &[s.tracks.len() + at], None);
+                s.routing.buses[at].output = self.output_turn(&ways, now, true, *d)?;
                 return Ok(());
             }
             let Some(at) = at else {
@@ -1949,7 +2013,7 @@ impl Studio {
                 (Field::Mute, _) => b.mute = flip(b.mute)?,
                 (Field::Solo, _) => b.solo = flip(b.solo)?,
                 (Field::Cue, _) => b.cue = flip(b.cue)?,
-                (Field::Side, Change::Step(d, _)) => b.side = Side::next(b.side, *d),
+                (Field::Side, Change::Step(d, _)) => b.side = cue::side_step(b.side, *d)?,
                 _ => anyhow::bail!("Type a name with T"),
             }
             return Ok(());
@@ -1975,21 +2039,28 @@ impl Studio {
         if is_clip {
             return self.inspect_clips(s, &clips, f, change, &level, &flip, &hue);
         }
-        for i in self.chosen().0 {
-            let o = s.tracks[i].lane.routing.output;
-            if let (Field::Output, Change::Step(d, _)) = (f, change) {
-                s.tracks[i].lane.routing.output = self.next_output(s, o, *d, None)?;
-                continue;
+        if let (Field::Output, Change::Step(d, _)) = (f, change) {
+            let tracks = self.chosen().0;
+            let ways = self.outputs(s, &tracks, None);
+            let mut plays = tracks.iter().map(|i| s.tracks[*i].lane.routing.output);
+            let first = plays.next();
+            let agree = plays.all(|o| Some(o) == first);
+            for i in tracks {
+                let now = s.tracks[i].lane.routing.output;
+                s.tracks[i].lane.routing.output = self.output_turn(&ways, now, agree, *d)?;
             }
+            return Ok(());
+        }
+        for i in self.chosen().0 {
             let device = self.device_at();
             let l = &mut s.tracks[i].lane;
             match (f, change) {
                 (Field::Name, Change::Set(t)) => l.name = t.clone(),
                 (Field::Name, _) => anyhow::bail!("Type a name with T"),
-                (Field::Color, _) => l.look.color = hue(l.look.color, MAX_HUE)?,
+                (Field::Color, _) => l.look.color = hue(l.look.color, MAX_HUE, &tint)?,
                 (Field::Stem, Change::Set(t)) => l.stem = Type::parse(t)?,
                 (Field::Stem, Change::Step(d, _)) => {
-                    l.stem = self.stem_step(&self.now.session, &l.stem, *d)
+                    l.stem = self.stem_step(&self.now.session, &l.stem, *d)?
                 }
                 (Field::Volume, _) => l.volume = level(l.volume, 2.)?,
                 (Field::Pan, _) => l.pan = place(l.pan)?,
@@ -1997,7 +2068,7 @@ impl Studio {
                 (Field::Solo, _) => l.solo = flip(l.solo)?,
                 (Field::Cue, _) => l.routing.cue = flip(l.routing.cue)?,
                 (Field::Side, Change::Step(d, _)) => {
-                    l.routing.side = Side::next(l.routing.side, *d)
+                    l.routing.side = cue::side_step(l.routing.side, *d)?
                 }
                 (Field::Height, _) => {
                     let p = tall(l.look.percent())?;
@@ -2060,38 +2131,6 @@ impl Studio {
         }
         Ok(())
     }
-    /// The next bus that something can feed without feeding itself.
-    pub(super) fn next_output(
-        &self,
-        s: &Session,
-        now: Output,
-        d: i32,
-        bus: Option<u16>,
-    ) -> Result<Output> {
-        let mut all = vec![Output::Master];
-        all.extend(
-            s.routing
-                .buses
-                .iter()
-                .filter(|b| Some(b.id) != bus)
-                .map(|b| Output::Bus(b.id)),
-        );
-        all.push(Output::Off);
-        all.extend(self.output_ports(now));
-        let at = all.iter().position(|o| *o == now).unwrap_or(0) as i32;
-        for k in 1..=all.len() as i32 {
-            let next = all[(at + k * d.signum()).rem_euclid(all.len() as i32) as usize];
-            let Some(own) = bus else { return Ok(next) };
-            let mut trial = s.clone();
-            if let Some(b) = trial.routing.buses.iter_mut().find(|b| b.id == own) {
-                b.output = next;
-            }
-            if audio::routing::check(&trial).is_ok() {
-                return Ok(next);
-            }
-        }
-        Ok(now)
-    }
     #[allow(clippy::too_many_arguments)]
     fn inspect_clips(
         &self,
@@ -2101,7 +2140,7 @@ impl Studio {
         change: &Change,
         level: &dyn Fn(f64, f64) -> Result<f64>,
         flip: &dyn Fn(bool) -> Result<bool>,
-        hue: &dyn Fn(u8, u8) -> Result<u8>,
+        hue: &Hue<'_>,
     ) -> Result<()> {
         let (first, _) = s.clip_span(clips).context("Select a clip first")?;
         if f == Field::Start {
@@ -2143,7 +2182,8 @@ impl Studio {
                     _ => anyhow::bail!("Type a name with T"),
                 },
                 Field::ClipColor => {
-                    let next = hue(c.cue().color, MAX_COLOR)?;
+                    let tint = |c| hued(c);
+                    let next = hue(c.cue().color, MAX_COLOR, &tint)?;
                     c.set_cue(|c| c.color = next);
                 }
                 Field::Length => {
@@ -2221,17 +2261,13 @@ impl Studio {
                 }
                 Field::LaunchAt => {
                     let Change::Step(d, _) = change else { continue };
-                    let all = Quantum::ALL;
-                    let at = quantum.and_then(|q| all.iter().position(|x| *x == q));
-                    let at = at.map_or(0, |i| i + 1) as i32;
-                    let next = (at + d).rem_euclid(all.len() as i32 + 1) as usize;
-                    c.set_cue(|c| c.quantum = next.checked_sub(1).map(|i| all[i]));
+                    let next = launch::quantum_step(quantum, *d)?;
+                    c.set_cue(|c| c.quantum = next);
                 }
                 Field::LaunchMode => {
                     let Change::Step(d, _) = change else { continue };
                     let all = session::launcher::Mode::ALL;
-                    let at = all.iter().position(|x| *x == mode).unwrap_or(0) as i32;
-                    let next = all[(at + d).rem_euclid(all.len() as i32) as usize];
+                    let next = choices::turn(&all, &mode, *d, |m| format!("{m:?}"))?;
                     c.set_cue(|c| c.mode = next);
                 }
                 _ => {}
@@ -2364,8 +2400,7 @@ impl Studio {
                 }
                 (Field::When, Change::Step(d, _)) => {
                     let all = Occurrence::ALL;
-                    let at = all.iter().position(|x| *x == lead).unwrap_or(0) as i32;
-                    n.ops.occurrence = all[(at + d).rem_euclid(all.len() as i32) as usize];
+                    n.ops.occurrence = choices::turn(&all, &lead, *d, |o| o.name())?;
                 }
                 (Field::NoteMute, Change::Set(t)) => n.ops.mute = switch(t)?,
                 (Field::NoteMute, Change::Step(d, _)) => n.ops.mute ^= d % 2 != 0,

@@ -65,10 +65,16 @@ impl Studio {
     }
     pub(super) fn strand_kind_step(&mut self, place: &Place, d: i32) -> Result<()> {
         let why = "This setting has only one kind of curve";
-        let next = self.strand_kind_next(place, d).with_context(|| {
-            let over = |l| relative::refusal(&self.now.session, place.owner, l, place.param.base());
-            over(Layer::Add).unwrap_or(why)
-        })?;
+        let step = || {
+            self.strand_kind_next(place, d).with_context(|| {
+                let s = &self.now.session;
+                let over = |l| relative::refusal(s, place.owner, l, place.param.base());
+                over(Layer::Add).unwrap_or(why)
+            })
+        };
+        let fixed = |k| auto::fixed(&self.now.session, place.owner, &place.param.kind(k));
+        let why = |k| fixed(k).map(|w| w.to_string());
+        let next = choices::settings::curve(place.param.layer(), why, step)?;
         self.strand_kind(place, next)
     }
     /// The lane of one kind for the setting that has the keys, or for the

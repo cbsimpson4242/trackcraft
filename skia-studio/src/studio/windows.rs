@@ -498,6 +498,7 @@ impl Pane {
 #[derive(Default)]
 struct Shell {
     palette: Option<palette::Palette>,
+    choices: Option<choices::Choices>,
     editor: Option<palette::Editor>,
     entry: Option<entry::Entry>,
     /// A comment that is being written.
@@ -736,6 +737,10 @@ impl Windows {
     pub(super) fn shared(&self) -> bool {
         self.mode == Mode::Tablet || self.list[self.here().0].stacked()
     }
+    /// How much larger those lists are than everything else.
+    pub(super) fn lists(&self) -> f32 {
+        if self.mode == Mode::Tablet { LISTS } else { 1. }
+    }
     /// Height of the window for the lists above it.
     pub(super) fn tall(&self, pane: f32) -> f32 {
         match self.mode {
@@ -869,6 +874,7 @@ impl Studio {
     }
     fn trade_shell(&mut self, o: &mut Shell) {
         swap(&mut self.desk.palette, &mut o.palette);
+        swap(&mut self.desk.choices, &mut o.choices);
         swap(&mut self.desk.editor, &mut o.editor);
         swap(&mut self.desk.entry, &mut o.entry);
         swap(&mut self.desk.comment, &mut o.comment);
@@ -2339,6 +2345,7 @@ impl Studio {
             }
             Part::Page(_) if self.overlay() => {
                 (self.desk.palette, self.desk.editor) = (None, None);
+                self.desk.choices = None;
                 self.window_part(part, y)
             }
             Part::Page(0) => self.layout_show(layout::Kind::Arrange),

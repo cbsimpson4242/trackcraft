@@ -264,8 +264,8 @@ impl Studio {
                 12 => {
                     s.tracks.remove(i);
                 }
-                14 => c.level.shape.0 = c.level.shape.0.step(d),
-                15 => c.level.shape.1 = c.level.shape.1.step(d),
+                14 => c.level.shape.0 = choices::settings::fade(c.level.shape.0, d)?,
+                15 => c.level.shape.1 = choices::settings::fade(c.level.shape.1, d)?,
                 16 => {
                     let db = 20. * c.level.gain.max(1e-4).xlog10() + d as f32;
                     c.level.gain = if db < -72. {

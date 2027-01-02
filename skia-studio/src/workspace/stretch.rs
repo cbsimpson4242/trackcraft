@@ -127,6 +127,8 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
         if n == marked {
             let back = if focus { mix(PANEL, HOT, 0.28) } else { RAISED };
             d.rect(x + 3., ry, w - 6., line - 1., 2., back);
+            // The ground alone would only be another colour.
+            super::corners(d, (x + 3., ry, w - 6., line - 1.), TEXT);
         } else if hot > 0. {
             d.rect(x + 3., ry, w - 6., line - 1., 2., mix(PANEL, ROW_ON, hot));
         }
@@ -169,7 +171,8 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
         }
     }
 }
-/// A value between two arrows. The name and the value raise it as well.
+/// A value between two arrows. The name and the value list what it can be, or
+/// raise a number.
 fn setting(
     d: &mut Draw<'_>,
     v: &View<'_>,
@@ -178,19 +181,21 @@ fn setting(
     (x, y, w, h): (f32, f32, f32, f32),
 ) {
     let (up, down) = (run(id), run(&format!("{id}.lower")));
+    let next = Action::Step(commands::index(id) as u16);
     let arrow = arrow();
     let cy = y + h / 2. - 0.5;
     let edge = x + w - 9.;
     d.text(x + 17., cy, 11., name, TEXT);
     let (l, r) = (edge - VALUE - 2. * arrow, edge - arrow);
     d.center(l + arrow / 2., cy, 11., "‹", mix(MID, TEXT, heat(v, down)));
-    d.center(r + arrow / 2., cy, 11., "›", mix(MID, TEXT, heat(v, up)));
+    d.center(r + arrow / 2., cy, 11., "›", mix(MID, TEXT, heat(v, next)));
     let value = fit(d, &value, 10., r - l - arrow - 4.);
     let ink = if on { HOT } else { TEXT };
     d.center((l + arrow + r) / 2., cy, 10., &value, ink);
     d.hit(up, x + 3., y, l - x - 3., h);
     d.hit(down, l, y, arrow, h);
-    d.hit(up, l + arrow, y, x + w - 3. - l - arrow, h);
+    d.hit(up, l + arrow, y, VALUE, h);
+    d.hit(next, r, y, x + w - 3. - r, h);
 }
 fn wrap(d: &Draw<'_>, words: &str, size: f32, w: f32) -> Vec<String> {
     let mut lines = vec![String::new()];

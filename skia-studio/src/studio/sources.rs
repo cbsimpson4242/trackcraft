@@ -295,7 +295,7 @@ impl Studio {
         let who = Who::Side(seat, at);
         match k {
             2 => {
-                self.sources.sight.side = (at as i32 + d).rem_euclid(count as i32) as usize;
+                self.sources.sight.side = choices::pick(at, d, count, |i| p.side_name(i))?;
             }
             3 => {
                 self.status = format!(
@@ -555,8 +555,8 @@ impl Studio {
         let was = self.now.session.ear(who).filter(|_| self.keyed(who));
         let was = was.filter(|t| self.now.session.source_owner(*t).is_some());
         let was = was.context(FIRST)?;
-        let n = places(who, was.key) as i32;
-        let next = (place(&was) as i32 + d).rem_euclid(n) as usize;
+        let n = places(who, was.key);
+        let next = choices::pick(place(&was), d, n, |i| PLACES[i].0)?;
         let (_, pre, first) = PLACES[next];
         self.saying = Some("Side-chain tap".into());
         let done = self.change(|s, _, _| s.listen(who, Some(Tap { pre, first, ..was })));
@@ -581,10 +581,40 @@ impl Studio {
     /// What a control for the source does: a click opens the list, and a right
     /// click goes back one.
     pub(super) fn source_tool(&mut self, who: Who, d: i32) -> Result<()> {
+        if choices::listing() {
+            return self.source_choose(who);
+        }
         match d > 0 {
             true => self.source_ask(who),
             false => self.heard_step(who, d),
         }
+    }
+
+    /// The same list at the control itself.
+    fn source_choose(&mut self, who: Who) -> Result<()> {
+        self.editable()?;
+        if who.takes_all() {
+            self.ask_channels(true);
+        }
+        let lines = self.source_lines(who);
+        let now = lines.iter().position(|l| l.now);
+        let row = |i: usize| {
+            let l = &lines[i];
+            let (group, id) = match l.choice {
+                Choice::Track(i) => ("Tracks", Some(i as u64)),
+                Choice::Tap(t) if l.category != "Where" => match t.key {
+                    Key::Bus(id) => ("Buses", Some(u64::from(id))),
+                    Key::Input(_) => ("Inputs of the audio device", None),
+                    _ => ("", None),
+                },
+                Choice::Tap(_) => ("Where it is taken", None),
+                _ => ("", None),
+            };
+            let row = choices::Row::new(&l.name).within(group).refused(l.why);
+            choices::Row { id, ..row }
+        };
+        let at = choices::choose(now, lines.len(), row, || Ok(now.unwrap_or(0)))?;
+        self.source_put(who, lines[at].choice)
     }
 
     // ----------------------------------------------------------- the key itself
@@ -788,13 +818,13 @@ impl Studio {
                 self.sources.sight.top = 0;
             }
             1 => {
-                self.sources.sight.show = (show as i32 + d).rem_euclid(SHOWS.len() as i32) as usize;
+                self.sources.sight.show = choices::pick(show, d, SHOWS.len(), |i| SHOWS[i])?;
                 self.sources.sight.top = 0;
             }
             2 => {
-                let pages = count.div_ceil(LINES).max(1) as i32;
-                let now = (self.sources.sight.top / LINES) as i32;
-                self.sources.sight.top = (now + d).rem_euclid(pages) as usize * LINES;
+                let pages = count.div_ceil(LINES).max(1);
+                let now = self.sources.sight.top / LINES;
+                self.sources.sight.top = choices::pick(now, d, pages, choices::leaf)? * LINES;
             }
             3 => return self.source_tool(Who::Channel(owner), d),
             _ => {

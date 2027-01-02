@@ -524,6 +524,20 @@ impl Joint {
     pub fn reach(&self) -> (i64, i64) {
         self.seam.reach()
     }
+    /// The same as of the parcels that are there: back in the first of them, and
+    /// ahead in the last one, which may be for other parts than this.
+    pub fn spans(&self) -> (i64, i64) {
+        match self.window.ends() {
+            Some([first, last]) => (self.seam.reach_in(first).0, self.seam.reach_in(last).1),
+            None => self.reach(),
+        }
+    }
+    /// Other parts are to follow, which may read further ahead: what comes from
+    /// the rest until then has to find room here.
+    pub fn widen(&mut self, next: &mut Self) {
+        next.window.take(&mut self.window);
+        std::mem::swap(&mut self.window.all, &mut next.window.all);
+    }
 }
 impl Graph {
     /// Both parts of a project, while these tracks are played live.

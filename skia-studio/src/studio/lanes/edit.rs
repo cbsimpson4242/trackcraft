@@ -545,16 +545,20 @@ impl Studio {
             }
             Key::Stretch(d) => return self.strand_stretch(k, d),
             Key::Bend(d) => {
-                self.strand_shapes("Bend automation", Some(k), |s| s.turn(d as f32 * 0.05))?
+                self.strand_shapes("Bend automation", Some(k), |s| Ok(s.turn(d as f32 * 0.05)))?
             }
             Key::Shape(d) => {
                 let mut to = None;
                 let n = SHAPES.len() as i32;
                 let lines = if param == Param::Tempo { 2 } else { n };
                 self.strand_shapes("Shape of automation", None, |s| {
-                    let next = |s| (shape_place(s) as i32 + d).rem_euclid(lines) as usize;
                     // All of them follow the first.
-                    *to.get_or_insert_with(|| SHAPES[next(s)])
+                    if to.is_none() {
+                        let name = |i: usize| shape_name(SHAPES[i]);
+                        let next = choices::pick(shape_place(s), d, lines as usize, name)?;
+                        to = Some(SHAPES[next]);
+                    }
+                    Ok(to.unwrap_or(s))
                 })?;
             }
             Key::Insert => {
@@ -766,7 +770,7 @@ impl Studio {
         &mut self,
         label: &str,
         key: Option<Key>,
-        mut f: impl FnMut(auto::Shape) -> auto::Shape,
+        mut f: impl FnMut(auto::Shape) -> Result<auto::Shape>,
     ) -> Result<()> {
         let curves: Vec<(Owner, Param)> = match self.strand_goal()? {
             Aim::Time(_, all) => all,
@@ -782,7 +786,7 @@ impl Studio {
             let mut all = self.strand_points(owner, &param).into_owned();
             for p in all.iter_mut() {
                 if ways.binary_search(&p.at).is_ok() {
-                    p.shape = f(p.shape);
+                    p.shape = f(p.shape)?;
                     said.get_or_insert(p.shape);
                 }
             }
@@ -1280,16 +1284,16 @@ impl Studio {
     /// `d` is -1 for the right button.
     pub fn strand_do(&mut self, what: Do, d: i32) -> Result<()> {
         let l = &mut self.arrange.strands;
-        let turn = |i: usize, n: usize| (i as i32 + d).rem_euclid(n as i32) as usize;
         match what {
             Do::Wave => {
-                l.wave = Wave::ALL[turn(l.wave as usize, Wave::ALL.len())];
+                l.wave = choices::turn(&Wave::ALL, &l.wave, d, |w| w.name())?;
                 self.status = l.wave.name().into();
             }
             Do::Period => {
                 let near = |i: &usize| ((PERIODS[*i] - l.period).abs() * 1e6) as u64;
-                let at = (0..PERIODS.len()).min_by_key(near).unwrap_or(0) as i32;
-                l.period = PERIODS[(at + d).clamp(0, PERIODS.len() as i32 - 1) as usize];
+                let at = (0..PERIODS.len()).min_by_key(near).unwrap_or(0);
+                let name = |i: usize| period_name(PERIODS[i]);
+                l.period = PERIODS[choices::pick_to(at, d, PERIODS.len(), name)?];
                 self.status = format!("Once every {}", period_name(l.period));
             }
             Do::Depth => {
@@ -1302,15 +1306,16 @@ impl Studio {
             }
             Do::Close => {
                 let near = |i: &usize| ((CLOSE[*i] - l.close).abs() * 1e6) as u64;
-                let at = (0..CLOSE.len()).min_by_key(near).unwrap_or(0) as i32;
-                l.close = CLOSE[(at + d).clamp(0, CLOSE.len() as i32 - 1) as usize];
+                let at = (0..CLOSE.len()).min_by_key(near).unwrap_or(0);
+                let name = |i: usize| format!("{:.1}%", CLOSE[i] * 100.);
+                l.close = CLOSE[choices::pick_to(at, d, CLOSE.len(), name)?];
                 self.status = format!(
                     "Drawn and thinned curves stay within {:.1}% of the range",
                     l.close * 100.
                 );
             }
             Do::Anchor => {
-                l.anchor = Anchor::ALL[turn(l.anchor as usize, Anchor::ALL.len())];
+                l.anchor = choices::turn(&Anchor::ALL, &l.anchor, d, |a| a.name())?;
                 self.status = format!("Values scale around the {}", l.anchor.name().to_lowercase());
             }
             Do::Way => return self.strand_key(Key::Shape(d)),

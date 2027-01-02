@@ -483,21 +483,28 @@ pub(super) fn edit(
     match i {
         0 => m.on = !m.on,
         1 => {
-            let next = cycle(family, d, catalog::FAMILIES.len());
+            let all = &catalog::FAMILIES;
+            let next = choices::pick(family, d, all.len(), |i| all[i].0)?;
             return retype(e, p, catalog::FAMILIES[next].1[0]);
         }
         2 => {
-            let kind = step(catalog::FAMILIES[family].1, m.kind, d);
+            let all = catalog::FAMILIES[family].1;
+            let kind = choices::turn(all, &m.kind, d, |k| catalog::title(*k))?;
             return retype(e, p, kind);
         }
         3 => {
             let count = presets::list(m.kind).len();
             ensure!(count > 0, "This device has no factory settings");
-            let next = match presets::current(m) {
-                Some(now) => cycle(now, d, count),
-                None if d > 0 => 0,
-                None => count - 1,
+            let now = presets::current(m);
+            let step = || {
+                Ok(match now {
+                    Some(now) => cycle(now, d, count),
+                    None if d > 0 => 0,
+                    None => count - 1,
+                })
             };
+            let all = presets::list(m.kind);
+            let next = choices::choose(now, count, |i| all[i].0, step)?;
             let name = presets::apply(m, next).context("Missing factory setting")?;
             return Ok(format!("{name} loaded"));
         }
@@ -511,7 +518,11 @@ pub(super) fn edit(
         6 | 7 => {
             ensure!(m.kind.splits(), "Choose a split to work on its chains");
             if i == 6 {
-                e.chain = cycle(f.chain, d, m.chains.len());
+                let name = |i: usize| match m.kind.parts().get(i) {
+                    Some(name) => name.to_string(),
+                    None => (i + 1).to_string(),
+                };
+                e.chain = choices::pick(f.chain, d, m.chains.len(), name)?;
             } else {
                 ensure!(d > 0, "Select a device inside to remove it");
                 e.module = p.nest(at, f.chain, Module::new(Kind::EqPlus))?;
@@ -519,7 +530,7 @@ pub(super) fn edit(
                 return Ok("Device added inside the split".into());
             }
         }
-        8 => e.slot = cycle(e.slot, d, SLOTS),
+        8 => e.slot = choices::pick(e.slot, d, SLOTS, super::slot_name)?,
         9 => {
             store(dir, e.slot % SLOTS, &(lone(m.clone()), Modulators::default()))?;
             return Ok("Device saved in ~/Music/TrackCraft/Skia/Sounds".into());
@@ -542,7 +553,8 @@ pub(super) fn edit(
             let mut n = i - 12;
             if let Some((_, _, _, count)) = picture::sets(m) {
                 if n == 0 {
-                    e.set = cycle(e.set.min(count - 1), d, count);
+                    let name = |i: usize| (i + 1).to_string();
+                    e.set = choices::pick(e.set.min(count - 1), d, count, name)?;
                     e.param = visible(m, e.set)[0];
                     return Ok(String::new());
                 }
@@ -551,7 +563,7 @@ pub(super) fn edit(
             let param = *visible(m, e.set).get(n).context("Unknown control")?;
             e.param = param;
             let spec = &m.kind.specs()[param];
-            m.params[param] = spec.step(m.params[param], d, fine);
+            m.params[param] = choices::settings::setting(spec, m.params[param], d, fine)?;
         }
     }
     Ok(String::new())
@@ -730,32 +742,32 @@ impl Studio {
 
     /// Controls that choose something outside of the computer: the connectors
     /// of hardware devices and the port for the notes. False for all others.
-    pub(super) fn outside(&mut self, p: &mut Patch, i: usize, d: i32) -> bool {
+    pub(super) fn outside(&mut self, p: &mut Patch, i: usize, d: i32) -> Result<bool> {
         let Some(at) = self.sound.focus(p).module else {
-            return false;
+            return Ok(false);
         };
         let Some(m) = p.module_mut(at) else {
-            return false;
+            return Ok(false);
         };
         let ported = m.kind == Kind::HardwareSynth || midi_out::sends(m.kind);
         if i == FIXED - 1 && ported {
-            m.port = self.note_port(m.port.as_deref(), d);
-            return true;
+            m.port = self.note_port(m.port.as_deref(), d)?;
+            return Ok(true);
         }
         if m.kind == Kind::VoltSynth && i == 4 + TAKES {
-            self.tuning_step(m, d);
-            return true;
+            self.tuning_step(m, d)?;
+            return Ok(true);
         }
         let n = i.checked_sub(FIXED);
         let Some(n) = n.and_then(|n| param(m, self.sound.set, n)) else {
-            return false;
+            return Ok(false);
         };
         let Some(next) = self.setting_step(m, n, d) else {
-            return false;
+            return Ok(false);
         };
-        m.params[n] = next;
+        m.params[n] = next?;
         self.sound.param = n;
-        true
+        Ok(true)
     }
 
     /// What the controls for a calibration do. False for all others.
@@ -819,9 +831,19 @@ impl Studio {
     pub(super) fn reference_step(&mut self, d: i32) -> Result<()> {
         let all = self.others();
         ensure!(!all.is_empty(), "There is no other track to compare with");
-        let old = self.viewer.other.take();
+        let old = self.viewer.other.as_ref();
         let at = old.and_then(|o| all.iter().position(|a| a.0 == o.feed));
-        let next = cycle(at.map_or(0, |i| i + 1), d, all.len() + 1);
+        let name = |i: usize| match i.checked_sub(1) {
+            None => choices::Row::new("None"),
+            Some(i) => {
+                let group = match all[i].1 {
+                    Place::Track(_) => "Tracks",
+                    Place::Bus(_) => "Buses",
+                };
+                choices::Row::new(&all[i].2).within(group).id(i as u64)
+            }
+        };
+        let next = choices::pick(at.map_or(0, |i| i + 1), d, all.len() + 1, name)?;
         let other = next.checked_sub(1).map(|i| all[i].clone());
         self.status = match &other {
             Some((.., name)) => format!("The line behind the curve is {name}"),

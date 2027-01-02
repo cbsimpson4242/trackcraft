@@ -12,7 +12,7 @@
 //! has got further away than speed can make up for soon, playback goes on from
 //! another place, faded over.
 use super::{
-    code::{Chase, Rate, Stamp, Tape, Word},
+    code::{Chase, Stamp, Tape, Word},
     filter::{self, Line},
     *,
 };
@@ -808,11 +808,6 @@ impl Studio {
 
 /// Bounds of what may be missing, in frames.
 pub(crate) const DROPOUTS: std::ops::RangeInclusive<u32> = 0..=120;
-/// Which rate a message means can depend on what is set.
-pub(crate) fn rate_step(now: Rate, d: i32) -> Rate {
-    let at = Rate::ALL.iter().position(|r| *r == now).unwrap_or(0) as i32;
-    Rate::ALL[(at + d.signum()).rem_euclid(Rate::ALL.len() as i32) as usize]
-}
 
 #[cfg(test)]
 #[path = "follow_code_tests.rs"]

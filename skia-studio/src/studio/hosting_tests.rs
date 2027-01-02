@@ -46,6 +46,8 @@ fn a_shared_process_is_chosen_and_what_it_takes_along_comes_back() -> Result<()>
         "One process for all",
     ] {
         press(&mut a, "Enter")?;
+        crate::studio::shell_tests::go_on(&mut a)?;
+        a.refresh_tools(900.);
         assert_eq!(value(&a, "All others"), want);
     }
     assert_eq!(Rules::load().all, Apart::Together);

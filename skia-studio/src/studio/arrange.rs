@@ -1045,7 +1045,8 @@ impl Studio {
                 let c = *clips.first().context("Select a clip first")?;
                 let most = session::launcher::MAX_COLOR as i32 + 1;
                 let now = self.now.session.tracks[c.0].lane.clips[c.1].cue().color;
-                let next = (now as i32 + d).rem_euclid(most) as u8;
+                let hue = |i: usize| inspector::hued(i as u8);
+                let next = choices::pick(now.into(), d, most as usize, hue)? as u8;
                 self.arrange_mark("Clip color", |s| {
                     for (i, j) in clips {
                         s.tracks[i].lane.clips[j].set_cue(|c| c.color = next);

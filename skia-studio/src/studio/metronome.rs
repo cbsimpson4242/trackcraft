@@ -83,9 +83,10 @@ impl Studio {
             2 => self.click_louder(d),
             3 => self.click_export(),
             4 => {
-                let next = (self.click_meter() as i32 - 1 + d).rem_euclid(BEATS as i32);
+                let name = |n: usize| arrange::count(n + 1, "beat");
+                let next = choices::pick(self.click_meter() - 1, d, BEATS, name)?;
                 self.phones.bar = Bar {
-                    meter: Some(next as usize + 1),
+                    meter: Some(next + 1),
                     beat: 0,
                 };
                 self.status = format!(
@@ -97,14 +98,15 @@ impl Studio {
             5 if d < 0 => self.click_usual(),
             5 => self.click_ask(),
             6 => {
-                let meter = self.click_meter() as i32;
-                self.phones.bar.beat = (self.click_beat() as i32 + d).rem_euclid(meter) as usize;
+                let (meter, beat) = (self.click_meter(), self.click_beat());
+                let name = |n: usize| format!("Beat {}", n + 1);
+                self.phones.bar.beat = choices::pick(beat, d, meter, name)?;
                 Ok(())
             }
             _ => {
                 let (meter, beat) = (self.click_meter(), self.click_beat());
                 let now = self.phones.style.accents.get(meter, beat);
-                let next = settings::turn(&Accent::ALL, now, d);
+                let next = choices::turn(&Accent::ALL, &now, d.signum(), |a| a.name())?;
                 self.click_change(|s| s.accents.set(meter, beat, next))?;
                 self.status = format!(
                     "Beat {} of {meter}: {}   •   {}",
@@ -126,15 +128,14 @@ impl Studio {
         self.listening_store()
     }
     pub(super) fn click_sound(&mut self, d: i32) -> Result<()> {
-        let next = settings::turn(&Sound::ALL, self.phones.style.sound, d);
+        let next = choices::turn(&Sound::ALL, &self.phones.style.sound, d.signum(), |s| s.name())?;
         self.click_change(|s| s.sound = next)?;
         self.status = format!("Metronome: {}", next.name());
         Ok(())
     }
     pub(super) fn click_first(&mut self, d: i32) -> Result<()> {
-        let mut all = vec![None];
-        all.extend(Sound::ALL.map(Some));
-        let next = settings::turn(&all, self.phones.style.first, d);
+        let now = self.phones.style.first;
+        let next = choices::maybe(&Sound::ALL, &now, d.signum(), "Same, higher", |s| s.name())?;
         self.click_change(|s| s.first = next)?;
         self.status = match next {
             None => "The first beat has the sound of the others, but higher".into(),

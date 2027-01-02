@@ -128,7 +128,7 @@ impl Studio {
             return Ok(());
         }
         self.hover = None;
-        self.desk.palette = None;
+        (self.desk.palette, self.desk.choices) = (None, None);
         self.desk.editor = None;
         let layers = self.layers_below();
         let place = match &self.desk.help.panel {

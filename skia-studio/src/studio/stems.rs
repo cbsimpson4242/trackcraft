@@ -341,14 +341,11 @@ impl Studio {
         ]
     }
     pub(super) fn split_row(&mut self, k: usize, d: i32) -> Result<()> {
-        fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
-            let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
-            all[(at + d).rem_euclid(all.len() as i32) as usize]
-        }
         match k {
             0 => self.split_go()?,
             1 => {
-                self.splitter_set(|s| s.ways = turn(&Ways::ALL, s.ways, d));
+                let ways = choices::turn(&Ways::ALL, &self.splitter().ways, d, |w| w.name())?;
+                self.splitter_set(|s| s.ways = ways);
                 self.status = match self.splitter().ways {
                     Ways::Two => "Drums, and everything else on one track",
                     Ways::Four => "Drums, bass, voice and the rest",
@@ -357,7 +354,9 @@ impl Studio {
                 .into();
             }
             2 => {
-                self.splitter_set(|s| s.quality = turn(&Quality::ALL, s.quality, d));
+                let now = self.splitter().quality;
+                let next = choices::turn(&Quality::ALL, &now, d, |q| q.name())?;
+                self.splitter_set(|s| s.quality = next);
                 self.status = match self.splitter().quality {
                     Quality::Fast => "Coarse and quick, for a first look",
                     Quality::Normal => "Looks at the sound twice",

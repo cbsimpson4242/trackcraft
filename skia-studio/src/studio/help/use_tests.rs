@@ -1310,7 +1310,13 @@ fn a_note_says_what_a_row_of_the_inspector_is() -> Result<()> {
             let what = a.row_words(h.action).unwrap().1;
             assert!(!what.is_empty(), "nothing says what {name} is");
             assert_eq!(lines[0], what);
-            assert!(lines[1].starts_with("Drag"), "{lines:?}");
+            let row = &a.inspector.rows[n];
+            let how = match (a.listed(row.field), row.switch()) {
+                (true, _) => "Click lists the choices",
+                (_, true) => "Click changes it over",
+                _ => "Drag",
+            };
+            assert!(lines[1].starts_with(how), "{lines:?}");
             // And there is room for it beside the row.
             let (x, y) = middle(h);
             a.motion(x, y);

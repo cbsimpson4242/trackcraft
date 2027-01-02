@@ -20,6 +20,8 @@ mod told;
 mod seen;
 #[path = "windows_drags_tests.rs"]
 mod drags;
+#[path = "windows_choices_tests.rs"]
+mod choosing;
 #[path = "windows_sharp_tests.rs"]
 mod sharp;
 #[path = "pins_windows_tests.rs"]

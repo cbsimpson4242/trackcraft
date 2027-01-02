@@ -111,6 +111,11 @@ impl Rate {
             _ => 4,
         }
     }
+    /// The rate at which there is no more above what is heard than at that of
+    /// files: this one without its `fold`.
+    pub const fn base(self) -> Self {
+        Self(self.0 / self.fold() as u32)
+    }
     /// What makes a share of this rate one of the rate of files. A limit that is
     /// there so that nothing folds back goes by that share, or a sound would get
     /// brighter with the rate. Lower rates do have less room.
@@ -250,39 +255,6 @@ impl Grid {
         }
         let first = self.rate.long(self.phase.into()) as f64;
         (y + first) / self.rate.times() - f64::from(self.phase)
-    }
-}
-
-/// An amount for each frame that follows a setting. It is worked out again only
-/// where the setting moves, since that takes a power at every other rate.
-#[derive(Clone, Copy, Debug)]
-pub struct Kept {
-    from: f32,
-    made: f32,
-}
-impl Kept {
-    pub const fn new() -> Self {
-        Self { from: 0., made: 0. }
-    }
-    /// As `Rate::keep`.
-    pub fn keep(&mut self, rate: Rate, k: f32) -> f32 {
-        if rate == Rate::FILE {
-            return k;
-        }
-        if self.from != k {
-            (self.from, self.made) = (k, rate.keep(k));
-        }
-        self.made
-    }
-    /// As `Rate::ease`.
-    pub fn ease(&mut self, rate: Rate, k: f32) -> f32 {
-        if rate == Rate::FILE {
-            return k;
-        }
-        if self.from != k {
-            (self.from, self.made) = (k, rate.ease(k));
-        }
-        self.made
     }
 }
 

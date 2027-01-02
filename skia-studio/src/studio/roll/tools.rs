@@ -17,7 +17,7 @@ use crate::session::{
     key::{self, Pull, STAMPS, VOICINGS},
     notefx::{hash, RATES},
 };
-use crate::studio::notelook::NoteLook;
+use crate::studio::{choices, notelook::NoteLook};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[path = "desk.rs"]
@@ -1527,22 +1527,35 @@ impl Roll {
     // ---------------------------------------------------------------- keys
 
     /// Turn a setting one way.
-    fn set(&mut self, act: Act, d: i8) {
+    fn set(&mut self, act: Act, d: i8) -> Result<()> {
+        let roll = self.desk_rate(SLOWEST + 1);
+        let rate = |i: usize| match i <= SLOWEST {
+            true => RATES[i].1.to_string(),
+            false => roll.clone(),
+        };
+        let by = i32::from(d);
         let t = &mut self.tools;
         let number =
             |v: u32, by: i64, low: i64, high: i64| turned(v as i64, d, by, (low, high)) as u32;
         match act {
             Act::Pick(tool) => t.tool = if t.tool == tool { Tool::Plain } else { tool },
             Act::Brush => t.brush = !t.brush,
-            Act::Ratio => t.ratio = round(t.ratio, d, RATIOS.len()),
-            Act::ChordKind => t.chord = round(t.chord, d, STAMPS.len()),
-            Act::Voicing => t.voicing = round(t.voicing, d, VOICINGS.len()),
+            Act::Ratio => {
+                let name = |i: usize| format!("{}:{}", RATIOS[i].0, RATIOS[i].1);
+                t.ratio = choices::pick(t.ratio, by, RATIOS.len(), name)?;
+            }
+            Act::ChordKind => {
+                t.chord = choices::pick(t.chord, by, STAMPS.len(), |i| STAMPS[i].name)?;
+            }
+            Act::Voicing => {
+                t.voicing = choices::pick(t.voicing, by, VOICINGS.len(), |i| VOICINGS[i])?;
+            }
             Act::StrumTime => t.strum = number(t.strum, 10, 0, PPQ as i64),
             Act::StrumCurve => t.curve = turned(t.curve as i64, d, 10, (-100, 100)) as i32,
             Act::Center => t.center = number(t.center.into(), 8, 0, 127) as u8,
             Act::Amount => t.amount = number(t.amount, 5, 5, 100),
             Act::ReleaseLane => t.release = !t.release,
-            Act::Grid => t.grid = round(t.grid, d, SLOWEST + 2),
+            Act::Grid => t.grid = choices::pick(t.grid, by, SLOWEST + 2, rate)?,
             Act::Strength => t.strength = number(t.strength, 5, 0, 100),
             Act::Swing => t.swing = number(t.swing, 5, 0, 75),
             Act::Window => t.window = number(t.window, 5, 0, 50),
@@ -1553,21 +1566,25 @@ impl Roll {
             Act::Late => t.late = number(t.late, 2, 0, STEP as i64),
             Act::Loud => t.loud = number(t.loud, 1, 0, 64),
             Act::Seed => t.seed = number(t.seed, 1, 1, 999),
-            Act::Length => t.length = round(t.length, d, SLOWEST + 1),
+            Act::Length => t.length = choices::pick(t.length, by, SLOWEST + 1, rate)?,
             Act::Shade => t.shade = !t.shade,
             Act::Fold => {
-                let all = Fold::ALL.map(|f| f.0);
-                let at = all.iter().position(|f| *f == t.fold).unwrap_or(0);
-                t.fold = all[round(at, d, all.len())];
+                let all = Fold::ALL;
+                let at = all.iter().position(|f| f.0 == t.fold).unwrap_or(0);
+                t.fold = all[choices::pick(at, by, all.len(), |i| all[i].1)?].0;
             }
             Act::InKey => t.in_key = !t.in_key,
             Act::Correct => {
-                let all = [None, Some(Pull::Nearest), Some(Pull::Up), Some(Pull::Down)];
-                let at = all.iter().position(|p| *p == t.correct).unwrap_or(0);
-                t.correct = all[round(at, d, all.len())];
+                let all = [Pull::Nearest, Pull::Up, Pull::Down];
+                let name = |p: &Pull| match p {
+                    Pull::Nearest => "Nearest",
+                    Pull::Up => "Up",
+                    Pull::Down => "Down",
+                };
+                t.correct = choices::maybe(&all, &t.correct, by, "Off", name)?;
             }
             Act::StepLength => {
-                t.steps.length = turned(t.steps.length as i64, d, 1, (0, 16)) as usize
+                t.steps.length = choices::pick_to(t.steps.length, by, SLOWEST + 1, rate)?;
             }
             Act::StepVelocity => {
                 t.steps.velocity = number(t.steps.velocity.into(), 8, 0, 127) as u8;
@@ -1575,9 +1592,7 @@ impl Roll {
             Act::Ghosts => t.ghosted = !t.ghosted,
             Act::Drums => t.drums = !t.drums,
             Act::PitchGrain => {
-                let all = feel::Grain::ALL;
-                let at = all.iter().position(|g| *g == t.pen.grain).unwrap_or(0);
-                t.pen.grain = all[round(at, d, all.len())];
+                t.pen.grain = choices::turn(&feel::Grain::ALL, &t.pen.grain, by, |g| g.name())?;
             }
             Act::GlideLength => t.pen.glide = number(t.pen.glide.into(), 5, 5, 100) as u8,
             Act::VibratoRate => t.pen.rate = number(t.pen.rate.into(), 5, 5, 200) as u16,
@@ -1602,6 +1617,7 @@ impl Roll {
             _ => {}
         }
         self.refold();
+        Ok(())
     }
     pub(super) fn tool_key(&mut self, act: Act, d: i8, area: Area) -> Result<Option<Edit>> {
         ensure!(
@@ -1739,7 +1755,7 @@ impl Roll {
                 Ok(Some(edit))
             }
             act => {
-                self.set(act, d);
+                self.set(act, d)?;
                 Ok(None)
             }
         };

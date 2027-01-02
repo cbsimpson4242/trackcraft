@@ -209,8 +209,7 @@ impl Studio {
     /// The next way of writing for the strip with the focus.
     pub fn strip_mode(&mut self, d: i32) -> Result<()> {
         let owner = self.strip_host()?;
-        self.strand_step_mode(owner, d);
-        Ok(())
+        self.strand_step_mode(owner, d)
     }
     pub fn strip_read(&mut self) -> Result<()> {
         let owner = self.strip_host()?;

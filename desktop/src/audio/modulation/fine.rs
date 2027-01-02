@@ -16,7 +16,10 @@ use super::{
     rush::{self, Reach},
     Kind, Modulator, Route,
 };
-use crate::{audio::automation::Param, session::Lane};
+use crate::{
+    audio::{automation::Param, even},
+    session::Lane,
+};
 
 /// Places of the two settings of an LFO that belong to this.
 pub const EVERY: usize = 9;
@@ -36,11 +39,21 @@ pub(super) struct Fine {
 pub(super) struct Amount {
     pub base: [f32; 2],
     pub add: [f32; 2],
+    /// What others added on the last two ticks that count, see `Tide::around`.
+    seen: [f32; 2],
 }
 impl Amount {
-    pub fn step(&mut self, base: f32, add: f32, first: bool) {
+    /// The next tick, which is the `n`th of `all` that are as long as one at the
+    /// rate of files.
+    pub fn step(&mut self, base: f32, add: f32, first: bool, (n, all): (usize, usize)) {
         self.base = [if first { base } else { self.base[1] }, base];
-        self.add = [if first { add } else { self.add[1] }, add];
+        if first {
+            self.seen = [add; 2];
+        } else if n == 0 {
+            self.seen = [self.seen[1], add];
+        }
+        let [a, b] = self.seen;
+        self.add = [n, n + 1].map(|n| even::between(a, b, n, all));
     }
     /// The amount on a frame after the last tick, from -1 to 1. A curve is read
     /// on every frame.

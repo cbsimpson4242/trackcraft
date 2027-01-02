@@ -170,7 +170,7 @@ impl Studio {
             // Panels in front of everything.
             Overlay(crate::bridge::Spot::Row(_)) => What::List(View::Overlay),
             Overlay(crate::bridge::Spot::Panel) => What::List(View::Overlay),
-            Overlay(_) | Action::Command(_) | Tab(_) | Focus(_) | Activate(_) => What::Button,
+            Overlay(_) | Action::Command(_) | Action::Step(_) | Tab(_) | Focus(_) | Activate(_) => What::Button,
             Select(_) | Action::Arrange(A::Folder(_)) if !self.layout.mixing() => {
                 What::List(View::Heads)
             }

@@ -111,6 +111,8 @@ pub(super) struct Space {
     size: f32,
     delay: f32,
     tone: [f32; 2],
+    /// What stands for the first of them at another rate than that of files.
+    soft: Option<even::Dull>,
     input: f32,
     last: [f32; 7],
     fresh: bool,
@@ -140,6 +142,7 @@ impl Space {
             size: 0.8,
             delay: 0.,
             tone: [0.; 2],
+            soft: None,
             input: 1.,
             last: [f32::NAN; 7],
             fresh: true,
@@ -198,6 +201,7 @@ impl Device for Space {
                 1. - (-std::f32::consts::TAU * p[5] / rate).xexp(),
                 1. - (-std::f32::consts::TAU * 220. / rate).xexp(),
             ];
+            self.soft = Some(even::Dull::below(p[5], t.rate)).filter(|d| !d.plain());
         }
         for i in 0..LINES {
             // Rates a little apart keep the movements from meeting.
@@ -280,9 +284,17 @@ impl Device for Space {
             if !frozen || self.input > 1e-4 {
                 let [middle, high, bass] = &self.gains;
                 let [a, b] = self.tone;
+                let low: [f32; LINES] = match &self.soft {
+                    Some(soft) => std::array::from_fn(|n| soft.next(&mut self.treble[n], y[n])),
+                    None => {
+                        for (low, y) in self.treble.iter_mut().zip(&y) {
+                            *low += (y - *low) * a;
+                        }
+                        self.treble
+                    }
+                };
                 for n in 0..LINES {
-                    self.treble[n] += (y[n] - self.treble[n]) * a;
-                    let v = self.treble[n] * middle[n] + (y[n] - self.treble[n]) * high[n];
+                    let v = low[n] * middle[n] + (y[n] - low[n]) * high[n];
                     self.bass[n] += (v - self.bass[n]) * b;
                     y[n] += (v + self.bass[n] * bass[n] - y[n]) * self.input;
                 }

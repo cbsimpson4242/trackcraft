@@ -274,6 +274,21 @@ fn no_command_that_may_be_run_chooses_a_connector() -> Result<()> {
     Ok(())
 }
 
+/// A list of choices is for the hands at the program. What comes in goes by
+/// steps, opens none, and cannot take a row of one that is open.
+#[test]
+fn nothing_that_comes_in_opens_or_uses_a_list_of_choices() -> Result<()> {
+    let list = &commands::registry().list;
+    let open = list.iter().filter(|x| x.id.starts_with("list.") && allowed(&x.id));
+    assert_eq!(open.count(), 0);
+    let (mut r, c) = listen(song()?)?;
+    for id in list.iter().map(|x| &x.id).filter(|id| allowed(id)) {
+        c.send(&mut r, &format!("/command/{id}"), &[])?;
+        assert!(r.a.desk.choices.is_none(), "{id}");
+    }
+    Ok(())
+}
+
 /// The commands that came with hardware, one by one.
 #[test]
 fn commands_for_gear_are_refused_or_only_show_a_page() -> Result<()> {

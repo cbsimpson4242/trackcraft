@@ -723,7 +723,7 @@ impl Sound {
                         0.
                     };
                     let level = burst + tail;
-                    let (l, r) = (self.noise.white(), self.noise.white());
+                    let (l, r) = (self.noise.white(), self.noise.white_too());
                     *y = [l * level, lerp(l, r, d) * level];
                 }
                 self.filter.run(out);

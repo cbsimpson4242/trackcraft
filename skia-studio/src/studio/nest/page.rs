@@ -267,8 +267,13 @@ impl Studio {
             Do::Set(p) => self.nest_step(p, d, fine),
             Do::Which => {
                 let all = self.containers();
-                let now = all.iter().position(|w| *w == way).unwrap_or(0) as i64;
-                let next = all[(now + d as i64).rem_euclid(all.len() as i64) as usize];
+                let now = all.iter().position(|w| *w == way).unwrap_or(0);
+                let row = |i: usize| {
+                    let rig = self.lane_at(all[i]).ok().and_then(|l| l.rig.as_ref());
+                    let kind = rig.map_or("", |r| r.kind.name());
+                    choices::Row::new(format!("{} {kind}", i + 1)).id(i as u64)
+                };
+                let next = all[choices::pick(now, d, all.len(), row)?];
                 self.tree_go(next, Item::Rig);
                 Ok(())
             }
@@ -285,8 +290,7 @@ impl Studio {
                     kind != Kind::Pads && all.len() > 1,
                     "Unwrap this container, or add another one instead"
                 );
-                let now = all.iter().position(|k| *k == kind).unwrap_or(0) as i64;
-                let next = all[(now + d as i64).rem_euclid(all.len() as i64) as usize];
+                let next = choices::turn(&all, &kind, d, |k| k.name())?;
                 self.nest_change(&format!("Change to {}", next.name()), |t, _| {
                     t.retype_rig(way, next)?;
                     Ok(None)
@@ -307,8 +311,9 @@ impl Studio {
                 self.nest_unwrap()
             }
             Do::Layer => {
-                let n = r.cells.len() as i64;
-                let next = r.cells[(at as i64 + d as i64).rem_euclid(n) as usize].id;
+                let l = self.lane_at(way)?;
+                let row = |i: usize| choices::Row::new(cell_name(l, r, i)).id(r.cells[i].id);
+                let next = r.cells[choices::pick(at, d, r.cells.len(), row)?].id;
                 self.tree_go(way, Item::Cell(next));
                 self.tree_say();
                 Ok(())
@@ -323,14 +328,15 @@ impl Studio {
             Do::Pad => {
                 let id = layer.context(gone)?;
                 let used: Vec<u8> = r.cells.iter().filter_map(|c| c.pad).collect();
-                let mut pad = r.cells[at].pad.unwrap_or(0) as i64;
-                let all = crate::audio::instruments::PADS as i64;
-                for _ in 0..all {
-                    pad = (pad + d as i64).rem_euclid(all);
-                    if !used.contains(&(pad as u8)) {
-                        break;
-                    }
-                }
+                let now = usize::from(r.cells[at].pad.unwrap_or(0));
+                let all = crate::audio::instruments::PADS;
+                let free = |i: usize| !used.contains(&(i as u8));
+                let row = |i: usize| {
+                    let why = (i != now && !free(i)).then_some("Another layer is on this pad");
+                    choices::Row::new((i + 1).to_string()).refused(why)
+                };
+                let step = || Ok(choices::pass(now, d, all, free).unwrap_or(now));
+                let pad = choices::choose(Some(now), all, row, step)?;
                 self.layer_change(way, id, "Change pad", |c| c.pad = Some(pad as u8))
             }
             Do::Add => {
@@ -406,6 +412,9 @@ impl Studio {
         let owner = self.nest_owner();
         let info = auto::info(&self.now.session, owner, &p).context("Control changed")?;
         let now = self.nest_value(&p);
+        if let Some(to) = choices::settings::asked(&info.scale, now) {
+            return self.nest_set(p, to?, Hold::Brief);
+        }
         let next = match info.scale.steps() {
             0 if *p.inmost() == Param::Volume => {
                 let db = 20. * (info.scale.plain(now) as f32).max(1e-3).xlog10();

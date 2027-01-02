@@ -151,9 +151,18 @@ impl Studio {
                 };
             }
             E::Owner(d) => {
-                let now = owners.iter().position(|o| *o == f.owner).unwrap_or(0);
-                let n = owners.len().max(1) as i32;
-                f.owner = owners[(now as i32 + d).rem_euclid(n) as usize];
+                let now = f.owner;
+                let row = |o: &Owner| {
+                    let group = match o {
+                        Owner::Track(_) => "Tracks",
+                        Owner::Bus(_) if *o != Owner::PROJECT => "Buses",
+                        _ => "",
+                    };
+                    choices::Row::new(self.strand_owner(*o)).within(group)
+                };
+                let next = choices::turn(&owners, &now, d, row)?;
+                let f = self.arrange.strands.finder.as_mut().unwrap();
+                f.owner = next;
                 f.at = 0;
                 let name = self.strand_owner(self.arrange.strands.finder.as_ref().unwrap().owner);
                 self.status = format!("Settings of {name}");

@@ -38,6 +38,11 @@ impl MixState {
 fn index(x: usize, d: i32, n: usize) -> usize {
     (x as i32 + d).rem_euclid(n.max(1) as i32) as usize
 }
+fn file_name(p: &std::path::Path) -> String {
+    let name = p.file_name().unwrap_or(p.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
 impl Studio {
     /// The parameter that control `k` sets.
     pub(super) fn mix_param(&self, k: usize) -> Option<Param> {
@@ -248,7 +253,8 @@ impl Studio {
         match k {
             1 => self.mix_find()?,
             2 => {
-                m.pick = index(m.pick, d, m.candidates.len());
+                let name = |i: usize| file_name(&m.candidates[i]);
+                m.pick = choices::pick(m.pick, d, m.candidates.len(), name)?;
                 self.status = m
                     .candidates
                     .get(m.pick)
@@ -293,13 +299,14 @@ impl Studio {
                 }
             }
             6 => {
-                m.param = index(
-                    param,
-                    d,
-                    l.plugin.as_ref().context("Attach a plugin")?.params().len(),
-                )
+                let all = l.plugin.as_ref().context("Attach a plugin")?.params();
+                let row = |i: usize| choices::Row::new(&all[i].name).id(i as u64);
+                m.param = choices::pick(param, d, all.len(), row)?;
             }
-            8 => m.device = index(dev, d, l.chain.len()),
+            8 => {
+                let name = |i: usize| format!("{} {:?}", i + 1, l.chain[i].fx);
+                m.device = choices::pick(dev, d, l.chain.len(), name)?;
+            }
             15 if d > 0 => self.plugin_window_now()?,
             15 => {
                 self.status = l

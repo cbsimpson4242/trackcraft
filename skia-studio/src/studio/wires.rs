@@ -245,12 +245,15 @@ fn on(x: bool) -> &'static str {
         "Off"
     }
 }
-fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
-    let n = all.len() as i32;
-    match all.iter().position(|x| *x == now) {
-        Some(at) => all[(at as i32 + d.signum()).rem_euclid(n) as usize],
-        None => all[0],
-    }
+/// The next of some values, or the first after one that is not among them.
+fn turn<T: Clone + PartialEq, R: Into<choices::Row>>(
+    all: &[T],
+    now: &T,
+    d: i32,
+    row: impl Fn(&T) -> R,
+) -> Result<T> {
+    let d = if all.contains(now) { d.signum() } else { 0 };
+    choices::turn(all, now, d, row)
 }
 fn frames(n: i64, rate: u32) -> String {
     let ms = n as f64 * 1000. / rate.max(1) as f64;
@@ -512,17 +515,31 @@ impl Studio {
         all
     }
     /// The next port, among those of the device and none at all.
-    fn jack_step(&self, input: bool, now: Option<Jack>, d: i32) -> Option<Jack> {
+    fn jack_step(&self, input: bool, now: Option<Jack>, d: i32) -> Result<Option<Jack>> {
         let mut all = vec![None];
         all.extend(self.port_choice(input).into_iter().map(Some));
         if now.is_some() && !all.contains(&now) {
             all.push(now);
         }
-        turn(&all, now, d)
+        self.jack_turned(input, &all, now, d)
     }
-    fn jack_turn(&self, input: bool, now: Jack, d: i32) -> Jack {
-        let step = |j| self.jack_step(input, j, d);
-        step(Some(now)).or_else(|| step(None)).unwrap_or(now)
+    /// The next of these, or one that is taken from their list.
+    pub(super) fn jack_turned(
+        &self,
+        input: bool,
+        all: &[Option<Jack>],
+        now: Option<Jack>,
+        d: i32,
+    ) -> Result<Option<Jack>> {
+        let name = |j: &Option<Jack>| j.map_or("None".into(), |j| self.jack_name(input, j));
+        turn(all, &now, d, name)
+    }
+    fn jack_turn(&self, input: bool, now: Jack, d: i32) -> Result<Jack> {
+        let mut all: Vec<_> = self.port_choice(input).into_iter().map(Some).collect();
+        if !all.contains(&Some(now)) {
+            all.push(Some(now));
+        }
+        Ok(self.jack_turned(input, &all, Some(now), d)?.unwrap_or(now))
     }
 
     // --------------------------------------------- hardware devices of a sound
@@ -541,18 +558,18 @@ impl Studio {
         m: &audio::sound::Module,
         n: usize,
         d: i32,
-    ) -> Option<f32> {
+    ) -> Option<Result<f32>> {
         let spec = m.kind.specs().get(n)?;
         if spec.unit != Unit::Jack {
             return None;
         }
         if Self::is_output(m, n) {
-            return Some(Jack::code(self.output_step(m, n, d)));
+            return Some(self.output_step(m, n, d).map(Jack::code));
         }
         let input = spec.name == "Return";
         self.ask_channels(input);
         let now = Jack::of_code(m.params[n]);
-        Some(Jack::code(self.jack_step(input, now, d)))
+        Some(self.jack_step(input, now, d).map(Jack::code))
     }
     pub(super) fn wires_note(&mut self, note: Option<String>) {
         self.wires.note = note;
@@ -564,7 +581,7 @@ impl Studio {
         }
     }
     /// The next MIDI port for the notes of a hardware instrument.
-    pub(super) fn note_port(&self, now: Option<&str>, d: i32) -> Option<String> {
+    pub(super) fn note_port(&self, now: Option<&str>, d: i32) -> Result<Option<String>> {
         let ports = self.control.ports.all().into_iter().map(|p| Some(p.0));
         let mut all: Vec<Option<String>> = vec![None];
         all.extend(ports);
@@ -572,8 +589,8 @@ impl Studio {
         if !all.contains(&now) {
             all.push(now.clone());
         }
-        let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
-        all.swap_remove((at + d.signum()).rem_euclid(all.len() as i32) as usize)
+        let name = |p: &Option<String>| p.as_ref().map_or("None".into(), |p| self.port_name(p));
+        turn(&all, &now, d, name)
     }
 
     // --------------------------------------------------------- what is missing
@@ -1506,7 +1523,7 @@ impl Studio {
         let (group, label) = what.context("Control changed")?;
         match (group, label.as_str()) {
             ("Audio", "Page") => {
-                self.wires.face = turn(&Face::ALL, self.wires.face, d);
+                self.wires.face = turn(&Face::ALL, &self.wires.face, d, |f| f.name())?;
                 self.wires.leaf = 0;
                 return Ok(());
             }
@@ -1535,15 +1552,17 @@ impl Studio {
                     _ => self.ports(self.wires.input).len(),
                 };
                 let (leaf, pages) = self.leaf(count);
-                self.wires.leaf = (leaf as i32 + d).rem_euclid(pages as i32) as usize;
+                self.wires.leaf = choices::pick(leaf, d, pages, choices::leaf)?;
                 return Ok(());
             }
-            (_, "Missing outputs") => self.section_set(|s| {
-                s.lost = match s.lost {
-                    Lost::Master => Lost::Silence,
-                    Lost::Silence => Lost::Master,
-                }
-            }),
+            (_, "Missing outputs") => {
+                let silent = self.section().lost == Lost::Silence;
+                let lost = match choices::either(silent, ["Master", "Silent"])? {
+                    true => Lost::Silence,
+                    false => Lost::Master,
+                };
+                self.section_set(|s| s.lost = lost);
+            }
             _ => match self.wires.face {
                 Face::Device => return self.device_tool(&label, d),
                 Face::Set => return self.set_tool(group, &label, d),
@@ -1667,7 +1686,7 @@ impl Studio {
         match label {
             "Sound system" => {
                 self.idle()?;
-                let next = turn(&Kind::ALL, self.panel.io.system, d);
+                let next = turn(&Kind::ALL, &self.panel.io.system, d, |k| k.name())?;
                 if next == Kind::Joint {
                     self.set_ready()?;
                 }
@@ -1695,7 +1714,7 @@ impl Studio {
             "Sample rate" => {
                 ensure!(direct, server);
                 self.idle()?;
-                self.rate_step(d);
+                self.rate_step(d)?;
                 let (said, rate) = (std::mem::take(&mut self.status), self.panel.output_rate);
                 self.device_changed();
                 (self.status, self.panel.output_rate) = (said, rate);
@@ -1707,7 +1726,7 @@ impl Studio {
                     0 => 512,
                     n => n,
                 };
-                self.panel.io.buffer = turn(&BUFFERS, now, d);
+                self.panel.io.buffer = turn(&BUFFERS, &now, d, |n| n.to_string())?;
                 self.device_changed();
                 self.status = format!(
                     "{} samples   •   Small reacts faster, large is safer",
@@ -1719,7 +1738,11 @@ impl Studio {
                 let input = label == "Inputs open";
                 let io = &mut self.panel.io;
                 let slot = if input { &mut io.ins } else { &mut io.outs };
-                *slot = turn(&CHANNELS, *slot, d);
+                let name = |n: &u16| match n {
+                    0 => "All of them".to_string(),
+                    n => n.to_string(),
+                };
+                *slot = turn(&CHANNELS, slot, d, name)?;
                 let n = *slot;
                 self.device_changed();
                 self.status = match n {
@@ -1765,7 +1788,7 @@ impl Studio {
                     if !all.contains(&Some(jack)) {
                         all.push(Some(jack));
                     }
-                    let (next, why) = self.step_free(&all, Some(jack), d, (Who::Monitor, false));
+                    let (next, why) = self.step_free(&all, Some(jack), d, (Who::Monitor, false))?;
                     jack = next.unwrap_or(jack);
                     self.wires_note(why);
                 }
@@ -1785,7 +1808,7 @@ impl Studio {
         }
         match label {
             "Dim by" => self.section_set(|s| s.dim = (s.dim.round() + d as f32).clamp(-60., 0.)),
-            _ => self.cue_step(d),
+            _ => self.cue_step(d)?,
         }
         Ok(())
     }
@@ -1793,7 +1816,7 @@ impl Studio {
     pub(super) fn cue_jack(&self) -> Option<Jack> {
         self.section().cue
     }
-    pub(super) fn cue_step(&mut self, d: i32) {
+    pub(super) fn cue_step(&mut self, d: i32) -> Result<()> {
         self.ask_channels(false);
         let mut all = vec![None];
         all.extend(self.port_choice(false).into_iter().map(Some));
@@ -1801,9 +1824,10 @@ impl Studio {
         if now.is_some() && !all.contains(&now) {
             all.push(now);
         }
-        let (cue, why) = self.step_free(&all, now, d, (Who::Monitor, false));
+        let (cue, why) = self.step_free(&all, now, d, (Who::Monitor, false))?;
         self.wires_note(why);
         self.section_set(|s| s.cue = cue);
+        Ok(())
     }
     /// Take over what an older version kept elsewhere, unless there is a choice.
     pub(super) fn cue_adopt(&mut self, old: Option<Jack>) {
@@ -1837,7 +1861,7 @@ impl Studio {
         }
         match label {
             "Side" => {
-                self.wires.input ^= true;
+                self.wires.input = choices::either(input, ["Outputs", "Inputs"])?;
                 (self.wires.at, self.wires.leaf) = (0, 0);
                 self.ask_channels(!input);
             }
@@ -1878,6 +1902,7 @@ impl Studio {
             _ => {
                 let p = ports.get(at).context("This device has no such ports")?;
                 let jack = p.jack;
+                choices::either(jack.width() == 1, ["Stereo", "Mono"])?;
                 let done = self.port_edit(input, (jack, count), |side, jack, count| {
                     if jack.width() == 1 {
                         return side.join(jack, count);
@@ -1922,7 +1947,7 @@ impl Studio {
         match label {
             "Plays on" => {
                 self.ask_channels(false);
-                self.wires.test.0 = self.jack_turn(false, self.wires.test.0, d);
+                self.wires.test.0 = self.jack_turn(false, self.wires.test.0, d)?;
                 self.status = format!(
                     "Plays on   •   {}",
                     self.jack_name(false, self.wires.test.0)
@@ -1936,7 +1961,7 @@ impl Studio {
                 if !all.contains(&now) {
                     all.push(now);
                 }
-                self.wires.test.1 = turn(&all, now, d);
+                self.wires.test.1 = turn(&all, &now, d, |j| self.jack_name(true, *j))?;
                 let name = self.jack_name(true, self.wires.test.1);
                 self.status = format!("Comes back on   •   {name}");
             }
@@ -1958,10 +1983,14 @@ impl Studio {
                 self.status = format!("Recording offset   •   {}", self.recorder().offset);
             }
             "Device" => {
-                let count = self.hard().len() as i32;
-                ensure!(count > 0, "No track or bus has a hardware device");
-                let at = self.chosen_spot().0 as i32;
-                self.wires.spot = (at + d).rem_euclid(count) as usize;
+                let all = self.hard();
+                ensure!(!all.is_empty(), "No track or bus has a hardware device");
+                let row = |i: usize| {
+                    let name = bay::name(&self.now.session, all[i].owner).unwrap_or_default();
+                    choices::Row::new(format!("{} • {name}", i + 1))
+                };
+                let at = self.chosen_spot().0;
+                self.wires.spot = choices::pick(at, d, all.len(), row)?;
             }
             "Its delay" => {
                 let (_, spot) = self.chosen_spot();

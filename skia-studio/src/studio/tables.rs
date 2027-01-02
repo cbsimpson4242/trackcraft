@@ -46,6 +46,14 @@ pub enum Face {
 }
 impl Face {
     const ALL: [Self; 4] = [Self::Wave, Self::Level, Self::Phase, Self::Tables];
+    fn name(self) -> &'static str {
+        match self {
+            Self::Wave => "Wave",
+            Self::Level => "Levels of the harmonics",
+            Self::Phase => "Phases of the harmonics",
+            Self::Tables => "List of tables",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -641,11 +649,11 @@ impl Studio {
                 return Ok(());
             }
             Key::Face(d) => {
-                let at = Face::ALL.iter().position(|f| *f == b.face).unwrap_or(0);
-                b.face = Face::ALL[cycle(at, d, Face::ALL.len())];
+                b.face = choices::turn(&Face::ALL, &b.face, d, |f| f.name())?;
             }
             Key::Category(d) => {
-                b.sort = cycle(b.sort, d, Bench::sorts().len());
+                let all = Bench::sorts();
+                b.sort = choices::pick(b.sort, d, all.len(), |i| all[i])?;
                 (b.pick, b.face) = (0, Face::Tables);
                 b.top.set(0);
             }
@@ -691,7 +699,8 @@ impl Studio {
                 let clips = self.waves_clips();
                 ensure!(!clips.is_empty(), "This project has no audio yet");
                 let e = &mut self.midi.inst.waves;
-                e.clip = cycle(e.clip % clips.len(), d, clips.len());
+                let row = |i: usize| choices::Row::new(&clips[i].2).id(i as u64);
+                e.clip = choices::pick(e.clip % clips.len(), d, clips.len(), row)?;
                 self.status = format!("{} is cut", clips[e.clip].2);
                 return Ok(());
             }
