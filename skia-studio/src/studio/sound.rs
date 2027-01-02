@@ -496,7 +496,7 @@ impl Studio {
         if self.sound.page % PAGES.len() == DEVICE && self.receiver_tool(i) {
             return self.receiver_turn(i, d);
         }
-        if self.sound.page % PAGES.len() == 0 && i == 11 {
+        if self.sound.page.is_multiple_of(PAGES.len()) && i == 11 {
             return self.sound_modulate(d);
         }
         if self.sound.page % PAGES.len() == LIBRARY && i >= 4 {

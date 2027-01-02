@@ -804,6 +804,7 @@ pub enum Shape {
     Square,
 }
 impl Shape {
+    #[cfg(test)]
     pub const ALL: [Shape; 4] = [Shape::Sine, Shape::Triangle, Shape::Saw, Shape::Square];
     fn at(self, phase: f64) -> f32 {
         let p = phase.rem_euclid(1.) as f32;
@@ -914,11 +915,6 @@ impl Source {
         Source::Macro3,
         Source::Macro4,
     ];
-    pub fn name(self) -> &'static str {
-        [
-            "LFO 1", "LFO 2", "Follower", "Random", "Macro 1", "Macro 2", "Macro 3", "Macro 4",
-        ][self as usize]
-    }
 }
 
 /// Adds `depth * source` to a parameter's position within its range.

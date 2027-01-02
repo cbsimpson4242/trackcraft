@@ -281,7 +281,7 @@ fn renamed(p: &Param, way: Way, ids: &[Option<u16>; 4]) -> Param {
             _ => p.clone(),
         }
     }
-    p.through(&|p: &Param| Some(new(p, way, ids))).unwrap_or_else(|| p.clone())
+    p.through(|p: &Param| Some(new(p, way, ids))).unwrap_or_else(|| p.clone())
 }
 fn book(b: &mut control::Book, turn: &dyn Fn(&Param) -> Param) {
     let slots = b.0.iter_mut().flat_map(|p| p.slots.iter_mut().flatten());

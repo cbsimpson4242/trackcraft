@@ -595,7 +595,7 @@ impl Plan {
     }
     /// What a target glides to, in the order of the routes: the place of what
     /// each adds, or that of its amount and the follower that it goes with.
-    fn eased_of(&self, target: usize) -> Arc<[(usize, Option<usize>)]> {
+    fn eased_of(&self, target: usize) -> Glides {
         let first = self.eases();
         let all = self.targets[target].eased.iter();
         let place = |w: &u16| self.eased.iter().position(|x| x == w).unwrap_or(0);
@@ -936,6 +936,8 @@ struct Round {
     /// How far apart the ends are.
     turn: f32,
 }
+/// Lines that a setting glides to, as `Plan::eased_of` gives them.
+type Glides = Arc<[(usize, Option<usize>)]>;
 /// What a line adds to its knob or curve.
 #[derive(Clone)]
 pub struct Sway {
@@ -948,7 +950,7 @@ pub struct Sway {
     fine: Option<Arc<[(usize, bool)]>>,
     around: Option<Round>,
     /// What a setting glides to, see `Plan::eased_of`.
-    eased: Option<Arc<[(usize, Option<usize>)]>>,
+    eased: Option<Glides>,
     /// For whoever plays a near follower: which one it is, and the first of its
     /// settings with their number.
     near_of: Option<(usize, usize, usize)>,
