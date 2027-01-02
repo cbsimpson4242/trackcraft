@@ -266,8 +266,9 @@ impl Studio {
     pub(super) fn touch_drop(&mut self, speed: (f32, f32)) {
         let now = self.touch.now;
         let density = self.touch.gestures.density;
+        let goes = self.runs_on();
         let v = &mut self.touch.view;
-        if v.view != View::None {
+        if v.view != View::None && goes {
             v.fling = Fling::new(speed, FLICK, density, now);
         }
     }

@@ -1604,7 +1604,7 @@ impl Studio {
     pub(super) fn roll_tick(&mut self) {
         self.roll_sync();
         if self.play.is_some() {
-            self.midi.roll.chase(self.prefs.set.follow);
+            self.midi.roll.chase(self.follows());
         }
         if self.midi.roll.seek > 0 {
             self.midi.roll.seek -= 1;

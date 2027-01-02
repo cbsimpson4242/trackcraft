@@ -555,6 +555,15 @@ impl Studio {
     }
     /// Follow the focus, and tell when a hint is due.
     pub(super) fn help_tick(&mut self) {
+        // One that stays on its topic gets out of the way of the focus, too.
+        let keyed = self.desk.help.keyed;
+        let apart = |p: &Panel| keyed && !p.pinned && !p.focus;
+        if self.desk.help.panel.as_ref().is_some_and(apart) && self.drag.is_none() {
+            let side = self.help_side(self.desk.help.panel.as_ref().is_some_and(|p| p.right));
+            if let Some(p) = &mut self.desk.help.panel {
+                p.right = side;
+            }
+        }
         if self.desk.help.panel.as_ref().is_some_and(|p| p.pinned) && self.drag.is_none() {
             let place = self.windows_pointed(|a| a.help_place());
             let right = self.desk.help.panel.as_ref().is_some_and(|p| p.right);
