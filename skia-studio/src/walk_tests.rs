@@ -634,7 +634,7 @@ fn a_first_crowd(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     press(&["ctrl+d"]);
     // The message may be gone at once where the card was not fed in time.
     app.until("STEPS 1");
-    took("a second clip");
+    took("a copy of the track");
     press(&["space"]);
     app.until("STATUS Paused");
     press(&["ctrl+2", "Right", "Up"]);
@@ -650,10 +650,12 @@ fn a_first_crowd(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
     let clips = |s: &Session| s.tracks.iter().map(|t| t.lane.clips.len()).collect::<Vec<_>>();
     let levels = |s: &Session| s.tracks.iter().map(|t| t.lane.volume).collect::<Vec<_>>();
     let (mut more, mut louder) = (clips(&old), levels(&old));
-    more[2] += 1;
+    // The copy lies below the third track, and the next one down was mixed.
+    more.insert(3, more[2]);
+    louder.insert(3, louder[2]);
     assert_eq!(clips(&new), more);
-    assert!(new.tracks[3].lane.volume > louder[3]);
-    louder[3] = new.tracks[3].lane.volume;
+    assert!(new.tracks[4].lane.volume > louder[4]);
+    louder[4] = new.tracks[4].lane.volume;
     assert_eq!(levels(&new), louder);
 }
 /// A thousand tracks of some length that feed two hundred buses.
