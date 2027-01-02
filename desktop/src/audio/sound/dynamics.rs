@@ -262,6 +262,8 @@ struct Ride {
     now: f32,
     slow: f32,
     stage: f32,
+    /// Frames until the first stage of the second character looks again.
+    wait: u8,
 }
 /// Rates of one tick, from times in milliseconds.
 #[derive(Clone, Copy, Default)]
@@ -272,6 +274,9 @@ struct Rates {
     /// Slower companions for the characters that have two speeds.
     late: [f32; 2],
     memory: f32,
+    /// The attack of a stage that looks at every `fold`th frame.
+    first: f32,
+    fold: u8,
 }
 impl Rates {
     fn new(rate: Rate, kind: usize, attack: f32, release: f32) -> Self {
@@ -284,6 +289,8 @@ impl Rates {
             release: pole(release * two),
             late: [pole(attack * 10.), pole(release * 4.)],
             memory: pole(1500.),
+            first: (self::pole(rate.base(), attack) * 2.).min(1.),
+            fold: rate.fold() as u8,
         }
     }
 }
@@ -296,8 +303,14 @@ impl Ride {
         match r.kind {
             // Lets the first moments of a hit through, then closes fully.
             1 => {
+                // It lets go at once, so how far it gets hangs on how often it
+                // looks. That is as often as at the rate of files.
                 let attack = (r.attack * 2.).min(1.);
-                Self::follow(&mut self.stage, target, attack, 1.);
+                if self.wait == 0 {
+                    Self::follow(&mut self.stage, target, r.first, 1.);
+                    self.wait = r.fold;
+                }
+                self.wait -= 1;
                 Self::follow(&mut self.now, self.stage, attack, r.release);
             }
             // A cell that has been lit for longer takes longer to darken.

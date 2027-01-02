@@ -188,7 +188,7 @@ impl Hit {
                         true => 0.,
                         false => self.fall[0].next() * lerp(0.08, 0.7, k[2]),
                     };
-                    let (l, r) = (self.noise.white(), self.noise.white());
+                    let (l, r) = (self.noise.white(), self.noise.white_too());
                     let level = spike + room;
                     *y = [l * level, lerp(l, r, k[5]) * level];
                 }
@@ -301,7 +301,7 @@ impl Hit {
                 // Both draw from the noise in turn, so that blocks do not matter.
                 for (tick, y) in out.iter_mut().zip(side.iter_mut()) {
                     *y = [self.noise.white() * self.fall[0].next(); 2];
-                    *tick = [self.noise.white() * self.fall[1].next() * k[2] * 0.12; 2];
+                    *tick = [self.noise.white_too() * self.fall[1].next() * k[2] * 0.12; 2];
                 }
                 self.filter[1].run(side);
                 for (i, (y, air)) in out.iter_mut().zip(side).enumerate() {
@@ -335,8 +335,8 @@ impl Hit {
                 let even = (13.8f32 / ring).sqrt() * 0.29;
                 for y in out.iter_mut() {
                     // `even` goes by how many frames they ring.
-                    let (drawn, other) = (self.noise.draw(), self.noise.white());
-                    let hiss = drawn * self.noise.level();
+                    let (drawn, other) = (self.noise.draw(), self.noise.white_too());
+                    let hiss = self.noise.hiss(drawn);
                     let hit = self.fall[0].next() + self.fall[1].next() * k[4] * 1.2;
                     let x = drawn * hit;
                     let mut sides = [0f32; 2];
@@ -389,7 +389,7 @@ impl Hit {
                         self.go(2, parts[0].0 * (1. + beat));
                         sides = sides.map(|x| x + z);
                     }
-                    let (a, b) = (self.noise.white(), self.noise.white());
+                    let (a, b) = (self.noise.white(), self.noise.white_too());
                     let hiss = [a, lerp(a, b, k[3])];
                     let tick = self.fall[2].next();
                     let (wash, tick) = match hat {

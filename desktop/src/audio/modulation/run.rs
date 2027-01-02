@@ -25,6 +25,7 @@ use super::{
 use crate::{
     audio::{
         automation::{self, Line, Owner, Param, Visit, TICK},
+        even,
         instruments::Lane,
         modular::dsp::Table,
         notes::Touch,
@@ -864,6 +865,10 @@ pub struct Tide {
     /// if they ask about anything earlier.
     since: AtomicI64,
     early: Box<[AtomicU32]>,
+    /// So many ticks are as long as one at the rate of files.
+    fold: i64,
+    /// Places that go by every tick, as a device glides to what is there.
+    glides: Box<[bool]>,
     pub(super) waves: Waves,
     /// What near followers heard, frame by frame.
     near: Waves,
@@ -884,6 +889,14 @@ impl Tide {
             since: AtomicI64::new(0),
             early: (0..plan.targets.len() + plan.rounds().count())
                 .map(|_| AtomicU32::new(0))
+                .collect(),
+            fold: plan.rate.fold() as i64,
+            // The sheet of an older sound reads its macros so.
+            glides: (0..width)
+                .map(|slot| {
+                    let to = plan.targets.get(slot).map(|t| t.param.inmost());
+                    slot >= plan.eases() || matches!(to, Some(Param::Macro(_)))
+                })
                 .collect(),
             waves: Waves::new(plan.lanes, frames),
             near: Waves::new(plan.near.len(), frames),
@@ -916,11 +929,26 @@ impl Tide {
             bend: get(bend),
         }
     }
+    /// What it goes from and to in a tick. Only the ticks count that there are at
+    /// the rate of files as well, and the others lie on the line between them: a
+    /// jump that took less time would be a harder and brighter one.
+    ///
+    /// What a device glides to takes its time anyway, and is to be just what was
+    /// worked out on each tick.
+    fn around(&self, slot: usize, tick: i64) -> (f32, f32) {
+        if self.glides[slot] {
+            let get = |tick: i64| self.get(self.near(tick), slot);
+            return (get(tick - 1), get(tick));
+        }
+        let get = |tick: i64| self.get(self.near(tick * self.fold), slot);
+        let (at, n) = (tick.div_euclid(self.fold), tick.rem_euclid(self.fold) as usize);
+        let (a, b) = (get(at - 1), get(at));
+        let all = self.fold as usize;
+        (even::between(a, b, n, all), even::between(a, b, n + 1, all))
+    }
     /// The sum of modulation in a slot at a performance frame.
     pub fn at(&self, slot: usize, frame: i64) -> f32 {
-        let tick = frame.div_euclid(TICK as i64);
-        let b = self.get(self.near(tick), slot);
-        let a = self.get(self.near(tick - 1), slot);
+        let (a, b) = self.around(slot, frame.div_euclid(TICK as i64));
         let part = frame.rem_euclid(TICK as i64) + 1;
         if a == b || part == TICK as i64 && slot >= self.exact {
             return b;
@@ -1052,11 +1080,8 @@ impl Sway {
     pub fn next(&mut self, frame: i64) -> f32 {
         let tick = frame.div_euclid(TICK as i64);
         if self.near.0 != tick {
-            let get = |t: i64| match self.slot {
-                Some(slot) => self.tide.get(self.tide.near(t), slot),
-                None => 0.,
-            };
-            self.near = (tick, get(tick - 1), get(tick));
+            let (a, b) = self.slot.map_or((0., 0.), |slot| self.tide.around(slot, tick));
+            self.near = (tick, a, b);
         }
         let (_, a, b) = self.near;
         let slow = a + (b - a) * (frame.rem_euclid(TICK as i64) + 1) as f32 / TICK as f32;
@@ -1993,13 +2018,15 @@ impl Engine {
         self.cells
             .work(&plan, &plan.order, now, dt, self.since + dt);
         (self.at, self.since) = (frame, 0.);
+        let tick = (frame / TICK) as i64;
+        let all = plan.rate.fold();
+        let place = (tick as usize % all, all);
         for (f, amount) in plan.fine.iter().zip(&mut self.amounts) {
             let more = plan.wires[f.wire as usize].wires.iter();
             let more = more.map(|w| self.cells.gives[*w as usize]).sum();
             let base = self.cells.bases[plan.settings.len() + f.wire as usize];
-            amount.step(base, more, first);
+            amount.step(base, more, first, place);
         }
-        let tick = (frame / TICK) as i64;
         self.write(tick, now);
         if first {
             self.write(tick - 1, now);

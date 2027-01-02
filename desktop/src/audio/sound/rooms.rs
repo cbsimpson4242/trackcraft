@@ -218,14 +218,13 @@ impl Reverb {
         }
     }
     /// As `run`, with what came back from the devices.
-    fn frame(&mut self, x: f32, [feedback, damp]: [f32; 2], back: &mut Back, i: usize) -> [f32; 2] {
+    fn frame(&mut self, x: f32, feedback: f32, damp: &even::Dull, back: &mut Back, i: usize) -> [f32; 2] {
         let mut out = [0.; 2];
         let mut round = [[0.; 8]; 2];
         for (ch, y) in out.iter_mut().enumerate() {
             for (c, round) in self.combs[ch].iter_mut().zip(&mut round[ch]) {
                 let now = c.data[c.at];
-                c.low = flush(now + (c.low - now) * damp);
-                *round = c.low * feedback;
+                *round = damp.next(&mut c.low, now) * feedback;
                 *y += now;
             }
         }
@@ -245,8 +244,9 @@ impl Reverb {
 }
 impl Trips for Reverb {
     fn send(&mut self, p: &Ramp, buf: &[f32]) {
-        let Some(late) = &mut self.late else { return };
         let (feedback, damp) = losses(p.to);
+        let damp = self.damper(damp);
+        let Some(late) = &mut self.late else { return };
         let first = late.room.takes.count;
         late.room.takes.begin(p, buf.len() / 2);
         for i in first..first + buf.len() / 2 {
@@ -261,8 +261,7 @@ impl Trips for Reverb {
                     let n = c.data.len();
                     let at = (c.at + i) as isize + sooner;
                     let y = c.data[at.rem_euclid(n as isize) as usize];
-                    *low = flush(y + (*low - y) * damp);
-                    sum += *low * feedback * cut;
+                    sum += damp.next(low, y) * feedback * cut;
                 }
                 late.room.takes.pcm[i * 2 + ch] = sum * ALLS;
             }
@@ -277,11 +276,12 @@ impl Trips for Reverb {
         };
         late.room.each(|take, p, back| {
             let (feedback, damp) = losses(p.to);
+            let damp = self.damper(damp);
             let part = take.from * 2..(take.from + take.frames) * 2;
             for (i, f) in buf[part].chunks_exact_mut(2).enumerate() {
                 let delay = p.get(3, i) * p.rate.f32() / 1000.;
                 let x = self.enter((f[0] + f[1]) * 0.5, delay);
-                let [l, r] = self.frame(x, [feedback, damp], back, i);
+                let [l, r] = self.frame(x, feedback, &damp, back, i);
                 let side = (1. - p.get(4, i)) * 0.5;
                 f[0] = l + (r - l) * side;
                 f[1] = r + (l - r) * side;

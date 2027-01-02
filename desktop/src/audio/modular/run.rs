@@ -8,7 +8,10 @@ use super::{
     engine::{Buf, Frame, Io, Proc, GATE, N},
     *,
 };
-use crate::{audio::exact::Exact, session::rate::Rate};
+use crate::{
+    audio::{even, exact::Exact},
+    session::rate::Rate,
+};
 use std::{
     array::from_fn,
     f32::consts::{FRAC_PI_2, PI, TAU},
@@ -44,6 +47,8 @@ pub(in crate::audio) struct Cell {
     svf: [Frame; 2],
     pub level: f32,
     hold: Frame,
+    /// Lines of noise for each side.
+    grain: [even::Grain; 2],
     pub gate: bool,
     attack: bool,
     /// Levels and slopes that must not drift over many seconds.
@@ -63,6 +68,7 @@ impl Cell {
         svf: [[0.; 2]; 2],
         level: 0.,
         hold: [0.; 2],
+        grain: [even::Grain::NEW; 2],
         gate: false,
         attack: false,
         d: [0.; 4],
@@ -173,17 +179,20 @@ pub(super) struct Fixed {
     pace: rough::Pace,
     /// See `filters::turns`.
     turns: filters::Turns,
+    damped: even::Damped,
 }
 impl Fixed {
     pub const FILE: Self = Self {
         pace: rough::Pace::FILE,
         turns: filters::TURNS,
+        damped: even::Damped::FILE,
     };
     /// For work at so many times a rate.
     pub fn new(rate: Rate, times: usize) -> Self {
         Self {
             pace: rough::Pace::at(rate),
             turns: filters::turns(rate, times),
+            damped: even::Damped::new(rate, times as f64),
         }
     }
 }
@@ -1096,23 +1105,22 @@ impl Work<'_> {
         };
         let most = (tape.len - 4) as f32;
         let mut at = c.n[0] as usize;
-        let damp = dsp::dull(1. - 0.95 * p[3], io.now.long());
+        let damp = self.fixed.damped.dull(1. - 0.95 * p[3]);
         let lowest = io.now.rate.step(1e-4);
         let tune = p[0] / 12. + p[1] / 1200.;
         let len = tape.len;
         let line = tape.line(io.slot, (at + io.b - io.a - 1).min(len - 1));
         for i in io.a..io.b {
             let pitch = io.x[1][0][i] + tune;
-            if c.moved([pitch, damp, 0.]) {
+            if c.moved([pitch, p[3], 0.]) {
                 let f = (MIDDLE_C * exp2(pitch) / io.rate).clamp(lowest, 0.45);
-                c.k[0] = dsp::comb_delay(f, damp).clamp(2., most);
+                c.k[0] = (1. / f - damp.late(f)).clamp(2., most);
             }
             let back = (p[2] + io.x[2][0][i]).clamp(-0.9995, 0.9995);
             for ch in 0..io.chans {
                 let x = io.x[0][ch][i];
                 let y = recall(line, at, c.k[0], ch);
-                c.hold[ch] = flush(c.hold[ch] + (y - c.hold[ch]) * damp);
-                let wet = (x + back * c.hold[ch]).clamp(-64., 64.);
+                let wet = (x + back * damp.next(&mut c.hold[ch], y)).clamp(-64., 64.);
                 line[at][ch] = flush(wet);
                 out[ch][i] = x + (wet - x) * p[4];
             }
@@ -1494,7 +1502,10 @@ impl Work<'_> {
             }
             Kind::Colour => {
                 // At a higher rate the same colour takes other gains.
-                let times = io.now.long() as f32;
+                let fold = io.now.rate.fold();
+                // Above that of files it is made at that rate and drawn through,
+                // as it would be another one in the treble.
+                let times = io.now.long() as f32 / fold as f32;
                 let gain = p[1]
                     * match p[0] as u8 {
                         0 => times.sqrt(),
@@ -1507,8 +1518,9 @@ impl Work<'_> {
                 for ch in 0..io.chans {
                     let seed = seed << 1 | ch as u64;
                     let s = &mut c.s[ch];
-                    for i in r.clone() {
-                        let w = random(seed, io.now.tick(i));
+                    let loud = gain * (fold as f32).sqrt();
+                    let mut next = |at: u64| {
+                        let w = random(seed, at);
                         // Paul Kellet's sum of one-poles: 3 dB an octave.
                         let mut pink = || {
                             s[0] = 0.99886 * s[0] + w * 0.0555179;
@@ -1521,7 +1533,7 @@ impl Work<'_> {
                             s[6] = w * 0.115926;
                             y
                         };
-                        let y = match p[0] as u8 {
+                        match p[0] as u8 {
                             0 => w,
                             1 => pink(),
                             2 => {
@@ -1539,8 +1551,12 @@ impl Work<'_> {
                                 s[8] = w;
                                 d
                             }
-                        };
-                        out[ch][i] = y * gain * x[0][ch][i];
+                        }
+                    };
+                    for i in r.clone() {
+                        let at = io.now.tick(i) / fold as u64;
+                        let y = c.grain[ch].next_of(fold, |k| next(at.wrapping_add(k)));
+                        out[ch][i] = y * loud * x[0][ch][i];
                     }
                 }
             }
@@ -2064,7 +2080,7 @@ impl Work<'_> {
                 } else {
                     p[1] as f64
                 };
-                let damp = dsp::dull(1. - p[4] * 0.95, long);
+                let damp = self.fixed.damped.dull(1. - p[4] * 0.95);
                 let bounce = p[5] > 0.;
                 for i in r {
                     let bend = if io.on & 2 != 0 {
@@ -2086,13 +2102,12 @@ impl Work<'_> {
                     let part = (c.d[0] - whole as f64) as f32;
                     let get = |k: usize| line[(at + len - k) & (len - 1)];
                     let (a, b) = (get(whole), get(whole + 1));
-                    let mut wet = [0.; 2];
+                    let (mut wet, mut back) = ([0.; 2], [0.; 2]);
                     for ch in 0..2 {
                         wet[ch] = a[ch] + (b[ch] - a[ch]) * part;
-                        c.hold[ch] = flush(c.hold[ch] + (wet[ch] - c.hold[ch]) * damp);
+                        back[ch] = damp.next(&mut c.hold[ch], wet[ch]) * p[3];
                     }
                     let dry = [x[0][0][i], x[0][1][i]];
-                    let back = c.hold.map(|y| y * p[3]);
                     line[at] = if bounce {
                         [(dry[0] + dry[1]) * 0.5 + back[1], back[0]]
                     } else {
@@ -2532,14 +2547,15 @@ impl Work<'_> {
                 }
             }
             Kind::Noise => {
-                let dark = dsp::dull(1. - p[1] * 0.98, long);
+                let dark = self.fixed.damped.dull(1. - p[1] * 0.98);
                 let loud = long.sqrt() as f32;
                 for ch in 0..2 {
                     let seed = self.seed << 8 | (io.slot as u64) << 1 | ch as u64;
+                    let mut drawn = [0.; N];
+                    io.now.noise(r.start, &mut drawn[r.clone()], seed);
                     for i in r.clone() {
-                        let y = random(seed, io.now.tick(i)) * loud;
-                        c.hold[ch] = flush(c.hold[ch] + (y - c.hold[ch]) * dark);
-                        out[ch][i] = c.hold[ch] * p[0] * x[0][ch][i];
+                        let y = dark.next(&mut c.hold[ch], drawn[i] * loud);
+                        out[ch][i] = y * p[0] * x[0][ch][i];
                     }
                 }
             }
@@ -2694,7 +2710,7 @@ impl Work<'_> {
                 };
                 let n = e.data.len();
                 let most = n - 2;
-                let damp = dsp::dull(1. - p[4] * 0.9, long);
+                let damp = self.fixed.damped.dull(1. - p[4] * 0.9);
                 let glide = 0.001 / long as f32;
                 for i in r {
                     let bend = if io.on & 2 != 0 {
@@ -2716,9 +2732,9 @@ impl Work<'_> {
                     for ch in 0..io.chans {
                         let x = x[0][ch][i];
                         let wet = a[ch] + (b[ch] - a[ch]) * part;
-                        c.hold[ch] = flush(c.hold[ch] + (wet - c.hold[ch]) * damp);
+                        let back = damp.next(&mut c.hold[ch], wet);
                         // Bounded, as a patched loop may have any gain.
-                        let y = (x + c.hold[ch] * p[3]).clamp(-4., 4.);
+                        let y = (x + back * p[3]).clamp(-4., 4.);
                         e.data[e.at][ch] = if y.abs() < 1e-30 { 0. } else { y };
                         out[ch][i] = x + (wet - x) * p[5];
                     }
@@ -2730,15 +2746,14 @@ impl Work<'_> {
                     return;
                 };
                 let feedback = 0.7 + 0.28 * p[0];
-                let damp = dsp::dull(1. - p[1] * 0.8, long);
+                let damp = self.fixed.damped.dull(1. - p[1] * 0.8);
                 for i in r {
                     let mut wet = [0.; 2];
                     let mut sum = 0.;
                     let mut taps = [0.; 8];
                     for (k, tap) in taps.iter_mut().enumerate() {
                         let y = h.lines[k][h.at[k]];
-                        h.low[k] = flush(h.low[k] + (y - h.low[k]) * damp);
-                        *tap = h.low[k];
+                        *tap = damp.next(&mut h.low[k], y);
                         sum += *tap;
                         wet[k % 2] += y * 0.5;
                     }
