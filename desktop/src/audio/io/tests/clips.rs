@@ -337,3 +337,41 @@ fn a_loop_of_the_arranger_across_a_loop_of_a_clip() -> Result<()> {
     assert!(up <= 6_000, "{up}");
     Ok(())
 }
+
+/// A note that is down at every one of these edits is held by the gear until it
+/// ends, whatever comes and goes among the devices behind it.
+#[test]
+fn a_note_is_held_over_every_edit() -> Result<()> {
+    let mut q = session::Sequence::new(120, 4);
+    q.notes = vec![note(0, 4 * 480, 48, 100)];
+    let end = 4 * FULL as usize;
+    let mut s = song(vec![session::sequence_track("Gear".into(), q, session::Voice::Sine, 0, &[])?]);
+    s.bpm = 120.into();
+    // Gear is sent everything as far ahead as the latest track needs it, which
+    // no edit here changes.
+    let mut late = s.tracks[0].clone();
+    late.lane.name = "Late".into();
+    late.lane.sound = chain(vec![knob(), made(Kind::TruePeak, 1, &[]), made(Kind::Saturator, 2, &[])]);
+    s.tracks.push(late);
+    s.tracks[0].lane.sound = chain(vec![synth(), made(Kind::Gain, 8, &[])]);
+    let with = |kind: Option<Kind>| {
+        let mut s = s.clone();
+        s.tracks[0].lane.sound.modules.extend(kind.map(|k| made(k, 9, &[])));
+        s
+    };
+    let d = taped(8, 2, 256);
+    let rig = d.rig();
+    let p = Playback::on(&rig, &s, 0, false, None, Default::default())?;
+    // One that is late, one that is not, and another late one.
+    for kind in [Kind::TruePeak, Kind::Reverb, Kind::Saturator] {
+        for kind in [Some(kind), None] {
+            d.run(8_000);
+            assert!(p.replace_graph(&with(kind), false)?);
+        }
+    }
+    d.run(end);
+    let gate = pulses(&wire(&d, 5)[zero(&p)..]);
+    let up: usize = gate.iter().map(|p| p.1).sum();
+    assert!(up.abs_diff(end) < 1_000 && gate.iter().all(|p| p.0 + p.1 <= end + 96), "{gate:?}");
+    Ok(())
+}

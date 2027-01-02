@@ -374,30 +374,43 @@ impl Scene<'_> {
                 }
                 continue;
             }
-            let mut dry = [0f32; MOST * 2];
-            let dry = &mut dry[..buf.len()];
-            dry.copy_from_slice(buf);
-            if p.kind == Kind::Receiver {
-                self.receive(p, buf, dry);
-                continue;
-            }
-            if matches!(p.dsp, Dsp::Plugin) {
-                self.host(p.id, buf, &mut p.over)?;
-                for i in 0..self.desk.moments.len() {
-                    let m = self.desk.moments[i];
-                    self.tick(p, &m);
-                    let part = m.from * 2..(m.from + m.frames) * 2;
-                    p.blend(&mut buf[part.clone()], &mut dry[part], Self::phase(&m));
+            match p.seam.take() {
+                None => self.house(p, buf, depth)?,
+                Some(seam) => {
+                    let mut plain = [0f32; MOST * 2];
+                    let plain = &mut plain[..buf.len()];
+                    seam.before(buf, plain);
+                    self.house(p, buf, depth)?;
+                    p.seam = seam.behind(buf, plain);
                 }
-                continue;
-            }
-            match &p.dsp {
-                Dsp::Nest(_) => self.nest(p, buf, dry, depth)?,
-                Dsp::Split(..) => self.split(p, buf, dry, depth)?,
-                _ => self.slots(p, buf, dry, depth)?,
             }
         }
         Ok(())
+    }
+    /// One that is a plug-in, or has any inside of it.
+    fn house(&mut self, p: &mut Proc, buf: &mut [f32], depth: usize) -> Result<()> {
+        let mut dry = [0f32; MOST * 2];
+        let dry = &mut dry[..buf.len()];
+        dry.copy_from_slice(buf);
+        if p.kind == Kind::Receiver {
+            self.receive(p, buf, dry);
+            return Ok(());
+        }
+        if matches!(p.dsp, Dsp::Plugin) {
+            self.host(p.id, buf, &mut p.over)?;
+            for i in 0..self.desk.moments.len() {
+                let m = self.desk.moments[i];
+                self.tick(p, &m);
+                let part = m.from * 2..(m.from + m.frames) * 2;
+                p.blend(&mut buf[part.clone()], &mut dry[part], Self::phase(&m));
+            }
+            return Ok(());
+        }
+        match &p.dsp {
+            Dsp::Nest(_) => self.nest(p, buf, dry, depth),
+            Dsp::Split(..) => self.split(p, buf, dry, depth),
+            _ => self.slots(p, buf, dry, depth),
+        }
     }
     /// As the split of `Proc::run`, with whole blocks for its chains.
     fn split(
@@ -605,6 +618,29 @@ impl Rack {
         let desk = self.hosted.iter_mut();
         desk.flat_map(|d| d.slots.iter_mut().map(|s| &mut s.host))
     }
+    /// Whether it hears the same as the other one, just as late.
+    pub(in crate::audio) fn stands(&self, old: &Self) -> bool {
+        self.delay() == old.delay() && self.key.is_some() == old.key.is_some() && self.ears().eq(old.ears())
+    }
+    /// The notes go on without a jump, from the other one into this one.
+    pub(in crate::audio) fn straight(&mut self, old: &mut Self) {
+        self.notes.straight();
+        old.notes.straight();
+    }
+    /// Know of every key that is down, whatever became of the log. `down` tells
+    /// them for a track that had no devices.
+    pub(in crate::audio) fn recall(&mut self, old: &Self, down: &mut super::link::Down) {
+        let log = old.made.is_some().then_some(&old.notes);
+        self.notes.recall(log, down);
+    }
+    /// Whether its devices still know of the notes that are held, without being
+    /// told again. Where they begin anew, or the log does not go on, they do not.
+    pub(in crate::audio) fn recalls(&self, old: &Self) -> bool {
+        let plain = |r: &Self| r.hosted.is_none() && r.delay() == 0;
+        self.notes.full.is_none()
+            || self.as_it_was(old) && self.stands(old)
+            || old.notes.full.is_some() && plain(self) && plain(old)
+    }
     /// Go on with everything that is under way in another rack of the same
     /// devices, where nothing is heard again beforehand. False if it is another
     /// one.
@@ -626,11 +662,10 @@ impl Rack {
             return true;
         }
         if self.delay() == 0 {
-            let repeats = self.made.as_ref().is_some_and(|p| p.repeats());
-            if repeats && self.made == old.made && self.rate == old.rate && self.resume(old) {
+            if self.as_it_was(old) && self.rate == old.rate && self.resume(old) {
                 self.notes.go_on();
             } else {
-                self.keep_rounds(old);
+                self.keep_devices(old, true);
             }
             return true;
         }
@@ -647,7 +682,7 @@ impl Rack {
             self.held.adopt(&mut old.held, 0);
             std::mem::swap(&mut self.key, &mut old.key);
             self.adopt_ears(old);
-            self.keep_rounds(old);
+            self.keep_devices(old, true);
         }
         same
     }

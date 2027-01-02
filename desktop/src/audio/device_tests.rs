@@ -106,7 +106,7 @@ pub(super) fn listen(p: &Playback, speaker: &mut Speaker, most: usize) -> Vec<Fr
         heard.extend(data[..n * 2].chunks_exact(2).map(|f| [f[0], f[1]]));
         assert!(data[n * 2..].iter().all(|x| *x == 0.));
         let at = p.start + elapsed(heard.len() as u64, p.rate(), RATE);
-        let at = if p.cycle { at % p.end } else { at.min(p.end) };
+        let at = if p.cycle { at % p.end.get() } else { at.min(p.end.get()) };
         assert_eq!(p.position(), at);
         if p.done() || heard.len() >= most {
             return heard;

@@ -14,6 +14,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
+pub mod alike;
 pub mod analysis;
 pub mod autoclips;
 pub mod bank;
@@ -248,7 +249,7 @@ impl Clip {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Debug)]
 pub enum Fx {
     Dry,
     Filter,

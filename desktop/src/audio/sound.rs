@@ -37,7 +37,7 @@ mod fft;
 pub mod filters;
 mod free;
 pub(in crate::audio) mod fx;
-mod handed;
+pub(super) mod handed;
 mod hosted;
 pub mod impulse;
 mod kit;
@@ -1572,6 +1572,8 @@ struct Proc {
     ear: Option<Arc<Ear>>,
     /// For the kinds that `rush` knows.
     swift: Option<Box<Swift>>,
+    /// It comes or goes.
+    seam: Option<handed::Brim>,
     /// It was taken over from another rack: the song goes on for it, although
     /// it is new for the others.
     kept: bool,
@@ -1663,6 +1665,7 @@ impl Proc {
                 .collect(),
             dsp,
             inner: nest::inner(m, routes, lag, rate),
+            seam: None,
             kept: false,
             rate,
         };
@@ -1842,6 +1845,16 @@ impl Proc {
     }
     /// Process frames of the current tick, beginning at frame `at` within it.
     fn run(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
+        let Some(seam) = self.seam.take() else {
+            return self.work(buf, at, cue);
+        };
+        let mut plain: Buf = [0.; TICK * 2];
+        let plain = &mut plain[..buf.len()];
+        seam.before(buf, plain);
+        self.work(buf, at, cue);
+        self.seam = seam.behind(buf, plain);
+    }
+    fn work(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
         let cue = &cue.tuned(self.own);
         let Some(mut s) = self.swift.take_if(|s| s.on) else {
             return self.play(buf, at, cue);
@@ -2257,13 +2270,15 @@ pub struct Rack {
     notes: NoteLog,
     /// What hosted plug-ins need on top, if there are any.
     hosted: Option<Box<hosted::Desk>>,
-    /// The patch as it stands, for one that is late, is played by hand or
-    /// repeats what it hears, and may have to go on in place of another one.
+    /// The patch as it stands, which may have to go on in place of another one.
     made: Option<Box<Patch>>,
     /// It goes on from another rack that is ahead, and so many frames of the
     /// run-up are still to be left out; see `handed.rs`.
     resumed: bool,
     skip: usize,
+    /// Devices of another rack go on in it, beside some that are new.
+    changed: bool,
+    brim: Option<handed::Brim>,
     failed: Option<Box<anyhow::Error>>,
     rate: Rate,
 }
@@ -2280,7 +2295,6 @@ impl Rack {
         let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
         let latency = patch.latency_at(rate);
-        let by_hand = super::live::hands::Open::now();
         let ears = match active {
             true => ear::Ring::all(patch, latency),
             false => vec![],
@@ -2313,10 +2327,11 @@ impl Rack {
             .into(),
             failed: None,
             ticks: 0,
-            made: (active && (latency > 0 || by_hand || patch.repeats()))
-                .then(|| Box::new(patch.clone())),
+            made: active.then(|| Box::new(patch.clone())),
             resumed: false,
             skip: 0,
+            changed: false,
+            brim: None,
             hosted,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
             ears,
@@ -2466,12 +2481,16 @@ impl Rack {
         if !self.active || self.skip > 0 && self.skips(buf, start) {
             return;
         }
+        if let Some(brim) = &mut self.brim {
+            brim.run(buf);
+        }
         if self.hosted.is_some() {
             return self.process_hosted(buf, start);
         }
         let mut at = start;
         let mut jumped = self.next != Some(start);
         let first = self.next.is_none();
+        let mut changed = std::mem::take(&mut self.changed);
         self.past.open(start, jumped);
         let usable = buf.len() & !1;
         let mut rest = &mut buf[..usable];
@@ -2482,7 +2501,7 @@ impl Rack {
             let n = (TICK - phase).min(rest.len() / 2);
             let (chunk, tail) = std::mem::take(&mut rest).split_at_mut(n * 2);
             rest = tail;
-            if phase == 0 || jumped {
+            if phase == 0 || jumped || changed {
                 for (n, line) in &mut self.macro_lines {
                     self.macros[*n] = line.at(at | (GRID - 1));
                 }
@@ -2492,6 +2511,8 @@ impl Rack {
                     self.trail.fill((0., self.macros));
                 }
                 self.trail[self.ticks & (self.trail.len() - 1)] = (self.envelope, self.macros);
+                // What is new begins where its settings are.
+                let snap = snap || std::mem::take(&mut changed);
                 let tick = self.tick(0, snap, jumped);
                 let late = |lag: usize| self.tick(lag, snap, jumped);
                 for p in &mut modules {
