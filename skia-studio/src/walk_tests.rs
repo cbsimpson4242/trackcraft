@@ -552,8 +552,8 @@ fn a_first_change(home: &Path, dir: &Path, mut app: Run, mut press: impl FnMut(&
         }
     };
     goes_on();
-    press(&["Insert", "s", "a", "t", "u", "r", "Return"]);
-    app.until("STATUS Add Saturator");
+    press(&["Insert", "d", "r", "i", "v", "e", "Return"]);
+    app.until("STATUS Add Drive");
     goes_on();
     press(&["ctrl+z"]);
     app.until("STATUS Undo");
@@ -569,7 +569,7 @@ fn a_first_change(home: &Path, dir: &Path, mut app: Run, mut press: impl FnMut(&
 
     let s = Session::open(&path).unwrap();
     let kinds: Vec<_> = s.tracks[1].lane.sound.modules.iter().map(|m| m.kind).collect();
-    assert_eq!(kinds, [Kind::Reverb, Kind::Saturator]);
+    assert_eq!(kinds, [Kind::Reverb, Kind::Drive]);
     let new = both(&s).unwrap();
     let all = std::fs::read(&out).unwrap();
     let all: Vec<f32> = all.as_chunks::<4>().0.iter().map(|x| f32::from_le_bytes(*x)).collect();
@@ -635,6 +635,7 @@ fn busy(home: &Path) -> PathBuf {
         ..Session::default()
     };
     s.tracks[1].lane.sound.modules = vec![Module::new(Kind::Reverb)];
+    s.tracks[1].lane.sound.enabled = true;
     let path = home.join("mix.tcs");
     s.save(&path, false).unwrap();
     path

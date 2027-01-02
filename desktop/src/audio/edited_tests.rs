@@ -167,6 +167,7 @@ fn another_sound_under_a_clip_comes_without_a_click() -> Result<()> {
 fn a_song_gets_longer_and_shorter_without_a_start_anew() -> Result<()> {
     let mut s = song(Rate::FILE)?;
     s.tracks[1].lane.sound.modules = vec![sound::Module::new(sound::Kind::Reverb)];
+    s.tracks[1].lane.sound.enabled = true;
     let mut long = s.clone();
     let mut clip = long.tracks[0].lane.clips[0].clone();
     clip.start = SONG;
