@@ -14,7 +14,7 @@ const STEPS: [(&str, &str); 0] = [];
 
 /// What the page says and how far the project is.
 fn state(a: &Studio) -> (u64, usize, Vec<String>) {
-    let say = |t: &bridge::Tool| format!("{} {} {}", t.group, t.label, t.value);
+    let say = |t: &crate::bridge::Tool| format!("{} {} {}", t.group, t.label, t.value);
     (a.now.id, a.undo.len(), a.panel.tools.iter().map(say).collect())
 }
 /// What can be pressed in the first window, once each.
@@ -196,7 +196,7 @@ fn a_press_on_a_choice_opens_its_list_and_nothing_else() -> Result<()> {
         walk(name, &open, &mut found).with_context(|| name.to_string())?;
     }
     let list = &commands::registry().list;
-    for id in list.iter().map(|c| c.id).filter(|id| id.starts_with("go.") && wanted(id)) {
+    for id in list.iter().map(|c| &*c.id).filter(|id| id.starts_with("go.") && wanted(id)) {
         let open = || {
             let mut a = made()?;
             (a.now.track, a.now.clip) = (0, 0);
