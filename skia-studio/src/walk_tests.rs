@@ -6,9 +6,9 @@ use crate::{
     audio::{
         automation::{self as auto, Layer, Owner, Param},
         instruments::{self, Patch},
-        io::card_tests::card,
+        io::card_tests::{card, late},
         plugins::{census::Census, use_config},
-        sound::Kind,
+        sound::{Kind, Module},
     },
     display::outgoing::desk_tests::{Run, Sway, Xvfb},
     session::{
@@ -530,6 +530,115 @@ fn a_first_join(home: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
         assert!(off.fold(0., f32::max) < 1e-6);
     }
 }
+/// A device comes behind a room while the song plays, goes and comes again. The
+/// card gets the one song or the other, with no more than a block between them,
+/// and the track beside it and the place in the song know nothing of it.
+fn a_first_change(home: &Path, dir: &Path, mut app: Run, mut press: impl FnMut(&[&str])) {
+    let path = home.join("mix.tcs");
+    let both = crate::audio::tests::render;
+    let old = both(&Session::open(&path).unwrap()).unwrap();
+    app.until("CLIP");
+    press(&["grave"]);
+    app.until("STATUS Keys go to the arrangement");
+    press(&["Down", "ctrl+shift+1", "space"]);
+    app.until("STATUS Playing");
+    let out = dir.join("out.f32");
+    let size = || out.metadata().map_or(0, |m| m.len());
+    let goes_on = || {
+        let (from, end) = (size(), Instant::now() + MOST);
+        while size() < from + 200_000 {
+            assert!(Instant::now() < end, "nothing is played");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    goes_on();
+    press(&["Insert", "d", "r", "i", "v", "e", "Return"]);
+    app.until("STATUS Add Drive");
+    goes_on();
+    press(&["ctrl+z"]);
+    app.until("STATUS Undo");
+    goes_on();
+    press(&["ctrl+shift+z"]);
+    app.until("STATUS Redo");
+    goes_on();
+    press(&["space"]);
+    app.until("STATUS Paused");
+    press(&["ctrl+s"]);
+    app.until("STATUS Saved");
+    drop(app);
+
+    let s = Session::open(&path).unwrap();
+    let kinds: Vec<_> = s.tracks[1].lane.sound.modules.iter().map(|m| m.kind).collect();
+    assert_eq!(kinds, [Kind::Reverb, Kind::Drive]);
+    let new = both(&s).unwrap();
+    let all = std::fs::read(&out).unwrap();
+    let all: Vec<f32> = all.as_chunks::<4>().0.iter().map(|x| f32::from_le_bytes(*x)).collect();
+    let all: Vec<_> = all.chunks_exact(2).map(|x| (x[0], x[1])).collect();
+    // The noise on the left is never silent.
+    let sounds = |x: &(f32, f32)| x.0 != 0.;
+    let from = all.iter().position(sounds).expect("the song is heard");
+    let to = all.iter().rposition(sounds).unwrap() + 1;
+    let near = |a: f32, b: f32| (a - b).abs() < 2e-6;
+    // Which of both songs is heard: the old one, the new one or neither.
+    let mut runs: Vec<(Option<bool>, usize)> = Vec::new();
+    let (mut i, mut all) = (0, &all[from..to]);
+    while let Some((x, rest)) = all.split_first() {
+        if !near(x.0, old[2 * i]) {
+            // Only a computer that is too busy for its card leaves a hole.
+            assert!(x.0 == 0. || late(dir), "the track beside it at {i}");
+            let fits = |k: &usize| all.iter().take(8).zip(k + i..).all(|(x, i)| near(x.0, old[2 * i]));
+            match (0..RATE as usize).find(fits) {
+                Some(k) => i += k,
+                None => {
+                    all = rest;
+                    continue;
+                }
+            }
+        }
+        all = rest;
+        let is = match (near(x.1, old[2 * i + 1]), near(x.1, new[2 * i + 1])) {
+            (true, true) => runs.last().map_or(Some(false), |r| r.0),
+            (true, false) => Some(false),
+            (false, true) => Some(true),
+            (false, false) => None,
+        };
+        match runs.last_mut().filter(|r| r.0 == is) {
+            Some(r) => r.1 += 1,
+            None => runs.push((is, 1)),
+        }
+        i += 1;
+    }
+    let between: usize = runs.iter().filter(|r| r.0.is_none()).map(|r| r.1).sum();
+    assert!(between <= 3 * 256, "{between} frames are neither: {runs:?}");
+    let long = runs.iter().filter(|r| r.1 > 4_800).map(|r| r.0);
+    assert_eq!(long.collect::<Vec<_>>(), [false, true, false, true].map(Some));
+}
+/// Noise on the left, and on the right a tone in a room.
+fn busy(home: &Path) -> PathBuf {
+    let noise = |i: u32| {
+        let x = i.wrapping_mul(0x9E37_79B9);
+        ((x ^ x >> 15).wrapping_mul(0x85EB_CA77) >> 9) as f32 / (1 << 24) as f32 + 0.01
+    };
+    let one = |i: u32| (i as f32 * std::f32::consts::TAU / 150.).sin() / 4.;
+    let tracks = [("Noise", -1.), ("Tone", 1.)].map(|(name, pan)| {
+        let all = |i: u32| if pan < 0. { noise(i / 2) } else { one(i / 2) };
+        let t = create(name.into(), |w| {
+            (0..60 * RATE).try_for_each(|i| Ok(w.write_sample(all(i))?))
+        });
+        let mut t = t.unwrap();
+        t.lane.pan = pan;
+        t
+    });
+    let mut s = Session {
+        tracks: tracks.into(),
+        ..Session::default()
+    };
+    s.tracks[1].lane.sound.modules = vec![Module::new(Kind::Reverb)];
+    s.tracks[1].lane.sound.enabled = true;
+    let path = home.join("mix.tcs");
+    s.save(&path, false).unwrap();
+    path
+}
 /// A project with one second of a tone on one track.
 fn tone(home: &Path) -> PathBuf {
     let track = create("Tone".into(), |w| {
@@ -879,4 +988,21 @@ fn notes_and_audio_become_one_clip_on_wayland() {
     let mut hand = hand(&mut w);
     let app = on_wayland(&w, home.path(), Some(&song(home.path())));
     a_first_join(home.path(), app, |keys| by_hand(&mut hand, keys));
+}
+#[test]
+fn a_device_comes_and_goes_while_the_song_plays_on_x11() {
+    let (Some(x), Some((home, dir))) = (Xvfb::open("1500x950x24"), home()) else {
+        return;
+    };
+    let app = on_x(&x, home.path(), Some(&busy(home.path())));
+    a_first_change(home.path(), &dir, app, |keys| by_x(&x, keys));
+}
+#[test]
+fn a_device_comes_and_goes_while_the_song_plays_on_wayland() {
+    let (Some(mut w), Some((home, dir))) = (Sway::sized(1500, 950), home()) else {
+        return;
+    };
+    let mut hand = hand(&mut w);
+    let app = on_wayland(&w, home.path(), Some(&busy(home.path())));
+    a_first_change(home.path(), &dir, app, |keys| by_hand(&mut hand, keys));
 }
