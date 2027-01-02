@@ -18,6 +18,7 @@ pub(super) mod fine;
 use fine::{Fine, Sheet};
 mod peaks;
 pub use peaks::Peaks;
+pub(super) mod runs;
 
 /// What is said when a track has no room for more audio.
 pub(super) const LONG: &str = "A track holds up to 24 hours of audio";

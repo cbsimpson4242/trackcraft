@@ -17,12 +17,15 @@ pub struct Stamp {
 impl Stamp {
     /// None if there is no such file.
     pub fn of(path: &Path) -> Option<Self> {
-        let m = std::fs::metadata(path).ok()?;
-        Some(Self {
+        Some(Self::told(&std::fs::metadata(path).ok()?))
+    }
+    /// That of a file by what the system says about it.
+    pub(super) fn told(m: &std::fs::Metadata) -> Self {
+        Self {
             len: m.len(),
             time: (m.mtime(), m.mtime_nsec()),
             place: (m.dev(), m.ino()),
-        })
+        }
     }
     #[cfg(test)]
     pub fn len(&self) -> u64 {

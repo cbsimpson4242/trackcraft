@@ -304,7 +304,7 @@ impl Studio {
             .and_then(|e| e.to_str())
             .unwrap_or_default();
         let ext = ext.to_ascii_lowercase();
-        if matches!(ext.as_str(), "tcs" | "mid" | "midi" | "dawproject" | "als") {
+        if matches!(ext.as_str(), "tcs" | "tcsnap" | "mid" | "midi" | "dawproject" | "als") {
             return Ok(false);
         }
         // Another file can be chosen if this one is refused.

@@ -186,6 +186,8 @@ mod routing;
 mod sources;
 #[path = "studio/saving.rs"]
 mod saving;
+#[path = "studio/snapshots.rs"]
+mod snapshots;
 #[path = "studio/senders.rs"]
 mod senders;
 #[path = "studio/settings.rs"]
@@ -448,6 +450,8 @@ impl Studio {
                 app.file = Some(std::fs::canonicalize(p)?);
                 app.keep.disk = disk;
                 return Ok(app);
+            } else if session::snapshots::is(p) {
+                return Self::from_snapshot(p);
             } else if session::interchange::is_project(p) {
                 // It has no file of its own yet.
                 let read = session::interchange::open(p, &Default::default())?;
@@ -640,7 +644,6 @@ impl Studio {
             || self.mastering_busy()
             || self.exchange_writing()
             || self.writes()
-            || self.panel.recovery.is_some()
             || self.mix.pending.is_some()
     }
     pub fn animating(&self) -> bool {

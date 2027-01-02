@@ -163,15 +163,10 @@ impl Studio {
                 self.templates().into_iter().enumerate().map(line).collect()
             }
             Scope::Versions => {
-                let line = |(i, v): (usize, projects::Version)| {
-                    let about = format!(
-                        "{}   •   {}",
-                        projects::ago(v.time),
-                        projects::bytes(v.bytes)
-                    );
+                let line = |(i, (v, about)): (usize, (snapshots::Version, String))| {
                     entry(i, v.title, "Snapshot".into(), about)
                 };
-                self.versions().into_iter().enumerate().map(line).collect()
+                self.versions_told().into_iter().enumerate().map(line).collect()
             }
             Scope::Tracks => {
                 let rows = s.outline(true);

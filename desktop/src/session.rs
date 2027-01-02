@@ -66,6 +66,7 @@ pub mod ranges;
 pub mod rest;
 pub mod rig;
 pub mod saving;
+pub mod snapshots;
 pub(crate) mod sequence;
 pub mod stems;
 mod still;
@@ -932,6 +933,10 @@ impl Session {
     }
     /// The bytes of the project file.
     fn write_to<W: Write>(&self, out: &mut W) -> Result<()> {
+        self.pour(&mut snapshots::Whole(out))
+    }
+    /// The same, part by part. A snapshot keeps its audio elsewhere.
+    fn pour(&self, out: &mut impl snapshots::Sink) -> Result<()> {
         let (manifest, banked, states) = self.manifest();
         ensure!(
             self.tracks.len() <= MAX_TRACKS,
@@ -945,19 +950,28 @@ impl Session {
             _ => MAGIC,
         })?;
         head::write(&manifest, out)?;
-        for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
-            ensure!(t.media.store(out)? == *bytes, "Media changed during save");
+        let name = |i: usize| &self.tracks[i].lane.name;
+        for (i, (t, (_, bytes))) in self.tracks.iter().zip(&manifest.tracks).enumerate() {
+            let of = || format!("the audio of {}", name(i));
+            ensure!(out.media(&of, &t.media)? == *bytes, "Media changed during save");
         }
-        for ((_, m), (_, bytes)) in mixed::tapes(&self.tracks).zip(&manifest.tapes) {
-            ensure!(m.store(out)? == *bytes, "Media changed during save");
+        for ((i, m), (_, bytes)) in mixed::tapes(&self.tracks).zip(&manifest.tapes) {
+            let of = || format!("the audio clips of {}", name(i));
+            ensure!(out.media(&of, m)? == *bytes, "Media changed during save");
         }
         for m in &banked {
-            let copied = io::copy(&mut File::open(&m.path)?, out)?;
-            ensure!(copied == m.bytes, "Sample changed during save");
+            let of = || {
+                let has = |t: &&Track| t.bank.iter().any(|x| Arc::ptr_eq(x, m));
+                let whose = self.tracks.iter().find(has);
+                format!("a sample of {}", whose.map_or("a track", |t| &t.lane.name))
+            };
+            ensure!(out.media(&of, m)? == m.bytes, "Sample changed during save");
         }
-        states.write(out)?;
-        for (_, all) in self.originals() {
-            media::fine::store(&all, out)?;
+        for state in states.all() {
+            out.state(&|| "the settings of a plug-in or a wavetable".into(), state)?;
+        }
+        for (l, all) in self.originals() {
+            out.fine(&|| format!("the original audio of {}", name(l.track)), &all)?;
         }
         Ok(())
     }
@@ -971,13 +985,17 @@ impl Session {
 
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(path.is_file(), "Select a regular .tcs project file");
+        if snapshots::is(path) {
+            return snapshots::open(path);
+        }
         let mut input = BufReader::new(File::open(path)?);
-        let m = Self::head(&mut input)?;
+        let left = input.get_ref().metadata()?.len().saturating_sub(8);
+        let m = Self::head(&mut input, left)?;
         Self::tracks_of(m, input)
     }
     /// What stands before the audio of a project file, with its own checks.
-    fn head(input: &mut BufReader<File>) -> Result<Manifest> {
-        let left = input.get_ref().metadata()?.len().saturating_sub(8);
+    /// `left` bytes follow its mark.
+    fn head(input: &mut impl Read, left: u64) -> Result<Manifest> {
         let mut buf = [0; 8];
         input.read_exact(&mut buf)?;
         if &buf == b"TRKCRF01" {
@@ -1020,7 +1038,7 @@ impl Session {
         Ok(m)
     }
     /// The tracks with their audio, which follows.
-    fn tracks_of(m: Manifest, mut input: BufReader<File>) -> Result<Self> {
+    fn tracks_of(m: Manifest, mut input: impl Read) -> Result<Self> {
         let mut buf = [0; 8];
         let mut strands = m.strands;
         strands.rounds = false;

@@ -1458,7 +1458,7 @@ impl Studio {
         let p = self.now.session.plugin(seat).context(NONE)?;
         let sound = path.extension().and_then(|x| x.to_str()).is_some_and(|x| {
             let known = ["wav", "flac", "aif", "aiff", "mp3", "ogg", "opus", "m4a"];
-            known.contains(&x) || ["mid", "midi", "tcs"].contains(&x)
+            known.contains(&x) || ["mid", "midi", "tcs", "tcsnap"].contains(&x)
         });
         if listed.is_none() && sound {
             return Ok(false);

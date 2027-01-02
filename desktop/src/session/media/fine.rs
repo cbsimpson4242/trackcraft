@@ -51,8 +51,12 @@ impl Sheet {
     pub fn file(&self) -> Result<File> {
         Ok(self.file.file.try_clone()?)
     }
+    /// Tells it apart from every other.
+    pub(super) fn number(&self) -> u64 {
+        self.file.id
+    }
     /// Interleaved frames. There is silence before the first and after the last.
-    fn read(&self, at: i64, out: &mut [f32]) -> Result<()> {
+    pub(super) fn read(&self, at: i64, out: &mut [f32]) -> Result<()> {
         out.fill(0.);
         let lead = at.min(0).unsigned_abs().min(out.len() as u64 / 2);
         let from = (at + lead as i64) as u64 * 8;
@@ -522,7 +526,7 @@ impl Media {
     }
 }
 /// The frames of an original that are needed for a stretch.
-fn around(f: &Fine) -> (i64, i64) {
+pub(super) fn around(f: &Fine) -> (i64, i64) {
     let long = |x| f.sheet.rate.long(x) as i64 + f.shift;
     (long(f.at) - AROUND as i64, long(f.end()) + AROUND as i64)
 }

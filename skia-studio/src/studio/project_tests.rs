@@ -2,7 +2,8 @@
 //! Several open projects, what moves between them, templates, snapshots and
 //! self-contained copies. No test touches the user's folders.
 use super::super::{shell_tests::*, *};
-use super::{version_of, Part, Studio, Version, LATEST, VERSIONS};
+use super::{Part, Studio};
+use crate::studio::snapshots::{stale, version_of, Version, LATEST, VERSIONS};
 use crate::audio::{
     automation::{self as auto, Owner, Param, Point, Shape},
     simulated::Output as Device_,
@@ -21,7 +22,7 @@ fn titles(a: &Studio) -> Vec<String> {
 /// Refresh until background work is done.
 fn settle(a: &mut Studio) -> Result<()> {
     let limit = Instant::now() + Duration::from_secs(60);
-    while a.job.is_some() || a.panel.recovery.is_some() || a.leaving || a.backing_up() {
+    while a.job.is_some() || a.leaving || a.backing_up() {
         ensure!(Instant::now() < limit, "Timed out");
         a.tick()?;
         std::thread::sleep(Duration::from_millis(2));
@@ -484,7 +485,7 @@ fn snapshots_pile_up_are_thinned_and_come_back() -> Result<()> {
         // The same state is not written twice.
         a.panel.hurry();
         a.panel_tick()?;
-        assert!(a.panel.recovery.is_none());
+        assert!(!a.snapshots());
     }
     let all = a.versions();
     assert_eq!(all.len(), 3);
@@ -522,6 +523,7 @@ fn snapshots_pile_up_are_thinned_and_come_back() -> Result<()> {
         title: title.into(),
         time: now - Duration::from_secs(secs),
         bytes: 1000,
+        list: None,
     };
     let mut all: Vec<Version> = (0..200).map(|n| old(1000 - n, n * 30, "Mine")).collect();
     all.push(old(1, 9000, "Other"));
@@ -529,7 +531,7 @@ fn snapshots_pile_up_are_thinned_and_come_back() -> Result<()> {
         path: "/x/Skia-5.tcs".into(),
         ..old(5, 9000, "Mine")
     });
-    let gone = Studio::stale(&all, "Mine");
+    let gone = stale(&all, "Mine");
     let left: Vec<&Version> = all.iter().filter(|v| !gone.contains(&v.path)).collect();
     assert!(left.len() < 30 && left.iter().any(|v| v.title == "Other"));
     assert!(!gone.contains(&PathBuf::from("/x/Skia-5.tcs")));

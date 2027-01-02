@@ -62,10 +62,10 @@ impl Journal {
         let name = format!("{}.json", std::process::id());
         Some(self.dir.as_ref()?.join(name))
     }
-    /// The newest copies of unsaved work are never thinned out.
-    pub fn holds(&self, copy: &Path) -> bool {
-        let mut all = self.work.iter().map(|w| &w.1).chain(&self.found);
-        all.any(|l| l.copy == copy)
+    /// The newest copies of unsaved work, which are never thinned out.
+    pub fn held(&self) -> Vec<PathBuf> {
+        let all = self.work.iter().map(|w| &w.1).chain(&self.found);
+        all.map(|l| l.copy.clone()).collect()
     }
     fn write(&self) -> Result<()> {
         let Some(path) = self.path() else {
@@ -251,7 +251,7 @@ impl Studio {
         // Saving goes to the project's own file again, not to the copy.
         next.file = lost.file.clone();
         next.keep.disk = lost.version;
-        next.keep.copies.push(lost.copy.clone());
+        next.keep.copies = vec![lost.copy.clone()];
         next.saved = u64::MAX;
         next.panel.copied(next.now.id);
         self.tab_open(next)?;

@@ -200,7 +200,7 @@ fn session_file(path: &Path) -> bool {
 }
 /// A file or folder that is a whole project.
 pub(super) fn project(path: &Path) -> bool {
-    session_file(path) || interchange::is_project(path)
+    session_file(path) || session::snapshots::is(path) || interchange::is_project(path)
 }
 /// Whether the file list offers a file.
 pub(super) fn offered(path: &Path) -> bool {
@@ -454,6 +454,15 @@ impl Studio {
                     path,
                 };
                 return Ok(Done::Opened(Box::new(done), true));
+            }
+            if session::snapshots::is(&path) {
+                let done = Imported {
+                    session: Session::open(&path)?,
+                    title: snapshots::title_of(&path),
+                    report: Report::default(),
+                    path,
+                };
+                return Ok(Done::Opened(Box::new(done), false));
             }
             let done = interchange::open(&path, &shared.progress)?;
             Ok(Done::Opened(Box::new(done), false))
@@ -763,6 +772,9 @@ impl Studio {
         }
         // There is no TrackCraft file of it yet.
         next.saved = u64::MAX;
+        if session::snapshots::is(&p.path) {
+            next.keep.copies.push(p.path.clone());
+        }
         if let Err(e) = self.tab_open(next) {
             self.panel.browser = browser;
             return Err(e);

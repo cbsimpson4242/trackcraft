@@ -149,7 +149,7 @@ fn manifest(path: &Path) -> Result<(Manifest, BufReader<File>)> {
     let file = File::open(path)?;
     let size = file.metadata()?.len();
     let mut input = BufReader::new(file);
-    let m = Session::head(&mut input)?;
+    let m = Session::head(&mut input, size.saturating_sub(8))?;
     use std::io::Seek;
     let first = input.stream_position()?;
     let audio = m.tracks.iter().map(|t| t.1);

@@ -6,7 +6,8 @@
 //! thread of its own. Nothing here ever deletes or changes a project file.
 use super::{
     entry::{Ask, Matter, What},
-    projects::{bytes, plain, stem, Version},
+    projects::{bytes, plain, stem},
+    snapshots::Version,
     *,
 };
 use session::catalog::{words, Found, Index, Order, Wish};

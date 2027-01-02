@@ -18,7 +18,7 @@ fn settle(a: &mut Studio) -> Result<()> {
     let limit = Instant::now() + Duration::from_secs(60);
     loop {
         a.tick()?;
-        if a.job.is_none() && a.panel.recovery.is_none() && !a.backing_up() {
+        if a.job.is_none() && !a.backing_up() {
             return Ok(());
         }
         ensure!(Instant::now() < limit, "Timed out");
@@ -659,7 +659,7 @@ fn autosave_keeps_to_its_interval_and_never_stands_in_the_way() -> Result<()> {
     a.action(Mute(0))?;
     // Nothing before its time.
     a.panel_tick()?;
-    assert!(a.panel.recovery.is_none() && names(&copies).is_empty());
+    assert!(!a.backing_up() && names(&copies).is_empty());
     // Off is off, also for projects that go out of sight.
     a.prefer(|s| s.autosave = 0);
     a.panel.hurry();
@@ -671,7 +671,7 @@ fn autosave_keeps_to_its_interval_and_never_stands_in_the_way() -> Result<()> {
     a.prefer(|s| s.autosave = 5);
     a.panel.hurry();
     a.panel_tick()?;
-    assert!(a.panel.recovery.is_some());
+    assert!(a.snapshots());
     // Saving does not wait for it.
     let file = dir.path().join("Now.tcs");
     keys(&mut a, "Ctrl+S")?;

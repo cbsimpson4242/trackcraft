@@ -56,12 +56,8 @@ pub(super) struct Panel {
     pub listen: bool,
     pub punch_in: Option<u64>,
     pub punch_out: Option<u64>,
-    pub recovery: Option<JoinHandle<Result<()>>>,
     last_copy: Option<u64>,
     next: Option<Instant>,
-    path: Option<PathBuf>,
-    /// The recovery copy that is being written.
-    writing: Option<(u64, PathBuf)>,
     /// Since when plug-ins are waited for ahead of one.
     since: Option<Instant>,
 }
@@ -192,39 +188,9 @@ impl Studio {
         if self.recording() {
             return Ok(());
         }
-        if self
-            .panel
-            .recovery
-            .as_ref()
-            .is_some_and(|w| w.is_finished())
-        {
-            let result = self
-                .panel
-                .recovery
-                .take()
-                .unwrap()
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Recovery worker stopped")));
-            if let Err(e) = result {
-                self.panel.last_copy = None;
-                return Err(e.context("No recovery copy was written"));
-            }
-            let written = self.panel.writing.take();
-            self.keep.copies.extend(written.iter().map(|w| w.1.clone()));
-            if !self.dirty() {
-                // It was saved while the copy was being written.
-                self.copies_named();
-            }
-            if let Some((id, path)) = written.filter(|_| self.dirty()) {
-                self.journal_note(self.key, self.lost(path));
-                if id == self.now.id {
-                    self.takes_settled(Some(self.key));
-                }
-            }
-            self.prune_versions();
-        }
         if !self.dirty()
             || self.busy()
+            || self.snapshots()
             || self.envelope_writing()
             || self.drag.is_some()
             || self.panel.last_copy == Some(self.now.id)
@@ -245,15 +211,9 @@ impl Studio {
             return Ok(());
         }
         self.panel.next = Some(now + delay);
-        let path = match self.panel.path.take() {
-            Some(p) => p,
-            None => self.next_version()?,
-        };
         let snapshot = self.with_splits(self.truth().clone());
         self.panel.last_copy = Some(self.now.id);
-        self.panel.writing = Some((self.now.id, path.clone()));
-        self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
-        Ok(())
+        self.version_begin((self.key, self.now.id), self.title.clone(), snapshot)
     }
     pub(super) fn move_focus(&mut self, step: i32) {
         if !matches!(self.tab, Tab::Tools(_)) {
@@ -911,11 +871,11 @@ mod tests {
         assert!(app.now.session.tracks.is_empty() && app.tab_count() == 2);
         app.tab_step(-1)?;
         assert_eq!(app.now.session.tracks.len(), 1);
-        let path = dir.path().join("recovery.tcs");
-        app.panel.path = Some(path.clone());
+        app.shelf.root = Some(dir.path().into());
         app.panel.next = Some(Instant::now());
         app.panel_tick()?;
-        app.panel.recovery.take().unwrap().join().unwrap()?;
+        app.backups_tick(true)?;
+        let path = app.versions()[0].path.clone();
         assert!(app.dirty());
         assert_eq!(Session::open(&path)?.end(), app.now.session.end());
         app.action(Undo)?;

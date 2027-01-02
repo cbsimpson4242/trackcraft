@@ -70,7 +70,7 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.mixer-meters", "up to # at once", crate::audio::ears::EARS),
         ("page.mixer-layers", "up to # dB", crate::studio::strips::unfold::HIGH as usize),
         ("page.session", "last up to # hours", hours),
-        ("page.project", "Up to # are kept", projects::VERSIONS),
+        ("page.project", "Up to # are kept", crate::studio::snapshots::VERSIONS),
         ("page.project", "up to # steps", history::HISTORY),
         ("page.previews", "up to # seconds", browser::files::START as usize),
         ("page.previews", "for # seconds each", browser::parade::EACH as usize),
