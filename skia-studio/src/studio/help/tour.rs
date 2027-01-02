@@ -14,6 +14,8 @@ struct Count {
     devices: usize,
     notes: usize,
     levels: f64,
+    /// Of the project, and higher after every edit.
+    number: u64,
 }
 struct Step {
     /// Its topic has the title and the text.
@@ -114,11 +116,9 @@ const STEPS: &[Step] = &[
             a.browser_show(browser::Place::Panel, None)
         },
         at: &[|_| Some(Action::Library(browser::Part::Field))],
-        // Something was found and used.
-        done: |a, c| {
-            let now = a.tour_count();
-            now.tracks > c.tracks || now.devices > c.devices
-        },
+        // Something was found and used. That may be a device, and as well an effect
+        // for notes, a modulator, another sound of the instrument or a clip.
+        done: |a, c| a.now.id > c.number,
     },
     Step {
         id: "tour.launcher",
@@ -234,6 +234,7 @@ impl Studio {
             notes: lanes().map(notes).sum(),
             levels: tracks.iter().map(|t| t.lane.volume).sum::<f64>()
                 + self.now.session.master as f64,
+            number: self.now.id,
         }
     }
     pub(in crate::studio) fn tour_start(&mut self) -> Result<()> {

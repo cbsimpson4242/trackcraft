@@ -622,8 +622,7 @@ fn a_first_start(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&
     let mut app = start();
     let steps: [(&str, &[&str]); 13] = [
         ("welcome", &on),
-        // There is nothing to play yet.
-        ("transport", &on),
+        ("transport", &["space"]),
         ("arranger", &["grave"]),
         ("track", &["Return"]),
         ("piano", &["Return"]),
@@ -639,18 +638,24 @@ fn a_first_start(home: &Path, start: impl Fn() -> Run, mut press: impl FnMut(&[&
     for (step, keys) in steps {
         app.until(&format!("TOUR tour.{step}"));
         press(keys);
+        if step == "transport" {
+            app.until("STATUS Playing");
+            press(&["space"]);
+        }
     }
     app.until("TOUR is over");
     press(&["ctrl+s"]);
     app.until("STATUS Saved");
     drop(app);
     let s = Session::open(&home.join("Music/TrackCraft/Skia/first.tcs")).unwrap();
-    let [t] = &s.tracks[..] else {
-        panic!("{} tracks", s.tracks.len());
-    };
-    assert_eq!(t.lane.sequence.as_ref().unwrap().notes.len(), 1);
-    assert_eq!(t.lane.sound.len() + t.lane.chain.len(), 2);
-    assert!(t.lane.volume > 1., "{}", t.lane.volume);
+    // The song that comes with the program has six tracks.
+    assert_eq!(s.tracks.len(), 7);
+    let t = &s.tracks[6].lane;
+    let q = t.sequence.as_ref().unwrap();
+    assert_eq!((q.notes.len(), t.sound.len()), (1, 1));
+    // The second result for an echo is one for notes.
+    assert_eq!(q.fx.all().len(), 1);
+    assert!((t.volume - 10f64.powf(-1.5 / 20.)).abs() < 1e-3, "{}", t.volume);
 
     let mut app = start();
     app.until("STATUS Type to search");

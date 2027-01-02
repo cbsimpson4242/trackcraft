@@ -1285,6 +1285,45 @@ fn a_note_comes_after_a_while_and_never_covers_its_control() -> Result<()> {
     }
     Ok(())
 }
+/// The rows of the inspector are handled alike. The note says first what one is.
+#[test]
+fn a_note_says_what_a_row_of_the_inspector_is() -> Result<()> {
+    let mut a = song()?;
+    a.desk.help.live = true;
+    for size in SIZES {
+        a.motion(1., size.1 as f32 - 1.);
+        look(&mut a, size);
+        let rows: Vec<Hit> = a
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, Action::Inspect(inspector::Part::Row(_))))
+            .copied()
+            .collect();
+        assert!(rows.len() > 10, "{} rows at {size:?}", rows.len());
+        for h in rows {
+            let Action::Inspect(inspector::Part::Row(n)) = h.action else {
+                unreachable!()
+            };
+            let (title, lines) = crate::workspace::note_words(&a.view(), h.action).unwrap();
+            let name = a.inspector.rows[n].label.trim().to_string();
+            assert_eq!(title, name);
+            let what = a.row_words(h.action).unwrap().1;
+            assert!(!what.is_empty(), "nothing says what {name} is");
+            assert_eq!(lines[0], what);
+            assert!(lines[1].starts_with("Drag"), "{lines:?}");
+            // And there is room for it beside the row.
+            let (x, y) = middle(h);
+            a.motion(x, y);
+            look(&mut a, size);
+            a.hint_wait_over();
+            look(&mut a, size);
+            assert_eq!(a.desk.help.hint.shown, Some(h.action), "{name}");
+            let n = note(&mut a, size).with_context(|| format!("no note for {name}"))?;
+            assert!(!over(&n, &h), "{n:?} lies over {name}, {h:?}");
+        }
+    }
+    Ok(())
+}
 /// The way of a real key press, with either Shift key and lock keys on.
 #[test]
 fn the_keys_for_help_arrive_as_the_window_sends_them() -> Result<()> {
@@ -1476,6 +1515,15 @@ fn the_tour_waits_for_the_user_to_do_the_thing() -> Result<()> {
     to(&mut a, "tour.device")?;
     assert!(!done(&a));
     tap(&mut a, size, "Enter")?;
+    assert!(done(&a), "{}", a.status);
+    // Whatever the browser has counts, also what is no device of the track.
+    to(&mut a, "tour.browser")?;
+    look(&mut a, size);
+    assert!(!done(&a));
+    a.midi_fx("An echo of notes", |c| {
+        c.0.push(session::notefx::Device::new(session::notefx::Kind::Echo))
+    })?;
+    look(&mut a, size);
     assert!(done(&a), "{}", a.status);
     to(&mut a, "tour.palette")?;
     tap(&mut a, size, "Ctrl+K")?;

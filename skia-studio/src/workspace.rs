@@ -169,6 +169,8 @@ pub const PIANO: f32 = 92.;
 pub use fingers::lens;
 pub use pins::PINS;
 pub use radial::STRIP_KEYS;
+#[cfg(test)]
+pub use help::note_words;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
 /// Shortest arrangement that keeps six usable rows.
