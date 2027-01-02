@@ -101,7 +101,7 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     };
     let wide = keyed.each_ref().map(wide);
     // Longer words share the room that the heading leaves.
-    let free = right - left - d.measure_bold("Browser", 12.) - 10. - 3. * keyed.len() as f32;
+    let free = right - left - d.measure_bold("Browser", 12.) - 6. - 3. * keyed.len() as f32;
     let share = (free / wide.iter().sum::<f32>()).min(1.);
     for ((k, label, lit), kw) in keyed.into_iter().zip(wide) {
         let kw = kw * share;

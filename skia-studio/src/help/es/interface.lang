@@ -1723,7 +1723,7 @@ plural other:
 # audio.instruments.params.fade-in
 < Fade in
 > Fundido de entrada
-~ Entrada
+~ F. entrada
 
 # audio.instruments.params.mode
 < Mode
@@ -4040,11 +4040,11 @@ plural other:
 
 # audio.modular.kinds.playing-beats-modulo-256-a-pulse-at
 < Playing, beats modulo 256, a pulse at the start and beats a second
-> En marcha, pulsos módulo 256, un impulso al inicio y pulsos por segundo
+> Reproducción, pulsos módulo 256, un impulso al inicio y pulsos por segundo
 
 # audio.modular.kinds.playing
 < Playing
-> En marcha
+> Reproducción
 
 # audio.modular.kinds.dice
 < Dice
@@ -9650,7 +9650,7 @@ plural other:
 # audio.sound.impulse.fade-out
 < Fade out
 > Fundido de salida
-~ Salida
+~ F. salida
 
 # audio.sound.impulse.space
 < Space
@@ -45516,7 +45516,7 @@ plural other:
 
 # controls.active
 < Active
-> Activa
+> Activo
 
 # controls.turn-this-route-on-or-off
 < Turn this route on or off

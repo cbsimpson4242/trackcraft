@@ -4036,11 +4036,11 @@ plural other:
 
 # audio.modular.kinds.playing-beats-modulo-256-a-pulse-at
 < Playing, beats modulo 256, a pulse at the start and beats a second
-> Läuft, Schläge modulo 256, ein Puls am Anfang und Schläge pro Sekunde
+> Wiedergabe, Schläge modulo 256, ein Puls am Anfang und Schläge pro Sekunde
 
 # audio.modular.kinds.playing
 < Playing
-> Läuft
+> Wiedergabe
 
 # audio.modular.kinds.dice
 < Dice

@@ -322,7 +322,7 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
             p.value.clone(),
             Control::Scale,
             "Spread",
-            "±10%".into(),
+            told!("±{number}%", number = 10),
         ),
         (
             Control::Mode,

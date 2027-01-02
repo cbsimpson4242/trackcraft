@@ -401,7 +401,7 @@ impl Studio {
 /// A free value as it is shown.
 pub fn shown(v: f32) -> String {
     match (v * 100.).round() as i32 {
-        0 => "0%".into(),
+        0 => told!("{n}%", n = 0),
         n => told!("{n:+}%", n),
     }
 }

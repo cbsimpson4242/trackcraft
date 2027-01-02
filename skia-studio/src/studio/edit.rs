@@ -146,7 +146,7 @@ impl Studio {
             tool("Blend", "Fade out", ms(false), c.fade_out.is_some()),
             tool("Blend", "Crossfade", "Overlap", false),
             tool("Blend", "Clear fades", "Reset", false),
-            tool("Length", "Stretch", "±10%", false),
+            tool("Length", "Stretch", told!("±{number}%", number = 10), false),
             tool(
                 "Length",
                 "Fit to bar",

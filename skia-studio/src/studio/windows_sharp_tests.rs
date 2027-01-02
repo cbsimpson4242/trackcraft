@@ -131,7 +131,7 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 80] = [
+pub const SHOWN: [(&str, Way); 82] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -169,6 +169,22 @@ pub const SHOWN: [(&str, Way); 80] = [
         run(a, "go.notes")?;
         a.arrange.focus = false;
         run(a, "audio.events")
+    }),
+    ("operators of events", |a| {
+        a.now.track = 0;
+        a.now.clip = 0;
+        run(a, "go.notes")?;
+        a.arrange.focus = false;
+        run(a, "audio.events")?;
+        (0..1).try_for_each(|_| run(a, "events.panel"))
+    }),
+    ("what events move", |a| {
+        a.now.track = 0;
+        a.now.clip = 0;
+        run(a, "go.notes")?;
+        a.arrange.focus = false;
+        run(a, "audio.events")?;
+        (0..2).try_for_each(|_| run(a, "events.panel"))
     }),
     ("stretch modes", |a| {
         a.now.track = 0;

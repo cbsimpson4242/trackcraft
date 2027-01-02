@@ -201,7 +201,7 @@ pub fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, at: (f32, f
     let rows: [(Part, &str, String, bool); 21] = [
         knob(Act::Chance, "Chance", say(&|o| told!("{chance}%", chance = o.chance)), any(|o| o.chance < 100)),
         (go(Key::When(1)), "Plays", say(&|o| lang::say(o.occurrence.name()).into()), any(|o| o.occurrence != Occurrence::Always)),
-        (go(Key::Fills(1)), "Fills", fills.map_or("-", |f| f.1).into(), v.session.play.fill > 0),
+        (go(Key::Fills(1)), "Fills", lang::say(fills.map_or("-", |f| f.1)).into(), v.session.play.fill > 0),
         knob(Act::Passes, "Passes", say(&|o| o.cycles.to_string()), any(|o| o.cycles > 1)),
         pass(0, "Pass 1"),
         pass(1, "Pass 2"),
@@ -215,7 +215,7 @@ pub fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, at: (f32, f
         knob(Act::Rate, "Rate", say(&|o| lang::say(rate_name(o.rate)).into()), any(|o| o.rate > 0)),
         knob(Act::Timing, "Speed up", say(&|o| signed(o.curve)), any(|o| o.curve != 0)),
         knob(Act::Loudness, "Louder", say(&|o| signed(o.ramp)), any(|o| o.ramp != 0)),
-        (go(Key::OnSlices(1)), "On slices", crate::lang::say(slices.0).into(), !slices.1.is_default()),
+        (go(Key::OnSlices(1)), "On slices", slices.0, !slices.1.is_default()),
         run(Key::Plain, "Remove"),
         run(Key::Reseed, "New seed"),
         run(Key::WriteOut(false), "Write out"),

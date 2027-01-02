@@ -211,8 +211,8 @@ impl Thing {
 /// A knob of a drum.
 fn share(usual: f32) -> Range {
     Range {
-        low: "0%".into(),
-        high: "100%".into(),
+        low: told!("{number}%", number = 0),
+        high: told!("{number}%", number = 100),
         normal: told!("{usual}%", usual),
         names: vec![],
         fixed: false,

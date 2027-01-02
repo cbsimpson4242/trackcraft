@@ -350,7 +350,7 @@ impl Operators {
             out.push(say("Muted").into());
         }
         if self.chance < 100 {
-            out.push(format!("{}%", self.chance));
+            out.push(told!("{number}%", number = self.chance));
         }
         if let Some(rate) = RATES.iter().find(|r| self.rate > 0 && r.0 == self.rate as u32) {
             out.push(told!("every {rate}", rate = rate.1));
@@ -589,7 +589,7 @@ impl Spec {
             Show::Number => value.to_string(),
             Show::Signed if value == 0 => "0".into(),
             Show::Signed => format!("{value:+}"),
-            Show::Percent => format!("{value}%"),
+            Show::Percent => told!("{value}%", value),
             Show::Milliseconds => format!("{value} ms"),
             Show::Rate => say(RATES[value as usize % RATES.len()].1).into(),
             Show::Key => format!("{}{}", KEYS[value as usize % 12], value / 12 - 1),

@@ -111,15 +111,20 @@ pub fn rate_name(rate: u16) -> &'static str {
     found.map_or("Off", |r| r.1)
 }
 /// Kinds of operators that slices can get.
-const SLICES: [&str; 7] = ["Plain", "75%", "50%", "25%", "x2", "x3", "x4"];
-pub fn on_slices(k: u8) -> (&'static str, Operators) {
+const SLICES: u8 = 7;
+pub fn on_slices(k: u8) -> (String, Operators) {
     let mut o = Operators::default();
     match k {
         1..=3 => o.chance = 100 - 25 * k,
         4..=6 => o.repeats = k - 2,
         _ => {}
     }
-    (SLICES[usize::from(k).min(SLICES.len() - 1)], o)
+    let name = match k {
+        1..=3 => told!("{chance}%", chance = o.chance),
+        4..=6 => format!("x{}", o.repeats),
+        _ => say("Plain").into(),
+    };
+    (name, o)
 }
 fn turn_name(o: &Operators) -> String {
     match o.cycles {
@@ -182,7 +187,7 @@ impl Studio {
             }
             Key::OnSlices(d) => {
                 let to = i32::from(self.events.slices) + i32::from(d);
-                self.events.slices = to.rem_euclid(SLICES.len() as i32) as u8;
+                self.events.slices = to.rem_euclid(i32::from(SLICES)) as u8;
                 self.status = match on_slices(self.events.slices) {
                     (_, o) if o.is_default() => say("Slices are plain events").into(),
                     (_, o) if o.repeats > 1 => said!("Slices play {repeats} times each", repeats = o.repeats),

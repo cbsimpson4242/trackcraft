@@ -622,7 +622,7 @@ impl Studio {
                         now(Beat::Step, say(name_of(&Groove::STEPS, g.rate)).into()),
                         false,
                     ),
-                    tool("Shuffle", "Triplet feel", "33%", g.shuffle == 33),
+                    tool("Shuffle", "Triplet feel", told!("{number}%", number = 33), g.shuffle == 33),
                     tool("Shuffle", "Reset groove", "", false),
                     tool(
                         "Accent",
