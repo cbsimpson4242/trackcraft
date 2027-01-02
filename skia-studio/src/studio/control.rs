@@ -63,6 +63,9 @@ pub mod script;
 #[path = "control/station_pages.rs"]
 pub mod station_pages;
 #[cfg(test)]
+#[path = "control/press_tests.rs"]
+mod press_tests;
+#[cfg(test)]
 #[path = "control/station_tests.rs"]
 mod station_tests;
 #[path = "control/stations.rs"]
@@ -138,6 +141,8 @@ pub struct Control {
     units: Vec<surface::Unit>,
     assemblers: HashMap<String, Assembler>,
     grips: HashMap<Spot, Grip>,
+    /// Slots that are held by a button with a launch command.
+    held: HashMap<Spot, (usize, usize)>,
     pub scope: Scope,
     learn: Option<Learn>,
     fresh: Option<Fresh>,
@@ -186,6 +191,7 @@ impl Default for Control {
             units: vec![],
             assemblers: HashMap::new(),
             grips: HashMap::new(),
+            held: HashMap::new(),
             scope: Scope::default(),
             learn: None,
             fresh: None,
@@ -640,11 +646,21 @@ impl Studio {
         }
         if let Goal::Command(id) = &mapping.to {
             let pressed = matches!(m.value, Value::At(x, _) if x > 0.);
-            let grip = self.control.grips.entry(spot).or_default();
+            if !pressed {
+                if let Some((i, j)) = self.control.held.remove(&spot) {
+                    if let Err(e) = self.slot_press(i, j, false) {
+                        self.status = format!("{e:#}");
+                    }
+                }
+            }
+            let grip = self.control.grips.entry(spot.clone()).or_default();
             // A button gives one, a knob gives one whenever it passes half.
             let on = grip.turn(&mapping, m.value, 0., 1);
             if pressed && on.is_some_and(|x| x >= 0.5) {
-                self.control_command(&id.clone());
+                match self.button_holds(id) {
+                    Some(at) => drop(self.control.held.insert(spot, at)),
+                    None => self.control_command(id),
+                }
             }
             return;
         }

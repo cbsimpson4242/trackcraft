@@ -73,6 +73,8 @@ pub enum Deed {
     StopAll,
     /// Move the grid by so many tracks and scenes.
     Grid(i8, i8),
+    /// While it is held, pads launch the second way.
+    Second,
     Command(String),
 }
 impl Deed {
@@ -114,6 +116,7 @@ impl Deed {
             "grid.scene" => Self::Scene(i),
             "grid.stop" => Self::StopTrack(i),
             "grid.stop-all" => Self::StopAll,
+            "grid.second" => Self::Second,
             "grid.left" => Self::Grid(-one, 0),
             "grid.right" => Self::Grid(one, 0),
             "grid.up" => Self::Grid(0, -one),

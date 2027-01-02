@@ -405,7 +405,7 @@ The takes of a slot lie in the same lanes, below the grid of the [page.launcher|
 
 # page.launcher
 title: Clip launcher
-see: page.follow, panel.slot-automation, page.bounce, page.cue, page.arranger, guide.older-pages
+see: page.launch-ways, page.follow, panel.slot-automation, page.bounce, page.cue, page.arranger, guide.older-pages
 A grid of clips: a row for every track and a column for every scene. Clips are started by hand, in any order, and wait for the next bar or another point of the grid, so they stay in time.
 Click a full slot to launch it, and the head of a column to launch the scene on every track. A track plays one clip at a time; a launched clip takes the place of the arrangement on its track until you return it. A clip in a slot is the same thing as one in the [page.clips|arrangement]: it has notes or events of its own, can be linked, and can go from one to the other. Drag a clip to another slot, and right-click it for its settings below the grid. A right click on the clip whose settings are on show clears its slot.
 A slot can hold [panel.slot-automation|automation] in place of music, and folders and buses have slots for it as well.
@@ -415,7 +415,8 @@ An empty slot on an armed track records. The recording ends at a launch point an
 At the right end of its first line, a clip that plays shows which round of its loop it is in. Where something [page.follow|follows] after so many plays, it also says how many rounds there will be, for example 3 of 4. If that waits for the launch grid, those rounds count as well. A clip that waits shows how many beats or bars it will take to begin, and one that is about to stop how many are left.
 You can edit a clip while it plays from its slot. <launcher.again> starts it once more at its next launch point, <launcher.again-now> at once, and “Again” below the grid does the first, or the second with a right click. While the piano roll or the audio editor shows the clip that plays, they have “Again” too, and “Here”: <launcher.again-cursor> starts it from the cursor of the editor, <launcher.again-cursor-now> without a wait. Each of them counts the rounds from one again.
 “Edits” says when such an edit is heard: at once, or whole with the next round, so that nobody hears half of it. A launch or a stop before that brings the newest version. What asks for more than other notes or another piece of audio, such as another instrument, is always heard at once. This is a setting of yours and not of the project.
-- Trigger starts the clip, Gate plays it while it is held, Toggle starts and stops it.
+- Trigger starts the clip, Gate plays it while it is held, Toggle starts and stops it. [page.launch-ways|Ways to launch] has the other settings: where a clip starts, what letting go of it does, and a second set of both for a launch with Alt held.
+- Full slots side by side make a [page.follow|block]. Brackets stand at its two ends, and small bars join the clips between them.
 - “Then” says what [page.follow|follows] after some plays or bars, for example the next clip or a random one.
 - “Track then” says what clips of the track do at their end if their own “Then” leaves it open: they go on, return to the arrangement, or go on to the next one.
 - “MIDI pads” launches the first scenes from the keys 36 to 51 of a MIDI device. For other keys and for single slots, [page.mappings|assign] them.
@@ -424,6 +425,21 @@ You can edit a clip while it plays from its slot. <launcher.again> starts it onc
 ! go.launcher
 - <bounce.in-place> turns the slot with the focus into audio, as a loop of the same length.
 ! launcher.*
+
+# page.launch-ways
+title: Ways to launch a clip
+see: page.launcher, page.follow, page.controllers, page.mappings, panel.ring
+Every clip has two sets of launch settings. A click or <launcher.launch> uses the first one. A click with Alt held, <launcher.second> or <launcher.scene-second> uses the second one, for example to drop a clip in at once that otherwise waits for the bar. The settings stand in pairs below the grid of the [page.launcher|launcher] and in the inspector, with the same words; those of the second way begin with a 2.
+- “Launch at” is the point that a launch waits for.
+- “Starts” is the place from which the clip plays. “Beginning” is where “Start at” says. “Takes over” goes on from the place of the clip that it replaces. “Goes on” begins where the clip last stopped. “In step” begins where the clip would be if it had played since the song began, or since the start of the loop that the song is in. It stays in step when the song goes round and when the tempo changes.
+- “Let go” is what happens when you let go of the slot. “Nothing” lets it play on. “Stop” stops it. “Back” brings back what the track played before, which can be a clip, the arrangement or silence. “Next action” goes on to what “Then” says, at once.
+Letting go counts for the pointer, the key, a finger, a pad or button of a controller, and a script. However short a press is, the clip begins at its launch point and plays for at least 100 ms. What letting go does comes then, at the next point that “Launch at” names. If you let go while the clip still waits, that is kept until it has begun. If something else was launched on the track by then, nothing more happens. A scene, a command in the palette and a clip that follows another one have nobody who holds them.
+“Mode” counts for both ways. Gate stops a clip when you let go, where no “Let go” says otherwise. A clip that does something when you let go starts as soon as it is pressed, so drag it by another slot or move it with the keys.
+A clip without a loop that starts in step plays from there to its end and is over. A recording begins at the beginning and every round of it is as long as the first; the next launch of the slot goes by “Starts”.
+“Default” follows the project. What that is stands below the grid once the head of a scene has the focus: “All” for the first way and “All 2” for the second. At first a launch the second way comes at once, from the beginning, and letting go does nothing.
+While a clip plays or waits after a launch the second way, a 2 in a frame stands in its slot. While you hold a clip, the slot says what letting go will do. Controllers, pages of remote controls and screen readers are told the same.
+! launcher.second launcher.scene-second launcher.set.starts* launcher.set.let-go* launcher.set.second-*
+! launcher.set.all-* launcher.set.legato
 
 # panel.slot-automation
 title: Automation in slots

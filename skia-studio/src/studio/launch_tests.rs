@@ -1912,3 +1912,6 @@ mod again;
 mod taking;
 #[path = "launch/sweep_tests.rs"]
 mod sweeps;
+
+#[path = "launch/way_tests.rs"]
+mod way_tests;

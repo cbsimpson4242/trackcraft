@@ -209,6 +209,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.bounce", "bounce.page"),
     ("page.rest", "view.arrange"),
     ("page.follow", "go.launcher"),
+    ("page.launch-ways", "go.launcher"),
     ("page.tempo", "view.arrange tempo.curve"),
     ("page.audio", "go.audio"),
     ("page.audio-device", "go.audio-device"),

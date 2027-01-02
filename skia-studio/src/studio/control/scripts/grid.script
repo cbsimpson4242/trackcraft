@@ -79,8 +79,13 @@ show to_clips = choose(mode_name() == "clips", "white", "dim")
 show to_notes = choose(mode_name() == "keys_played", "white", choose(mode_name() == "steps_written", "cyan", "dim"))
 show to_drums = choose(mode_name() == "drums_played", "white", choose(drums.ready, "dim", "off"))
 show stop_key = "red"
+# Held beside the pads, the button for clips launches them the second way.
 on to_clips pressed(v)
   enter clips
+  grid.second = on
+end
+on to_clips released
+  grid.second = off
 end
 on to_notes pressed(v)
   if mode_name() == "keys_played" and steps.ready

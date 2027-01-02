@@ -55,6 +55,8 @@ impl Studio {
             // With the round of its clip in the launcher, or how long that waits.
             let told = self.live.column(i).and_then(|j| self.live.told(i, j));
             strip.extend(told.map(|[text, _]| format!(", {text}")));
+            let how = self.live.column(i).and_then(|j| self.live.how(i, j)?.told());
+            strip.extend(how.map(|text| format!(", {text}")));
         }
         all.push(tool(g, "Track", strip, false));
         let page = self.view_page();

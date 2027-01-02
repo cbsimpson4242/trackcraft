@@ -173,13 +173,13 @@ impl After {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Next => "Next",
-            Self::Previous => "Previous",
-            Self::First => "First",
-            Self::Last => "Last",
-            Self::Random => "Random",
-            Self::Other => "Other",
-            Self::RoundRobin => "Round robin",
+            Self::Next => "Next in block",
+            Self::Previous => "Previous in block",
+            Self::First => "First of block",
+            Self::Last => "Last of block",
+            Self::Random => "Any of block",
+            Self::Other => "Other of block",
+            Self::RoundRobin => "Round the block",
             Self::Stop => "Stop",
             Self::Return => "Arrange",
             Self::Again => "Again",

@@ -70,6 +70,7 @@
   //   remote.next  remote.previous  device.next  device.previous
   //   grid.scene  grid.stop  grid.stop-all
   //   grid.left  grid.right  grid.up  grid.down
+  //   grid.second                        while held, pads launch the second way
   //   command.<name>
 
   // Pads that show and launch clips. "first" is the pad at the top left, and

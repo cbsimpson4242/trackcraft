@@ -335,6 +335,12 @@ fn counted() -> Vec<Counted> {
             "steps of 50, 10 or 1 cent",
             vec![grain("50 cents"), grain("10 cents"), grain("1 cent")],
         ),
+        (
+            "page.launch-ways",
+            "at least 100 ms",
+            vec![(crate::session::launcher::manner::LEAST * 1000 / u64::from(RATE)) as usize],
+        ),
+        ("page.launch-ways", "two sets of", vec![2]),
         ("page.launcher", "three times at most", vec![rounds::MARKS.into()]),
         ("panel.take-lanes", "one, two or three marks", vec![1, 2, rounds::MARKS.into()]),
         ("panel.take-lanes", "at most 512 of them", vec![MAX_TAKES]),

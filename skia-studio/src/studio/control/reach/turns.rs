@@ -26,6 +26,12 @@ impl Reach<'_> {
                 let unit = self.a.now.session.section(self.a.cursor).unit();
                 (quarters / unit).into()
             }),
+            Turn::Way => live.how(i, j).map_or(Value::None, |h| if h.second { 2 } else { 1 }.into()),
+            Turn::Release => {
+                let what = live.how(i, j).and_then(|h| h.release);
+                what.map_or(Value::None, |r| format!("{r:?}").to_lowercase().into())
+            }
+            Turn::Gone => live.how(i, j).map_or(Value::None, |h| h.gone.into()),
             Turn::Words => live
                 .told(i, j)
                 .map_or(Value::None, |[text, _]| text.into()),

@@ -88,6 +88,8 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("page.arranger", "the arrows go from track to track", Keys(&[("Up", "arrange.up"), ("Down", "arrange.down")])),
     ("page.arranger", "With Shift it moves along the song, with Alt it changes", WHEEL),
     ("page.clips", "with Ctrl held to copy it", Done("arrange_tests.rs", "clips_are_framed_clicked_moved_and_copied_together")),
+    ("page.launch-ways", "A click with Alt held", Done("launch/way_tests.rs", "alt_launches_the_second_way_by_pointer_and_key")),
+    ("page.launcher", "a launch with Alt held", Done("launch/way_tests.rs", "alt_launches_the_second_way_by_pointer_and_key")),
     ("page.clips", "dragging with Ctrl and Shift held", Done("clips/tests.rs", "with_ctrl_and_shift_a_dragged_copy_is_linked")),
     ("page.clips", "right edge with Ctrl held", Done("clips/tests.rs", "a_drag_at_the_right_edge_with_ctrl_repeats_and_plays")),
     ("page.clips", "Drag an edge with Alt held", Done(EDGES, "an_edge_does_what_the_clip_page_does_in_every_mode")),

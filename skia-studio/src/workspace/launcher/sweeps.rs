@@ -134,6 +134,7 @@ pub(super) fn cell(
     }
     if tall {
         let r = r - turn(d, live.told(row, j), l, r, y + 8.5, ink);
+        let r = r - super::signs(d, live.how(row, j), l, r, y + 8.5, ink);
         let word = match now {
             Now::Queued => "Queued",
             Now::Stopping => "Stopping",
@@ -279,7 +280,9 @@ pub(super) fn told(v: &View<'_>, (rail, j): (Rail, usize), x: &Sweep) -> String 
     };
     let what = about(s, rail, x);
     let more = super::secondary(v, rail, j);
-    format!("automation of {what}, {is}{mode}, {more}")
+    let hold = super::hold(v, x.cue(), row, j).unwrap_or_default();
+    let hold = hold.replace("drag to move, ", "");
+    format!("automation of {what}, {is}{mode}, {hold}{more}")
 }
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let (Part::Rail(id, _) | Part::RailLabel(id) | Part::RailStop(id) | Part::RailBack(id)) = part

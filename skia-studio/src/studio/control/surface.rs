@@ -45,6 +45,8 @@ pub struct Unit {
     sent: HashMap<(u8, usize), Vec<u8>>,
     /// Pads that are down, with their clips.
     down: Vec<(Signal, usize, usize)>,
+    /// The button is held with which pads launch the second way.
+    second: bool,
     motors: Option<Box<Motors>>,
 }
 impl Unit {
@@ -63,6 +65,7 @@ impl Unit {
         self.selected = None;
         self.grips.clear();
         self.down.clear();
+        self.second = false;
     }
     fn new(port: String, profile: Arc<Profile>, out: Option<Out>) -> Self {
         if let Some(out) = &out {
@@ -78,6 +81,7 @@ impl Unit {
             grips: HashMap::new(),
             sent: HashMap::new(),
             down: vec![],
+            second: false,
             motors,
             profile,
         }
@@ -190,7 +194,8 @@ impl Studio {
         let (i, j) = (unit.grid.0 + track as usize, unit.grid.1 + scene as usize);
         unit.down.retain(|d| d.0 != signal);
         unit.down.push((signal, i, j));
-        self.pad_press(i, j, true);
+        let second = unit.second;
+        self.by_way(second, |a| a.pad_press(i, j, true));
     }
     pub(in crate::studio) fn pad_press(&mut self, i: usize, j: usize, down: bool) {
         let s = &self.now.session;
@@ -250,6 +255,9 @@ impl Studio {
             return;
         }
         let pressed = matches!(m.value, Value::At(x, _) if x > 0.);
+        if c.deed == Deed::Second {
+            self.control.units[u].second = pressed;
+        }
         if !pressed {
             return;
         }
@@ -330,6 +338,8 @@ impl Studio {
                 Ok(())
             }
             Deed::StopAll => self.halt(None),
+            // Pads ask for it when they are pressed.
+            Deed::Second => Ok(()),
             Deed::Grid(x, y) => {
                 self.grid_move(u, *x as i32, *y as i32);
                 Ok(())
@@ -504,6 +514,7 @@ impl Studio {
             Deed::Scene(j) => return scene(unit.grid.1 + *j as usize),
             Deed::StopTrack(i) => self.live.holds(unit.grid.0 + *i as usize),
             Deed::StopAll => self.live.owns_any(),
+            Deed::Second => unit.second,
             // Lights where there is more to see.
             Deed::Grid(x, y) => match (*x, *y) {
                 (..=-1, _) => unit.grid.0 > 0,
