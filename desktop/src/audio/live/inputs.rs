@@ -115,7 +115,8 @@ impl Inputs {
                 .map(|_| Resampler::new(rate, own.hz()))
                 .collect(),
             heard: Vec::with_capacity(BLOCK * width),
-            waiting: vec![Vec::with_capacity(room); width],
+            // A copy of an empty list would have no room.
+            waiting: (0..width).map(|_| Vec::with_capacity(room)).collect(),
             feeds,
             state,
             step: 1. / own.of(FADE) as f32,
@@ -142,11 +143,14 @@ impl Inputs {
     fn have(&self) -> usize {
         self.waiting.first().map_or(0, Vec::len)
     }
+    /// So much may wait before no more is taken.
+    fn room(&self) -> usize {
+        self.waiting[0].capacity() - BLOCK * 8
+    }
     /// Take what has come.
     fn fill(&mut self) {
         let width = self.waiting.len();
-        let room = self.waiting[0].capacity() - BLOCK * 8;
-        while self.have() < room && self.drain.take(BLOCK, &mut self.heard) {
+        while self.have() < self.room() && self.drain.take(BLOCK, &mut self.heard) {
             for frame in self.heard.chunks_exact(width) {
                 for (k, pair) in frame.chunks(2).enumerate() {
                     let waiting = &mut self.waiting[k * 2..][..pair.len()];
@@ -177,9 +181,15 @@ impl Inputs {
     /// The device asks for so many frames of the timeline.
     pub fn call(&mut self, need: usize) {
         self.fill();
-        let have = self.have();
         self.calls += 1;
         let watches = self.calls <= WATCH;
+        // An input that began long before has more than there is room for. None
+        // of that is ever heard, so it makes room for what comes after it.
+        while watches && self.have() >= self.room().max(need + 1) {
+            self.drop_first(self.have() - need);
+            self.fill();
+        }
+        let have = self.have();
         let was = std::mem::replace(&mut self.dry, have < need);
         if self.dry {
             if !watches && !was {
@@ -191,6 +201,11 @@ impl Inputs {
         }
         if was && !watches {
             self.rise = self.edge;
+        }
+        if self.calls == WATCH / 2 {
+            // The first one finds what had gathered by then, and what had no
+            // room is told only after that.
+            self.least = usize::MAX;
         }
         let left = have - need;
         self.least = self.least.min(left);

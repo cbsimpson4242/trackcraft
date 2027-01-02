@@ -235,6 +235,25 @@ fn an_input_that_was_gone_is_as_quick_as_before() -> Result<()> {
     assert!(gap.iter().all(|f| f[0] == 0.));
     Ok(())
 }
+/// An output may open long after its input. By then more has come in than is
+/// ever kept, and none of it is heard later.
+#[test]
+fn an_input_that_ran_before_the_output_is_as_quick() -> Result<()> {
+    const EACH: f32 = 1e-6;
+    let mut p = Player::new(&alone()?, N)?;
+    p.sing(&[0], |i| i as f32 * EACH)?;
+    let v = p.voices.as_mut().context("nobody sings")?;
+    for _ in 0..100 {
+        v.mouth.hear(&[0f32; 2 * N], 2, 0, std::time::Instant::now());
+    }
+    let p = p.play(60, &[])?;
+    for k in [20, 40, 59] {
+        let at = k * N + N - 1;
+        let behind = at as f32 - p.heard[at][0] / EACH;
+        assert!(behind < (N + 1) as f32, "{behind} frames late in block {k}");
+    }
+    Ok(())
+}
 /// The input may run at a rate of its own, and the song may start and stop.
 #[test]
 fn an_input_at_another_rate_never_runs_dry() -> Result<()> {
