@@ -212,6 +212,7 @@ impl Stage {
             label: String::new(),
             around: false,
             down: false,
+            eased: false,
         }];
         heard.modulation.list = vec![one];
         let (s, len) = self.phrase(heard, Phrase::Line)?;

@@ -123,6 +123,8 @@ mod front_tests;
 #[cfg(test)]
 mod carry_tests;
 #[cfg(test)]
+mod eased_tests;
+#[cfg(test)]
 mod hand_tests;
 #[cfg(test)]
 mod reach_tests;

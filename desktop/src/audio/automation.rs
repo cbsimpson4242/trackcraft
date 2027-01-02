@@ -1623,9 +1623,16 @@ fn gather(s: &Session, owner: Owner, all: bool) -> Vec<Param> {
                 id: x.id,
             }));
         }
-        if !p.is_empty() {
-            out.extend((0..4).map(Param::Macro));
-        }
+    }
+    // Those of older projects are there while something uses them.
+    fn macros<'a>(out: &mut Vec<Param>, p: &sound::Patch, lie: impl Iterator<Item = &'a Param>, all: bool) {
+        let lie: Vec<&Param> = lie.map(Param::base).collect();
+        let used = |n: &u8| {
+            let source = sound::Source::ALL[4 + *n as usize];
+            let routed = p.routes.iter().any(|r| r.source == source);
+            all && !p.is_empty() || routed || p.macros[*n as usize] != 0. || lie.contains(&&Param::Macro(*n))
+        };
+        out.extend((0..4).filter(used).map(Param::Macro));
     }
     match owner {
         Owner::PROJECT => {
@@ -1643,6 +1650,7 @@ fn gather(s: &Session, owner: Owner, all: bool) -> Vec<Param> {
             sends(&mut out, &b.sends);
             out.extend(RESPONSES.map(Param::Sidechain));
             modules(&mut out, &b.effects);
+            macros(&mut out, &b.effects, b.curves.iter().map(|c| &c.param), all);
         }
         Owner::Slot(..) => {}
         Owner::Track(i) | Owner::Clip(i, _) => {
@@ -1756,6 +1764,7 @@ fn gather(s: &Session, owner: Owner, all: bool) -> Vec<Param> {
                 }));
             }
             modules(out, &l.sound);
+            macros(out, &l.sound, params(l).into_iter(), all);
             let quick = (l.fx == Fx::Filter).then_some((0, Fx::Filter));
             let chain = device_ids(l).into_iter().zip(l.chain.iter().map(|d| d.fx));
             for (device, fx) in quick.into_iter().chain(chain) {
@@ -3233,6 +3242,14 @@ impl Line {
     pub fn sways(&self) -> bool {
         self.sway.is_some()
     }
+    /// The setting glides to some of what modulators give.
+    pub(super) fn eases(&self) -> bool {
+        self.sway.as_ref().is_some_and(Sway::eases)
+    }
+    /// Where a value of this line goes with what it glides to, on a frame.
+    pub(super) fn eased(&self, v: f32, frame: u64) -> f32 {
+        self.sway.as_ref().map_or(v, |s| s.eased(v, self.heard(frame)))
+    }
     /// The signal reaches this line so many frames after it was read.
     pub(super) fn behind(&mut self, frames: usize) {
         self.lag = frames as u64;
@@ -3506,7 +3523,7 @@ impl Line {
         on.then(|| (frame + self.shift as i64).max(0) as u64)
     }
     /// Performance frame of the sound that is here while `frame` is read.
-    fn heard(&self, frame: u64) -> i64 {
+    pub(super) fn heard(&self, frame: u64) -> i64 {
         frame.wrapping_add(self.shift).wrapping_sub(self.lag) as i64
     }
     /// Timeline frame of a performance frame, in the lap it belongs to.

@@ -26,6 +26,7 @@ use crate::{
         bank::Bank,
         control::Goal,
         notefx::{self, nest::DEEP},
+        older,
         rig::{Cell, Kind, Rig, Way, LIMIT},
         sequence::Sequence,
         Lane, Session, Track,
@@ -430,6 +431,16 @@ impl Session {
     /// error, some of them may be there: work on a copy, as every edit does.
     pub fn put_rack(&mut self, site: impl Into<Site>, rack: &Rack, to: Put) -> Result<Done> {
         let site = site.into();
+        let owner = site.owner.host();
+        let before = older::sheeted(self, owner);
+        let done = self.put_from(site, rack, to)?;
+        if !before {
+            // Chains inside of it may come from an older release.
+            older::arrived(self, owner);
+        }
+        Ok(done)
+    }
+    fn put_from(&mut self, site: Site, rack: &Rack, to: Put) -> Result<Done> {
         if !rack.away {
             return self.put_here(site, rack, to);
         }

@@ -290,7 +290,7 @@ pub(super) fn mover(
         }
         let by = (d.real() - 0.5) * 0.5;
         let to = d.pick(list);
-        if !session::older::is_old(&to) {
+        if !marks::old(&to) {
             let _ = modulation::assign(s, owner, id, (n % outs) as u8, &to, by);
         }
     }

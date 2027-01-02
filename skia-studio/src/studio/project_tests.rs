@@ -706,7 +706,11 @@ fn newer_devices_patches_and_note_curves_are_carried_along() -> Result<()> {
     }
     a.tidy();
     // Copying is an edit where it lands, so the clips have their own notes there.
-    let want = a.now.session.phrased()?.tracks[keys_at].lane.clone();
+    // The rack has the sheet of an older release, which arrives as modulators.
+    let mut want = a.now.session.phrased()?;
+    want.bring_up_to_date();
+    let want = want.tracks[keys_at].lane.clone();
+    assert!(want.sound.routes.is_empty() && want.modulation.list.len() == 1);
     let ear_of = |l: &session::Lane| l.modular.node(ear).map(|n| n.params[0] as u16);
 
     // Two whole tracks. The patch goes on hearing the copy of the first.
@@ -720,6 +724,7 @@ fn newer_devices_patches_and_note_curves_are_carried_along() -> Result<()> {
     assert!(id != 0 && ear_of(&there[1].lane) == Some(id));
     let l = &there[1].lane;
     assert_eq!((&l.sound, &l.curves), (&want.sound, &want.curves));
+    assert_eq!(l.modulation, want.modulation);
     assert_eq!(l.sequence, want.sequence);
     let song = render(&a.now.session)?;
     assert!(song.iter().any(|x| x.abs() > 0.01));
