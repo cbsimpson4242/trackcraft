@@ -140,9 +140,9 @@ def look(english, own, glossary):
             wrong.append(f'{at}: it needs {" and ".join(f or "one text" for f in forms)}')
             continue
         whole = text.key()[2]
-        if e.short is not None and (forms != [''] or lang.places(e.short) != lang.places(whole) or '\n' in e.short
-                                    or not 0 < len(e.short) < len(e.own[''])):
-            wrong.append(f'{at}: its shorter wording is not shorter, or has other places, or the text has forms: {e.short}')
+        if e.short is not None and (lang.places(e.short) != lang.places(whole) or '\n' in e.short
+                                    or not 0 < len(e.short) < max(map(len, e.own.values()))):
+            wrong.append(f'{at}: its shorter wording is not shorter, or has other places: {e.short}')
         for form, words in e.own.items():
             # A form for exactly one may say "a clip" and leave the number out.
             if lang.places(words) != lang.places(whole) and \

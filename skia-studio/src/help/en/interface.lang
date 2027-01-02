@@ -7809,9 +7809,6 @@ plural other:
 # lang.file.its-shorter-wording-is-not-shorter-or
 < its shorter wording is not shorter, or has other places
 
-# lang.file.only-a-text-without-places-and-forms
-< a text with forms cannot have a shorter wording
-
 # lang.file.its-shorter-wording-is-not-shorter
 < its shorter wording is not shorter
 
@@ -51940,8 +51937,14 @@ plural other:
 # workspace.curves.remove-step
 < Remove step
 
+# workspace.curves.time-grid-off
+< Time grid off
+
 # workspace.curves.time-grid
 < Time grid {parts}
+
+# workspace.curves.level-grid-off
+< Level grid off
 
 # workspace.curves.level-grid
 < Level grid {parts}

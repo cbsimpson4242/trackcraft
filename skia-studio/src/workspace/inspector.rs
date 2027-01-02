@@ -161,7 +161,13 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 let own = t.lane.rigged().map_or(t.lane.instrument().is_some(), |r| !r.name.is_empty());
                 match own || name.starts_with("FM") || name.starts_with("XY") {
                     true => name,
-                    false => lang::lower(&name),
+                    false => {
+                        let low = lang::lower(&name);
+                        if let Some(short) = lang::shorter(&name) {
+                            lang::could_be(&low, || lang::lower(&short));
+                        }
+                        low
+                    }
                 }
             }
             Some(Instrument::Patch) | None => say("audio").into(),
@@ -184,7 +190,13 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         // The number stands on the track as well, so it is the first to go
         // where longer words need the room.
         let kind = match d.measure(own(&whole), 9.) > w - 24. {
-            true => shortened(whole, capital(&kind)),
+            true => {
+                let less = capital(&kind);
+                if let Some(short) = lang::shorter(&kind) {
+                    lang::could_be(&less, || capital(&short));
+                }
+                shortened(whole, less)
+            }
             false => whole,
         };
         (t.lane.name.clone(), kind, hue(v, i), peak(v, i))

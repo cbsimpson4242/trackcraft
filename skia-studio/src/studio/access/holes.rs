@@ -316,7 +316,7 @@ impl Judge {
                     _ => false,
                 };
                 if before {
-                    let what = format!("{} comes after {}", path(t, *b), path(t, *a));
+                    let what = format!("{} at {y:?} comes after {} at {x:?}", path(t, *b), path(t, *a));
                     say(format!("out of order in {:?}", t.nodes[i].role), what);
                     return;
                 }

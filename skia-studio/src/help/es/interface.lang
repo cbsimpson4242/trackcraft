@@ -10492,10 +10492,6 @@ plural other:
 < its shorter wording is not shorter, or has other places
 > su versión corta no es más corta o tiene otros marcadores
 
-# lang.file.only-a-text-without-places-and-forms
-< a text with forms cannot have a shorter wording
-> un texto con formas no puede tener una versión corta
-
 # lang.file.its-shorter-wording-is-not-shorter
 < its shorter wording is not shorter
 > su redacción más corta no es más corta
@@ -21376,6 +21372,7 @@ plural other:
 >one {n} compás
 >many {n} de compases
 >other {n} compases
+~ {n} c.
 
 # bounce.until-silent
 < Until silent
@@ -39798,7 +39795,7 @@ plural other:
 # controls.the-part-of-this-page-device-monitors
 < The part of this page: device, monitors, connectors, hardware and more
 > La parte de esta página: dispositivo, monitores, conectores, hardware y más
-~ La parte de esta página
+~ Parte mostrada
 
 # controls.back-to-settings
 < Back to settings
@@ -47195,6 +47192,7 @@ plural other:
 # edit.out
 < out
 > de salida
+~ sale
 
 # edit.fade-ctrl-z-to-undo
 < Fade {side}: {shape}   •   Ctrl+Z to undo
@@ -67678,7 +67676,7 @@ plural other:
 # wires.missing
 < {name} (missing)
 > {name} (falta)
-~ ¿{name}?
+~ {name}?
 
 # wires.from
 < from
@@ -69729,10 +69727,20 @@ plural other:
 < Remove step
 > Quitar paso
 
+# workspace.curves.time-grid-off
+< Time grid off
+> Cuadrícula de tiempo desactivada
+~ Tiempo: no
+
 # workspace.curves.time-grid
 < Time grid {parts}
 > Cuadrícula de tiempo {parts}
 ~ Tiempo {parts}
+
+# workspace.curves.level-grid-off
+< Level grid off
+> Cuadrícula de nivel desactivada
+~ Nivel: no
 
 # workspace.curves.level-grid
 < Level grid {parts}
@@ -72241,7 +72249,7 @@ plural other:
 # workspace.roll.preview-off
 < Preview off
 > Preescucha desactivada
-~ Sin escucha
+~ Sin oír
 
 # workspace.roll.keys
 < Keys  {key_of}

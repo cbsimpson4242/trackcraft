@@ -754,8 +754,8 @@ pub fn whole(n: f64) -> usize {
 pub fn several(n: usize, one: &'static str, many: &'static str, all: &[(&str, &dyn Show)]) -> String {
     let values: Vec<_> = all.iter().map(|(name, v)| (*name, v.show())).collect();
     let find = |name: &str| values.iter().find(|v| v.0 == name).map(|v| &*v.1);
-    if let Some(parts) = now().and_then(|t| t.several(n, one, many)) {
-        return rules::fill(parts, &find);
+    if let Some(made) = now().and_then(|t| t.several(n, one, many, &find)) {
+        return made;
     }
     #[cfg(test)]
     if now().is_some() {
@@ -801,7 +801,7 @@ macro_rules! ensure {
 pub trait Context<T, E>: ::anyhow::Context<T, E> + Sized {
     fn context<C: Show>(self, what: C) -> anyhow::Result<T> {
         match what.word() {
-            Some(t) => ::anyhow::Context::context(self, say(t)),
+            Some(t) => ::anyhow::Context::with_context(self, || say(t)),
             None => ::anyhow::Context::with_context(self, || what.show().into_owned()),
         }
     }

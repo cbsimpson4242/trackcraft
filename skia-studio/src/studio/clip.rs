@@ -915,13 +915,16 @@ impl Studio {
         &mut self,
         edit: Edit,
         doing: &'static str,
-        done: impl Into<String>,
+        done: impl lang::Show,
     ) -> Result<()> {
-        let done = done.into();
+        let done = done.show().into_owned();
         if self.any_clip()?.reel.is_some() || self.events_shown() {
             // How to undo it is said there for every edit.
-            let done = done.trim_end_matches("   •   Ctrl+Z to undo");
-            return self.events_warp(edit, doing, done.into());
+            let done = match done.rsplit_once("   •   ") {
+                Some((done, undo)) if undo == say("Ctrl+Z to undo") => done.into(),
+                _ => done,
+            };
+            return self.events_warp(edit, doing, done);
         }
         if edit != Edit::Reset {
             let (edit, done) = (edit.clone(), done.clone());

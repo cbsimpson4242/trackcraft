@@ -41,8 +41,8 @@ impl Report {
     pub fn is_empty(&self) -> bool {
         self.done.is_empty() && self.kept.is_empty()
     }
-    fn keep(&mut self, what: impl Into<String>, why: impl Into<String>) {
-        self.kept.push((what.into(), why.into()));
+    fn keep(&mut self, what: impl Into<String>, why: impl crate::lang::Show) {
+        self.kept.push((what.into(), why.show().into_owned()));
     }
     /// One line for the status bar.
     pub fn line(&self) -> String {

@@ -10483,10 +10483,6 @@ plural other:
 < its shorter wording is not shorter, or has other places
 > die kürzere Fassung ist nicht kürzer oder hat andere Platzhalter
 
-# lang.file.only-a-text-without-places-and-forms
-< a text with forms cannot have a shorter wording
-> ein Text mit Formen kann keine kürzere Fassung haben
-
 # lang.file.its-shorter-wording-is-not-shorter
 < its shorter wording is not shorter
 > sein kürzerer Wortlaut ist nicht kürzer
@@ -29269,7 +29265,7 @@ plural other:
 # commands.write-key-list
 < Write key list
 > Tastenliste schreiben
-~ Liste schreiben
+~ Als Liste
 
 # commands.save-every-action-and-its-keys-as
 < Save every action and its keys as a Markdown file in Music/TrackCraft/Skia
@@ -68648,6 +68644,7 @@ plural other:
 # workspace.in-to-out
 < In to out
 > Ein zu Aus
+~ Ein/Aus
 
 # workspace.stop-playback
 < Stop playback
@@ -69668,9 +69665,17 @@ plural other:
 < Remove step
 > Stufe entfernen
 
+# workspace.curves.time-grid-off
+< Time grid off
+> Zeitraster aus
+
 # workspace.curves.time-grid
 < Time grid {parts}
 > Zeitraster {parts}
+
+# workspace.curves.level-grid-off
+< Level grid off
+> Pegelraster aus
 
 # workspace.curves.level-grid
 < Level grid {parts}

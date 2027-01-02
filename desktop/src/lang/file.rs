@@ -15,7 +15,8 @@
 //! < Play or pause                  the English that it was written for
 //! > Abspielen oder anhalten
 //! ~ Abspielen                      shorter, for where the other has no room,
-//!                                  with the same places if there are any
+//!                                  with the same places if there are any. One
+//!                                  stands for all forms
 //!
 //! # hearing.moved-to
 //! < {name} was moved to {bus}      places may stand in any order
@@ -368,7 +369,13 @@ impl Tongue {
         let Some(short) = short.map(str::trim) else { return Ok(()) };
         let word = match self.words.get(entry.key()) {
             Some(Words::Plain(word)) => word,
-            Some(Words::Parts(parts)) => {
+            Some(words) => {
+                // One for all forms: the last of them is for any number.
+                let all = match words {
+                    Words::Forms(all) => all.as_slice(),
+                    Words::Parts(parts) => std::slice::from_ref(parts),
+                    _ => &[],
+                };
                 let places = |parts: &[Part]| {
                     let all = parts.iter().filter_map(|p| match p {
                         Part::Place(name) => Some(name.clone()),
@@ -377,13 +384,15 @@ impl Tongue {
                     all.collect::<BTreeSet<_>>()
                 };
                 let less = rules::parts(short);
-                if places(&less) != places(parts) || short.chars().count() >= written(parts).chars().count() {
+                let long = |parts: &Vec<Part>| written(parts).chars().count();
+                let most = all.iter().map(long).max().unwrap_or(0);
+                if all.last().map(|a| places(a)) != Some(places(&less)) || short.chars().count() >= most {
                     return Err("its shorter wording is not shorter, or has other places");
                 }
                 self.brief.insert(entry.key(), less);
                 return Ok(());
             }
-            _ => return Err("a text with forms cannot have a shorter wording"),
+            None => return Ok(()),
         };
         if short.is_empty() || short.contains(['\n', '{', '}']) || short.chars().count() >= word.chars().count() {
             return Err("its shorter wording is not shorter");
@@ -533,21 +542,27 @@ impl Tongue {
         }
     }
     /// The form for so many.
-    pub(super) fn several(&self, n: usize, one: &str, many: &str) -> Option<&[Part]> {
-        match self.words.get(format!("{one}{OR}{many}").as_str()) {
-            Some(Words::Forms(all)) => {
-                let form = self.forms.iter().position(|(_, rule)| rule.holds(n as u64))?;
-                all.get(form).map(Vec::as_slice)
-            }
-            _ => None,
-        }
+    pub(super) fn several<'a>(
+        &self,
+        n: usize,
+        one: &str,
+        many: &str,
+        find: &dyn Fn(&str) -> Option<&'a str>,
+    ) -> Option<String> {
+        let key = format!("{one}{OR}{many}");
+        let Some(Words::Forms(all)) = self.words.get(key.as_str()) else { return None };
+        let form = self.forms.iter().position(|(_, rule)| rule.holds(n as u64))?;
+        let parts = all.get(form)?;
+        let made = rules::fill(parts, find);
+        self.abridge(&key, parts, find, &made);
+        Some(made)
     }
     pub(super) fn count(&self, n: usize, one: &str) -> String {
         let (single, many) = (format!("{{n}} {one}"), format!("{{n}} {one}s"));
         let number = n.to_string();
         let find = |_: &str| Some(number.as_str());
-        match self.several(n, &single, &many) {
-            Some(parts) => rules::fill(parts, &find),
+        match self.several(n, &single, &many, &find) {
+            Some(made) => made,
             None => format!("{n} {one}{}", if n == 1 { "" } else { "s" }),
         }
     }

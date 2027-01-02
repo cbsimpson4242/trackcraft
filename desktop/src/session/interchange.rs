@@ -129,11 +129,11 @@ impl Report {
     pub fn lost(&mut self, text: impl Show) {
         self.add(Fate::Dropped, text.show().into_owned());
     }
-    pub fn turned(&mut self, text: impl Into<String>) {
-        self.add(Fate::Turned, text.into());
+    pub fn turned(&mut self, text: impl Show) {
+        self.add(Fate::Turned, text.show().into_owned());
     }
-    pub fn stayed(&mut self, text: impl Into<String>) {
-        self.add(Fate::Stayed, text.into());
+    pub fn stayed(&mut self, text: impl Show) {
+        self.add(Fate::Stayed, text.show().into_owned());
     }
     pub fn count(&self, fate: Fate) -> usize {
         self.0.iter().filter(|l| l.0 == fate).count()

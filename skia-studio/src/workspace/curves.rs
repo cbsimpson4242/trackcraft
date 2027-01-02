@@ -119,12 +119,6 @@ fn stepper(
     d.center(x + w / 2., y + 11., 11., &text, MID);
     w + 6.
 }
-fn parts(n: usize) -> String {
-    match n {
-        0 => say("off").into(),
-        n => format!("1/{n}"),
-    }
-}
 /// The button on a page that has a curve, which ends at `right`. Returns where
 /// it begins.
 pub(super) fn opener(d: &mut Draw<'_>, v: &View<'_>, right: f32, y: f32) -> f32 {
@@ -446,11 +440,17 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     ty += 28.;
     let mut bx = left;
     if !limits.even {
-        let text = told!("Time grid {parts}", parts = parts(b.grid.across));
+        let text = match b.grid.across {
+            0 => lang::say("Time grid off").to_string(),
+            n => told!("Time grid {parts}", parts = format!("1/{n}")),
+        };
         let pair = (Do::Time(-1), Do::Time(1));
         bx += stepper(d, v, pair, (bx, ty), 146., &text);
     }
-    let text = told!("Level grid {parts}", parts = parts(b.grid.up));
+    let text = match b.grid.up {
+        0 => lang::say("Level grid off").to_string(),
+        n => told!("Level grid {parts}", parts = format!("1/{n}")),
+    };
     let pair = (Do::Level(-1), Do::Level(1));
     bx += stepper(d, v, pair, (bx, ty), 146., &text) + 6.;
     bx += press(d, v, Do::Backward, (bx, ty), "Backwards", false);

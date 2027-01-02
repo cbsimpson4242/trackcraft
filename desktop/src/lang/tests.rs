@@ -82,12 +82,13 @@ fn each_number_has_its_form_in_both_languages() {
             let Some(one) = e.one else { continue };
             for n in numbers {
                 let english = parts(if n == 1 { one } else { e.text });
-                let Some(own) = tongue.several(n, one, e.text) else {
+                let find = |place: &str| Some(if place == "n" { "\u{1}" } else { "x" });
+                let Some(own) = tongue.several(n, one, e.text, &find) else {
                     assert!(tongue.report.waiting > 0, "{}: {}", tongue.code, e.name);
                     continue;
                 };
-                let has = |all: &[Part]| all.contains(&Part::Place("n".into()));
-                assert!(n == 1 || has(own) == has(&english), "{} {n}: {}", tongue.code, e.name);
+                let has = english.contains(&Part::Place("n".into()));
+                assert!(n == 1 || own.contains('\u{1}') == has, "{} {n}: {}", tongue.code, e.name);
             }
         }
     }
@@ -302,6 +303,21 @@ fn a_text_that_is_put_together_can_be_shorter_as_well() {
     // One that loses what stands in its place is none.
     assert_eq!(less(&file("~ fehlt"), "Out 42"), None);
     assert_eq!(read(&file("~ fehlt")).report.lines.len(), 1);
+}
+#[test]
+fn a_number_of_things_can_be_shorter_as_well() {
+    let bar = Texts::all().all.iter().find(|e| e.text == "{n} bars" && e.one.is_some()).unwrap().name;
+    let head = "language: X\ncode: x\nplural one: n = 1\nplural other:\n";
+    let file = |less: &str| format!("{head}# {bar}\n>one {{n}} compás\n>other {{n}} compases\n~ {less}\n");
+    holding(Some(read(&file("{n} c."))), || {
+        for (n, whole, less) in [(1, "1 compás", "1 c."), (16, "16 compases", "16 c.")] {
+            assert_eq!(count(n, "bar"), whole);
+            assert_eq!(shorter(whole).as_deref(), Some(less));
+        }
+    });
+    for wrong in ["c.", "{n} compases y más"] {
+        assert_eq!(whys(&read(&file(wrong)).report).len(), 1, "{wrong}");
+    }
 }
 #[test]
 fn a_shorter_wording_is_there_for_where_a_word_has_no_room() {

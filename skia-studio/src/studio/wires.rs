@@ -421,17 +421,21 @@ impl Studio {
         s.find_tunings(&book.tunings);
         s.replant(names, sides, (&there.0, &there.1))
     }
-    /// The name of a port, or its numbers, and whether it is there.
-    pub(super) fn jack_name(&self, input: bool, jack: Jack) -> String {
+    /// The name of a port, or its numbers.
+    fn jack_called(&self, input: bool, jack: Jack) -> String {
         let (io, book) = (self.device(), &self.wires.book);
         let side = match input {
             true => book.inputs(&io),
             false => book.outputs(&io),
         };
-        let name = side.named(jack).unwrap_or_else(|| {
+        side.named(jack).unwrap_or_else(|| {
             let word = if input { "In" } else { "Out" };
             told!("{word} {jack}", word, jack = jack.label())
-        });
+        })
+    }
+    /// The same, and whether it is there.
+    pub(super) fn jack_name(&self, input: bool, jack: Jack) -> String {
+        let name = self.jack_called(input, jack);
         match self.jack_there(input, jack) {
             true => name,
             false => told!("{name} (missing)", name),
@@ -586,7 +590,7 @@ impl Studio {
                 let word = if input { "from" } else { "to" };
                 all.push(Gone {
                     name: told!("{name} {word}", name = known(name), word = known(word)),
-                    wants: self.jack_name(input, jack).replace(" (missing)", ""),
+                    wants: self.jack_called(input, jack),
                     from,
                 });
             }
