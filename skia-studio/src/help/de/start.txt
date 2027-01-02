@@ -60,7 +60,7 @@ Das ist ein Weg vom leeren Projekt bis zur Datei. Die Reihenfolge ist dir überl
 - Öffne mit <go.midi> die Seite MIDI und wähl „Neue Sequenz“. Das fügt eine Spur mit einer leeren Sequenz und einem Instrument hinzu.
 - <go.notes> öffnet die [page.piano|Pianorolle]. Zieh auf dem Raster, um Noten zu zeichnen. <transport.play> spielt ab und macht Pause.
 - Wähl mit <go.instrument> ein anderes Instrument oder einen anderen Klang.
-- Füg mit <go.sound> und „Hinzufügen oder entfernen“ unter Kette einen Effekt hinzu.
+- Füg mit <go.sound> und „Hinzufügen oder entfernen“ einen Effekt hinzu.
 - Stimm die Spuren mit <view.mix> im Mixer ab, dann geh mit <view.arrange> zurück.
 - Speicher mit <file.save>, und schreib mit <file.export> eine Audiodatei.
 
@@ -97,6 +97,7 @@ Alles wird in der Sprache des Programms gesagt, und der Screenreader erfährt, w
 - Seiten mit Zeilen von Reglern, der Mixer, der Inspektor, die Kette der Geräte, Menüs und Fragen, Textfelder, die Befehlspalette, die Tastenkürzel, der Browser, das Handbuch und die Tour.
 - Das Arrangement: Spuren, Ordner und Clips mit ihren Namen und Plätzen in Takten. Takes, markierte Zeit und der Punkt, der in einer [page.lanes|Automations-Lane] gewählt ist.
 - Die Events eines Audioclips mit Platz, Gain und ob sie stumm sind, und die Punkte einer [panel.curves|gezeichneten Kurve] in ihrem großen Fenster.
+- Die Zyklen einer [panel.wavetable|Wavetable], die Stellen ihrer Welle und ihre Obertöne mit Pegeln und Phasen.
 - Die [page.piano|Pianorolle]: die Note unter dem Cursor mit Tonhöhe, Platz, Länge und Anschlagstärke, oder was dort ist, wenn keine da ist.
 - Die [page.modular|Patch-Fläche]: das Modul, die Buchse oder der Drehregler mit dem Fokus, und alle Module in einer Liste.
 - Über den Screenreader kannst du Regler drücken, erhöhen und senken, einen Wert setzen, Zeilen wählen und den Text eines Felds ändern. Er tut, was die Taste oder ein Klick tut, und ein Schritt Rückgängig nimmt es zurück.

@@ -294,7 +294,7 @@ pub(in crate::session) fn write_later(new: &Arc<Fresh>) {
 fn hire(list: &mut List) {
     while list.threads < hands() {
         let made = std::thread::Builder::new()
-            .name(told!("stretch {threads}", threads = list.threads))
+            .name(format!("stretch {}", list.threads))
             .spawn(write);
         if made.is_err() {
             break;

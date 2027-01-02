@@ -7767,216 +7767,6 @@ plural other:
 # audio.wavetable.supply.recorded
 < Recorded
 
-# audio.wavetable.supply.pulse-to-needle
-< Pulse to needle
-
-# audio.wavetable.supply.two-saws-apart
-< Two saws apart
-
-# audio.wavetable.supply.three-saws-apart
-< Three saws apart
-
-# audio.wavetable.supply.triangle-leans-over
-< Triangle leans over
-
-# audio.wavetable.supply.sine-squeezed
-< Sine squeezed
-
-# audio.wavetable.supply.triangle-to-square
-< Triangle to square
-
-# audio.wavetable.supply.saw-to-square
-< Saw to square
-
-# audio.wavetable.supply.two-pulses
-< Two pulses
-
-# audio.wavetable.supply.arch-to-spike
-< Arch to spike
-
-# audio.wavetable.supply.steps-of-a-stair
-< Steps of a stair
-
-# audio.wavetable.supply.all-one-by-one
-< All one by one
-
-# audio.wavetable.supply.odd-one-by-one
-< Odd one by one
-
-# audio.wavetable.supply.even-ones-join
-< Even ones join
-
-# audio.wavetable.supply.octaves-stack-up
-< Octaves stack up
-
-# audio.wavetable.supply.octaves-and-fifths
-< Octaves and fifths
-
-# audio.wavetable.supply.primes-come-in
-< Primes come in
-
-# audio.wavetable.supply.one-climbs-the-row
-< One climbs the row
-
-# audio.wavetable.supply.a-crowd-climbs
-< A crowd climbs
-
-# audio.wavetable.supply.saw-opens-up
-< Saw opens up
-
-# audio.wavetable.supply.square-opens-up
-< Square opens up
-
-# audio.wavetable.supply.every-third
-< Every third
-
-# audio.wavetable.supply.gaps-wander
-< Gaps wander
-
-# audio.wavetable.supply.a-to-i
-< A to I
-
-# audio.wavetable.supply.u-to-a
-< U to A
-
-# audio.wavetable.supply.o-to-e
-< O to E
-
-# audio.wavetable.supply.i-to-u
-< I to U
-
-# audio.wavetable.supply.all-five-low
-< All five, low
-
-# audio.wavetable.supply.all-five-high
-< All five, high
-
-# audio.wavetable.supply.mouth-opens
-< Mouth opens
-
-# audio.wavetable.supply.throat
-< Throat
-
-# audio.wavetable.supply.two-throats-cross
-< Two throats cross
-
-# audio.wavetable.supply.through-the-nose
-< Through the nose
-
-# audio.wavetable.supply.saw-over-saw-near
-< Saw over saw, near
-
-# audio.wavetable.supply.saw-over-saw-far
-< Saw over saw, far
-
-# audio.wavetable.supply.sine-starts-over
-< Sine starts over
-
-# audio.wavetable.supply.sine-fades-out
-< Sine fades out
-
-# audio.wavetable.supply.square-starts-over
-< Square starts over
-
-# audio.wavetable.supply.square-fades-out
-< Square fades out
-
-# audio.wavetable.supply.triangle-starts-over
-< Triangle starts over
-
-# audio.wavetable.supply.bell-of-waves
-< Bell of waves
-
-# audio.wavetable.supply.pulse-starts-over
-< Pulse starts over
-
-# audio.wavetable.supply.two-at-once
-< Two at once
-
-# audio.wavetable.supply.sine-folds
-< Sine folds
-
-# audio.wavetable.supply.triangle-folds
-< Triangle folds
-
-# audio.wavetable.supply.sine-folds-aside
-< Sine folds aside
-
-# audio.wavetable.supply.round-folds
-< Round folds
-
-# audio.wavetable.supply.folds-of-two
-< Folds of two
-
-# audio.wavetable.supply.folds-in-folds
-< Folds in folds
-
-# audio.wavetable.supply.pressed-flat
-< Pressed flat
-
-# audio.wavetable.supply.wraps-round
-< Wraps round
-
-# audio.wavetable.supply.fewer-bits
-< Fewer bits
-
-# audio.wavetable.supply.leans-on-itself
-< Leans on itself
-
-# audio.wavetable.supply.small-bell
-< Small bell
-
-# audio.wavetable.supply.large-bell
-< Large bell
-
-# audio.wavetable.supply.electric-keys
-< Electric keys
-
-# audio.wavetable.supply.sheet-of-metal
-< Sheet of metal
-
-# audio.wavetable.supply.pipe-struck
-< Pipe struck
-
-# audio.wavetable.supply.brass-swells
-< Brass swells
-
-# audio.wavetable.supply.reed-swells
-< Reed swells
-
-# audio.wavetable.supply.chain-of-three
-< Chain of three
-
-# audio.wavetable.supply.gong
-< Gong
-
-# audio.wavetable.supply.band-climbs
-< Band climbs
-
-# audio.wavetable.supply.thin-band-climbs
-< Thin band climbs
-
-# audio.wavetable.supply.noise-opens-up
-< Noise opens up
-
-# audio.wavetable.supply.noise-thins-out
-< Noise thins out
-
-# audio.wavetable.supply.two-bands-cross
-< Two bands cross
-
-# audio.wavetable.supply.tone-into-noise
-< Tone into noise
-
-# audio.wavetable.supply.dust-to-storm
-< Dust to storm
-
-# audio.wavetable.supply.wind-over-a-pipe
-< Wind over a pipe
-
-# audio.wavetable.supply.combed-noise
-< Combed noise
-
 # lang.file.line
 < Line {line}: {why}
 
@@ -9710,13 +9500,13 @@ plural other:
 # session.interchange.multisample.sf2.scale-tuning
 < Scale tuning
 
-# session.interchange.multisample.sf2.this-is-not-a-soundfont-2-file
+# session.interchange.multisample.sf2.this-is-not-a-sf2-file
 < This is not an SF2 file
 
-# session.interchange.multisample.sf2.this-soundfont-holds-no-presets
+# session.interchange.multisample.sf2.this-sf2-file-holds-no-presets
 < This SF2 file holds no presets
 
-# session.interchange.multisample.sf2.the-tables-of-this-soundfont-are-too
+# session.interchange.multisample.sf2.the-tables-of-this-sf2-file-are-too
 < The tables of this SF2 file are too large
 
 # session.interchange.multisample.sf2.modulators
@@ -12600,9 +12390,6 @@ plural other:
 # session.stretch.live.a-part-came-out-too-short
 < A part came out too short
 
-# session.stretch.live.stretch
-< stretch {threads}
-
 # session.stretch.live.play.this-sound-was-not-expected
 < This sound was not expected
 
@@ -13498,9 +13285,6 @@ plural other:
 
 # access.hands.automation-clip-2
 < Automation clip {name}
-
-# access.model.table
-< table {what}
 
 # access.model.lowering-it
 < {about} Lowering it {more}.
@@ -14398,9 +14182,6 @@ plural other:
 # workspace.patch.texts-and-frames
 < Texts and frames
 
-# access.things.patch-mark
-< patch mark {i}
-
 # access.things.patch-canvas-no-modules-yet
 < Patch canvas, no modules yet
 
@@ -14468,26 +14249,14 @@ plural other:
 # access.things.cycle-of
 < Cycle {number} of {count}
 
-# access.things.cycle
-< cycle {i}
-
-# access.things.wave-none
-< wave none
-
 # access.things.at-level
 < At {at}%, level {part}%
-
-# access.things.wave
-< wave {i}
 
 # access.things.levels-of-harmonics
 < Levels of harmonics
 
 # access.things.phases-of-harmonics
 < Phases of harmonics
-
-# access.things.bench
-< bench {key}
 
 # access.things.phase-degrees
 < phase {phase} degrees
@@ -14497,21 +14266,6 @@ plural other:
 
 # instrument.wavetables
 < Wavetables
-
-# access.things.table
-< table {i}
-
-# access.things.wave-2
-< wave {spot}
-
-# access.things.level-2
-< level {bar}
-
-# access.things.phase
-< phase {bar}
-
-# access.things.table-2
-< table {pick}
 
 # access.things.search-the-browser
 < Search the browser
@@ -17104,9 +16858,6 @@ plural other:
 
 # clip.s-in-the-clip-s-in-the
 < {number} s in the clip   •   {what} s in the source
-
-# clip.ahead.clip-hits
-< clip hits
 
 # clips.trim
 < Trim {count}
@@ -26939,9 +26690,6 @@ plural other:
 # control.ports.disconnected
 < Disconnected
 
-# control.profile.mackie-control
-< Mackie Control
-
 # control.profile.surface-with-8-motor-faders
 < Surface with 8 motor faders
 
@@ -31808,7 +31556,7 @@ plural other:
 # controls.write-one-file-with-the-samples-and
 < Write one file with the samples and their mapping. It can be dropped here again
 
-# controls.load-the-next-preset-of-the-soundfont
+# controls.load-the-next-preset-of-the-sf2-file
 < Load the next preset of the SF2 file that was dropped here
 
 # controls.let-zones-reach-half-way-to-their
@@ -48992,9 +48740,6 @@ plural other:
 
 # waves.x-is-the-phase-and-y-the
 < x is the phase and y the place in the table, both from 0 to 1. Try sin(tau * x) * (1 - y) + saw(x) * y
-
-# waves.sin-tau-x-3-y-sin-2
-< sin(tau * x + 3 * y * sin(2 * tau * x))
 
 # waves.is-damaged-the-built-in-table-plays
 < {name} is damaged. The built-in table plays instead

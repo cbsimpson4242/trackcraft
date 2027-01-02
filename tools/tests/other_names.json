@@ -55,6 +55,7 @@
     {"file": "skia-studio/src/studio/control/profile.rs", "text": "\"Mackie Control\"", "why": "Older settings name the profile of the surface with motor faders like this; it is read as the name of today."},
     {"file": "skia-studio/src/studio/control/profile.rs", "text": "\"mackie\"", "why": "Older profiles name the protocol of that surface like this; it is read as the word of today."},
     {"file": "skia-studio/src/studio/control/tests.rs", "text": "\"Mackie Control\"", "why": "Writes older settings, to test that they are read."},
+    {"file": "tools/languages/not_texts.txt", "text": "text Mackie Control", "why": "Says that the name in older settings is no text to translate."},
     {"file": "skia-studio/src/studio/control/profiles/motors.json", "text": "[\"Mackie\", \"MCU Pro\", \"X-Touch\", \"Platform M\"]", "why": "Surfaces of this kind give these names to their ports, and are known by them."},
     {"file": "tools/README.md", "text": "pip install pedalboard==", "why": "The name under which the optional package is installed."},
     {"file": "tools/print_fx.py", "text": "from pedalboard import", "why": "The name under which the optional package is loaded."}

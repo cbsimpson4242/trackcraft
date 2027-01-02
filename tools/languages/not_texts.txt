@@ -18,6 +18,7 @@ file skia-studio/src/studio/access/wire.rs
 file desktop/src/audio/sound/presets.rs
 file desktop/src/audio/instruments/presets.rs
 file desktop/src/audio/modular/factory.rs
+file desktop/src/audio/wavetable/supply.rs
 
 ; Pages of the help about scripts and messages, which are made from the program
 file skia-studio/src/studio/control/reference.rs
@@ -124,6 +125,8 @@ text curve choice
 text comment text
 text entry text
 text shortcut wait
+text clip hits
+text wave none
 text lane choice
 text palette search
 text shortcut search
@@ -168,3 +171,9 @@ text Deutsch
 text Español
 text LANG
 text LANGUAGE
+
+; The name that older settings have for a profile of a controller
+text Mackie Control
+
+; What the field for an expression begins with
+text sin(tau * x + 3 * y * sin(2 * tau * x))

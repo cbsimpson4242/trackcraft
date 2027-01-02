@@ -4,7 +4,7 @@ order: 30
 
 # page.mixer
 title: Mixer
-see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.mix, page.buses, panel.track-head, page.automation
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation
 Ein Kanalzug für jede Spur, jeden Ordner und jeden Bus, und rechts der Master. Jeder hat einen Fader, ein Panorama, eine Pegelanzeige, Stumm, Solo, seinen Ausgang, Sends und die eingefügten Geräte. Auch der Cue und die Seite des [page.cue|Crossfaders] sind dort.
 Zieh einen Fader auf oder ab, und klick rechts auf ihn für 0 dB. Die Zahl über der Pegelanzeige ist die bisher höchste Spitze. Sie wird rot, wenn der Pegel einmal über 0 dB ging; ein Klick löscht sie. Inserts stehen von oben nach unten in der Reihenfolge, in der der Klang sie durchläuft. Klick auf einen, um ihn zu öffnen, zieh ihn an einen anderen Platz, und schalte ihn mit einem Rechtsklick aus.
 Auf der Tastatur wählen <mixer.left> und <mixer.right> einen Kanalzug, <mixer.next-part> geht durch seine Regler, und Auf und Ab verstellen sie.
@@ -28,7 +28,7 @@ Die Reihenfolge zählt: Ein Kompressor vor einem Equalizer hört andere Pegel al
 # page.sound
 title: Seite Sound
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
-Hier werden Geräte hinzugefügt, geordnet und nach Zahlen eingestellt. Ihre Blätter sind Module, Modulation, Quellen, Bibliothek und Gerät.
+Hier werden Geräte hinzugefügt, geordnet und nach Zahlen eingestellt. Die Seite öffnet sich mit dem Blatt Gerät. „Seite“ blättert zu den anderen: Module, Modulation, Quellen und Bibliothek.
 „Hinzufügen oder entfernen“ fügt ein Gerät hinter dem gewählten ein. „Familie“ und „Typ“ wählen dann, welches es ist. „Klang von“ wechselt zwischen der Spur und den Bussen. Das Blatt Bibliothek lädt fertige Klänge und bewahrt deine eigenen auf.
 Eine Aufteilung schickt den Klang durch bis zu vier Ketten nebeneinander: das Ganze, die Mitte und die Seiten, links und rechts, oder Frequenzbänder. In jeder Kette können Geräte stehen, und bis zu 16 Container können ineinander liegen, mit Layern bis zu acht.
 Die älteren Blätter für Modulation mit zwei LFOs, einem Follower und Makros gehen weiterhin. Die [page.modulation|Modulatoren] können mehr und lassen sich leichter zuweisen.

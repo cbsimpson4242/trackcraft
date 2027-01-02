@@ -54,7 +54,7 @@ Hast du etwas Gutes gespielt, während nichts aufnahm, macht <record.phrase> aus
 
 # page.launcher
 title: Clip-Launcher
-see: page.follow, page.launch, panel.slot-automation, page.bounce, page.cue, page.arranger
+see: page.follow, panel.slot-automation, page.bounce, page.cue, page.arranger, guide.older-pages
 Ein Raster aus Clips: eine Zeile für jede Spur und eine Spalte für jede Szene. Clips werden von Hand gestartet, in jeder Reihenfolge, und warten auf den nächsten Takt oder einen anderen Punkt des Rasters. So bleiben sie in der Zeit.
 Klick auf einen vollen Slot, um ihn zu starten, und auf den Kopf einer Spalte, um die Szene auf jeder Spur zu starten. Eine Spur spielt immer nur einen Clip; ein gestarteter Clip tritt auf seiner Spur an die Stelle des Arrangements, bis du es zurückholst. Ein Clip in einem Slot ist dasselbe wie einer im [page.clips|Arrangement]: Er hat eigene Noten oder Events, lässt sich verknüpfen und kann vom einen ins andere wechseln. Zieh einen Clip in einen anderen Slot, und klick rechts auf ihn für seine Einstellungen unter dem Raster.
 Ein Slot kann statt Musik auch [panel.slot-automation|Automation] enthalten, und Ordner und Busse haben ebenfalls Slots dafür.
@@ -66,6 +66,9 @@ Du kannst einen Clip bearbeiten, während er aus seinem Slot spielt. <launcher.a
 „Änderungen“ sagt, wann eine solche Änderung zu hören ist: sofort, oder ganz mit der nächsten Runde, damit niemand eine halbe hört. Ein Start oder Stopp davor bringt die neueste Fassung. Was mehr verlangt als andere Noten oder ein anderes Stück Audio, etwa ein anderes Instrument, ist immer sofort zu hören. Das ist eine Einstellung von dir und nicht vom Projekt.
 - Trigger startet den Clip, Gate spielt ihn, solange er gehalten wird, Umschalten startet und stoppt ihn.
 - „Dann“ sagt, was nach einigen Malen oder Takten [page.follow|folgt], zum Beispiel der nächste Clip oder ein zufälliger.
+- „Spur danach“ sagt, was Clips der Spur an ihrem Ende tun, wenn ihr eigenes „Dann“ es offen lässt: Sie laufen weiter, kehren zum Arrangement zurück oder gehen zum nächsten.
+- „MIDI-Pads“ startet die ersten Szenen mit den Tasten 36 bis 51 eines MIDI-Geräts. Andere Tasten und einzelne Slots kannst du [page.mappings|zuordnen].
+- „Clock“ folgt der Clock, dem Start und dem Stopp eines Geräts draußen und zeigt dessen Tempo. Ein Rechtsklick sendet stattdessen die Clock des Programms. Alles dazu steht auf der [page.sync|Seite Sync].
 - Mit „Bei Stopp schreiben“ wird das Spiel in das Arrangement geschrieben, wenn die Wiedergabe stoppt.
 ! go.launcher
 - <bounce.in-place> macht den Slot mit dem Fokus zu Audio, als Loop derselben Länge.

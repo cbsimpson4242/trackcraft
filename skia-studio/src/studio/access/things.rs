@@ -116,7 +116,7 @@ impl Studio {
         let word = |on: bool, word: &'static str| if on { word } else { "" };
         let deep = |n: u8| match n {
             0 => String::new(),
-            n => told!("level {number}", number = n + 1),
+            n => format!("level {number}", number = n + 1),
         };
         let chosen = |l: &session::folders::Line| match l.row {
             Line::Track(i) => a.folder.is_none() && i == self.now.track,
@@ -513,7 +513,7 @@ impl Studio {
             let here = c.mark.and_then(|m| marks.iter().position(|a| *a == m));
             s.list(page, &all, marks.len(), here, |i| {
                 let name = say::line(&patch::mark_whole(p, marks[i]));
-                let mut r = Row::new(told!("patch mark {i}", i), name, Way::Mark(marks[i]));
+                let mut r = Row::new(format!("patch mark {i}"), name, Way::Mark(marks[i]));
                 r.about = self.about(&help::Place::topic("page.modular"));
                 r
             });
@@ -526,7 +526,7 @@ impl Studio {
             return Some(Focus::Hit(Action::Patch(part)));
         }
         if let Some(i) = c.mark.and_then(|m| marks.iter().position(|a| *a == m)) {
-            return Some(Focus::Key(told!("patch mark {i}", i)));
+            return Some(Focus::Key(format!("patch mark {i}")));
         }
         let Some(n) = c.focus.and_then(|id| p.node(id)) else {
             let name = match p.nodes.len() {
@@ -913,7 +913,7 @@ impl Studio {
         s.list(at, &cycles, count, Some(b.at), |i| {
             let marked = if b.mark == Some(i) { "marked" } else { "" };
             let name = say::list([&*told!("Cycle {number} of {count}", number = i + 1, count), marked]);
-            Row::new(told!("cycle {i}", i), name, Way::Cycle(i))
+            Row::new(format!("cycle {i}"), name, Way::Cycle(i))
         });
         let part = |x: f64| say::value(&told!("{number:.1}", number = x * 100.));
         let wave = self.tables_wave().unwrap_or_default();
@@ -928,14 +928,14 @@ impl Studio {
             let y = f64::from(wave[i * wave.len() / SPOTS]);
             let at = part(i as f64 / SPOTS as f64);
             let name = told!("At {at}%, level {part}%", at, part = part(y));
-            Row::new(told!("wave {i}", i), name, Way::Mill(Face::Wave, i))
+            Row::new(format!("wave {i}"), name, Way::Mill(Face::Wave, i))
         });
         let bars = self.tables_bars();
         for (key, title, face) in [
             ("level", "Levels of harmonics", Face::Level),
             ("phase", "Phases of harmonics", Face::Phase),
         ] {
-            let all = room(told!("bench {key}", key), Role::List, title);
+            let all = room(format!("bench {key}"), Role::List, title);
             s.list(at, &all, bars.len(), Some(b.bar - 1), |i| {
                 let (level, phase) = bars[i];
                 let value = match face {
@@ -951,13 +951,13 @@ impl Studio {
         s.list(at, &all, list.len(), Some(b.pick), |i| {
             let a = &list[i].about;
             let name = say::list([a.name.as_str(), &a.category]);
-            Row::new(told!("table {i}", i), name, Way::Mill(Face::Tables, i))
+            Row::new(format!("table {i}"), name, Way::Mill(Face::Tables, i))
         });
         Some(Focus::Key(match b.face {
-            Face::Wave if spots > 1 => told!("wave {spot}", spot = b.spot),
-            Face::Level if !bars.is_empty() => told!("level {bar}", bar = b.bar - 1),
-            Face::Phase if !bars.is_empty() => told!("phase {bar}", bar = b.bar - 1),
-            Face::Tables => told!("table {pick}", pick = b.pick),
+            Face::Wave if spots > 1 => format!("wave {spot}", spot = b.spot),
+            Face::Level if !bars.is_empty() => format!("level {bar}", bar = b.bar - 1),
+            Face::Phase if !bars.is_empty() => format!("phase {bar}", bar = b.bar - 1),
+            Face::Tables => format!("table {pick}", pick = b.pick),
             _ => "wave none".into(),
         }))
     }

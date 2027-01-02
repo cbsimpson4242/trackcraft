@@ -67,7 +67,7 @@ plural other:
 
 # audio.nothing-can-be-played-into-this-mix
 < Nothing can be played into this mix
-?
+> In diesen Mix kann nichts hineingespielt werden
 
 # audio.replacement-cursor-outside-project
 < Replacement cursor outside project
@@ -494,7 +494,7 @@ plural other:
 
 # audio.bounce.missing-original-audio
 < Missing original audio
-?
+> Das ursprüngliche Audio fehlt
 
 # audio.bounce.this-bus-is-gone
 < This bus is gone
@@ -534,7 +534,7 @@ plural other:
 
 # audio.bounce.is-heard-while-the-trim-of-its
 < {spot_name} is heard while the trim of its type is all the way down, and would not be on a track of the type {of}. Turn the trim up first, or take the type away
-?
+> {spot_name} ist zu hören, während der Trim seines Typs ganz unten steht, und wäre auf einer Spur des Typs {of} nicht zu hören. Zuerst den Trim aufdrehen oder den Typ wegnehmen
 
 # audio.bounce.choose-a-slot-with-a-clip
 < Choose a slot with a clip
@@ -890,7 +890,7 @@ plural other:
 
 # audio.instruments.this-instrument-draws-no-wave
 < This instrument draws no wave
-?
+> Dieses Instrument zeichnet keine Welle
 
 # audio.instruments.bad-wavetable
 < Bad wavetable
@@ -1051,15 +1051,15 @@ plural other:
 
 # audio.instruments.analog.position-moves
 < Position moves
-?
+> Position bewegt sich
 
 # audio.instruments.analog.in-steps
 < In steps
-?
+> In Schritten
 
 # audio.instruments.analog.smoothly
 < Smoothly
-?
+> Gleitend
 
 # audio.instruments.analog.classic
 < Classic
@@ -1809,7 +1809,7 @@ plural other:
 
 # audio.instruments.parts.instead
 < Instead
-?
+> Stattdessen
 
 # audio.sound.midi-out.control.nothing
 < Nothing
@@ -1833,11 +1833,11 @@ plural other:
 
 # audio.instruments.parts.saws-detune
 < Saws detune
-?
+> Verstimmung der Sägen
 
 # audio.instruments.parts.saws-spread
 < Saws spread
-?
+> Breite der Sägen
 
 # audio.modular.kinds.a-shape
 < A shape
@@ -1853,7 +1853,7 @@ plural other:
 
 # audio.instruments.parts.sync-b-to-a
 < Sync B to A
-?
+> B mit A synchron
 
 # audio.modular.kinds.a-bends-b
 < A bends B
@@ -1873,7 +1873,7 @@ plural other:
 
 # audio.instruments.parts.a-times-b
 < A times B
-?
+> A mal B
 
 # audio.instruments.parts.lines
 < Lines
@@ -2090,11 +2090,11 @@ plural other:
 
 # audio.instruments.parts.further-oscillators
 < Further oscillators
-?
+> Weitere Oszillatoren
 
 # audio.instruments.parts.pair-levels
 < Pair levels
-?
+> Pegel des Paars
 
 # audio.instruments.parts.canvas.only-the-can-become-a-patch
 < Only the {what} can become a patch
@@ -2962,11 +2962,11 @@ plural other:
 
 # audio.live.this-project-cannot-be-played-in-two
 < This project cannot be played in two parts
-?
+> Dieses Projekt lässt sich nicht in zwei Teilen spielen
 
 # audio.live.a-part-has-no-ways
 < A part has no ways
-?
+> Ein Teil hat keine Wege
 
 # audio.master.constant-power
 < Constant power
@@ -6552,7 +6552,7 @@ plural other:
 
 # audio.modulation.every-frame
 < Every frame
-?
+> Jeder Frame
 
 # browser.keep.no
 < No
@@ -9606,7 +9606,7 @@ plural other:
 
 # audio.sound.impulse.blended
 < Blended
-?
+> Gemischt
 
 # audio.sound.impulse.impulse
 < Impulse
@@ -9631,7 +9631,7 @@ plural other:
 
 # audio.sound.impulse.dry-sound
 < Dry sound
-?
+> Trockener Klang
 
 # audio.sound.impulse.damaged-impulse
 < Damaged impulse
@@ -9679,7 +9679,7 @@ plural other:
 
 # audio.sound.impulse.spaces.first-room
 < First room
-?
+> Erster Raum
 
 # audio.sound.midi-out.clock.ticks
 < Ticks
@@ -9911,7 +9911,7 @@ plural other:
 
 # audio.sound.rounds.in-time
 < In time
-?
+> Im Takt
 
 # audio.sound.space.damp-freq
 < Damp freq
@@ -10256,7 +10256,7 @@ plural other:
 
 # audio.wavetable.cut.this-part-is-too-short-frames-are
 < This part is too short. {what} frames are the least
-?
+> Dieser Teil ist zu kurz. {what} Frames sind das Mindeste
 
 # audio.wavetable.wavetables-come-from-wav-aiff-or-flac
 < Wavetables come from WAV, AIFF or FLAC files
@@ -10264,7 +10264,7 @@ plural other:
 
 # audio.wavetable.files.this-file-is-too-long-for-a
 < This file is too long for a wavetable. {LONG} samples are the most
-?
+> Diese Datei ist für eine Wavetable zu lang. {LONG} Samples sind das Höchste
 
 # audio.wavetable.this-file-is-too-short-for-a
 < This file is too short for a cycle
@@ -10276,91 +10276,91 @@ plural other:
 
 # audio.wavetable.files.this-folder-has-too-many-files
 < This folder has too many files
-?
+> Dieser Ordner hat zu viele Dateien
 
 # audio.wavetable.files.this-folder-holds-no-wav-aiff-or
 < This folder holds no WAV, AIFF or FLAC files
-?
+> Dieser Ordner enthält keine WAV-, AIFF- oder FLAC-Dateien
 
 # audio.wavetable.files.one-cycle-has-to-samples
 < One cycle has {SHORTEST} to {LONGEST} samples
-?
+> Ein Zyklus hat {SHORTEST} bis {LONGEST} Samples
 
 # audio.wavetable.files.no-file-here-is-a-single-cycle
 < No file here is a single cycle. {why}
-?
+> Keine Datei hier ist ein einzelner Zyklus. {why}
 
 # audio.wavetable.formula.at-character
 < at character {at}
-?
+> bei Zeichen {at}
 
 # audio.wavetable.formula.this-expression-has-too-many-parts
 < This expression has too many parts
-?
+> Dieser Ausdruck hat zu viele Teile
 
 # audio.wavetable.formula.this-expression-is-nested-too-deeply
 < This expression is nested too deeply
-?
+> Dieser Ausdruck ist zu tief verschachtelt
 
 # audio.wavetable.formula.a-bracket-is-not-closed
 < A bracket is not closed {here}
-?
+> Eine Klammer ist nicht geschlossen {here}
 
 # audio.wavetable.formula.is-not-a-number
 < "{text}" is not a number
-?
+> „{text}“ ist keine Zahl
 
 # audio.wavetable.formula.is-not-known-here
 < "{name}" is not known here
-?
+> „{name}“ ist hier nicht bekannt
 
 # audio.wavetable.formula.takes-one-value-in-brackets
 < {name} takes one value in brackets
-?
+> {name} nimmt einen Wert in Klammern
 
 # audio.wavetable.formula.takes-values-in-brackets-with-commas
 < {name} takes {n} values in brackets, with commas
-?
+> {name} nimmt {n} Werte in Klammern, mit Kommas
 
 # audio.wavetable.formula.something-is-missing-at-the-end
 < Something is missing at the end
-?
+> Am Ende fehlt etwas
 
 # audio.wavetable.formula.this-cannot-be-read
 < This cannot be read {here}
-?
+> Das lässt sich nicht lesen {here}
 
 # audio.wavetable.formula.write-an-expression-first
 < Write an expression first
-?
+> Zuerst einen Ausdruck schreiben
 
 # audio.wavetable.formula.an-expression-has-characters-at-most
 < An expression has {most} characters at most
-?
+> Ein Ausdruck hat höchstens {most} Zeichen
 
 # audio.wavetable.formula.has-no-meaning-here
 < "{sign}" has no meaning here
-?
+> „{sign}“ hat hier keine Bedeutung
 
 # audio.wavetable.formula.this-gives-no-usable-number-at-x
 < This gives no usable number at x = {x} and y = {y}
-?
+> Das ergibt keine brauchbare Zahl bei x = {x} und y = {y}
 
 # audio.wavetable.formula.this-gives-nothing-but-zero
 < This gives nothing but zero
-?
+> Das ergibt nichts als null
 
 # audio.wavetable.sheet.a-table-has-one-cycle-at-least
 < A table has one cycle at least
-?
+> Eine Tabelle hat mindestens einen Zyklus
 
 # audio.wavetable.sheet.a-table-of-this-length-has-cycles
 < A table of this length has {most} cycles at most
-?
+> Eine Tabelle dieser Länge hat höchstens {most} Zyklen
 
 # audio.wavetable.sheet.the-whole-table-would-be-silent
 < The whole table would be silent
-?
+> Die ganze Tabelle wäre stumm
 
 # workspace.waves.this-table-is-damaged
 < This table is damaged
@@ -10368,27 +10368,27 @@ plural other:
 
 # audio.wavetable.sheet.this-cycle-is-not-there
 < This cycle is not there
-?
+> Diesen Zyklus gibt es nicht
 
 # audio.wavetable.sheet.there-is-nothing-drawn
 < There is nothing drawn
-?
+> Es ist nichts gezeichnet
 
 # audio.wavetable.sheet.this-cycle-has-no-such-harmonic
 < This cycle has no such harmonic
-?
+> Dieser Zyklus hat keinen solchen Oberton
 
 # audio.wavetable.sheet.there-is-no-cycle-between-these-two
 < There is no cycle between these two
-?
+> Zwischen diesen beiden liegt kein Zyklus
 
 # audio.wavetable.supply.moving-width
 < Moving width
-?
+> Bewegte Breite
 
 # audio.wavetable.supply.added-harmonics
 < Added harmonics
-?
+> Addierte Obertöne
 
 # audio.instruments.percussion.heavy.fold
 < Fold
@@ -10396,299 +10396,19 @@ plural other:
 
 # audio.wavetable.supply.bells-and-metal
 < Bells and metal
-?
+> Glocken und Metall
 
 # audio.wavetable.supply.noise-bands
 < Noise bands
-?
+> Rauschbänder
 
 # audio.wavetable.supply.formula
 < Formula
-?
+> Formel
 
 # audio.wavetable.supply.recorded
 < Recorded
-?
-
-# audio.wavetable.supply.pulse-to-needle
-< Pulse to needle
-?
-
-# audio.wavetable.supply.two-saws-apart
-< Two saws apart
-?
-
-# audio.wavetable.supply.three-saws-apart
-< Three saws apart
-?
-
-# audio.wavetable.supply.triangle-leans-over
-< Triangle leans over
-?
-
-# audio.wavetable.supply.sine-squeezed
-< Sine squeezed
-?
-
-# audio.wavetable.supply.triangle-to-square
-< Triangle to square
-?
-
-# audio.wavetable.supply.saw-to-square
-< Saw to square
-?
-
-# audio.wavetable.supply.two-pulses
-< Two pulses
-?
-
-# audio.wavetable.supply.arch-to-spike
-< Arch to spike
-?
-
-# audio.wavetable.supply.steps-of-a-stair
-< Steps of a stair
-?
-
-# audio.wavetable.supply.all-one-by-one
-< All one by one
-?
-
-# audio.wavetable.supply.odd-one-by-one
-< Odd one by one
-?
-
-# audio.wavetable.supply.even-ones-join
-< Even ones join
-?
-
-# audio.wavetable.supply.octaves-stack-up
-< Octaves stack up
-?
-
-# audio.wavetable.supply.octaves-and-fifths
-< Octaves and fifths
-?
-
-# audio.wavetable.supply.primes-come-in
-< Primes come in
-?
-
-# audio.wavetable.supply.one-climbs-the-row
-< One climbs the row
-?
-
-# audio.wavetable.supply.a-crowd-climbs
-< A crowd climbs
-?
-
-# audio.wavetable.supply.saw-opens-up
-< Saw opens up
-?
-
-# audio.wavetable.supply.square-opens-up
-< Square opens up
-?
-
-# audio.wavetable.supply.every-third
-< Every third
-?
-
-# audio.wavetable.supply.gaps-wander
-< Gaps wander
-?
-
-# audio.wavetable.supply.a-to-i
-< A to I
-?
-
-# audio.wavetable.supply.u-to-a
-< U to A
-?
-
-# audio.wavetable.supply.o-to-e
-< O to E
-?
-
-# audio.wavetable.supply.i-to-u
-< I to U
-?
-
-# audio.wavetable.supply.all-five-low
-< All five, low
-?
-
-# audio.wavetable.supply.all-five-high
-< All five, high
-?
-
-# audio.wavetable.supply.mouth-opens
-< Mouth opens
-?
-
-# audio.wavetable.supply.throat
-< Throat
-?
-
-# audio.wavetable.supply.two-throats-cross
-< Two throats cross
-?
-
-# audio.wavetable.supply.through-the-nose
-< Through the nose
-?
-
-# audio.wavetable.supply.saw-over-saw-near
-< Saw over saw, near
-?
-
-# audio.wavetable.supply.saw-over-saw-far
-< Saw over saw, far
-?
-
-# audio.wavetable.supply.sine-starts-over
-< Sine starts over
-?
-
-# audio.wavetable.supply.sine-fades-out
-< Sine fades out
-?
-
-# audio.wavetable.supply.square-starts-over
-< Square starts over
-?
-
-# audio.wavetable.supply.square-fades-out
-< Square fades out
-?
-
-# audio.wavetable.supply.triangle-starts-over
-< Triangle starts over
-?
-
-# audio.wavetable.supply.bell-of-waves
-< Bell of waves
-?
-
-# audio.wavetable.supply.pulse-starts-over
-< Pulse starts over
-?
-
-# audio.wavetable.supply.two-at-once
-< Two at once
-?
-
-# audio.wavetable.supply.sine-folds
-< Sine folds
-?
-
-# audio.wavetable.supply.triangle-folds
-< Triangle folds
-?
-
-# audio.wavetable.supply.sine-folds-aside
-< Sine folds aside
-?
-
-# audio.wavetable.supply.round-folds
-< Round folds
-?
-
-# audio.wavetable.supply.folds-of-two
-< Folds of two
-?
-
-# audio.wavetable.supply.folds-in-folds
-< Folds in folds
-?
-
-# audio.wavetable.supply.pressed-flat
-< Pressed flat
-?
-
-# audio.wavetable.supply.wraps-round
-< Wraps round
-?
-
-# audio.wavetable.supply.fewer-bits
-< Fewer bits
-?
-
-# audio.wavetable.supply.leans-on-itself
-< Leans on itself
-?
-
-# audio.wavetable.supply.small-bell
-< Small bell
-?
-
-# audio.wavetable.supply.large-bell
-< Large bell
-?
-
-# audio.wavetable.supply.electric-keys
-< Electric keys
-?
-
-# audio.wavetable.supply.sheet-of-metal
-< Sheet of metal
-?
-
-# audio.wavetable.supply.pipe-struck
-< Pipe struck
-?
-
-# audio.wavetable.supply.brass-swells
-< Brass swells
-?
-
-# audio.wavetable.supply.reed-swells
-< Reed swells
-?
-
-# audio.wavetable.supply.chain-of-three
-< Chain of three
-?
-
-# audio.wavetable.supply.gong
-< Gong
-?
-
-# audio.wavetable.supply.band-climbs
-< Band climbs
-?
-
-# audio.wavetable.supply.thin-band-climbs
-< Thin band climbs
-?
-
-# audio.wavetable.supply.noise-opens-up
-< Noise opens up
-?
-
-# audio.wavetable.supply.noise-thins-out
-< Noise thins out
-?
-
-# audio.wavetable.supply.two-bands-cross
-< Two bands cross
-?
-
-# audio.wavetable.supply.tone-into-noise
-< Tone into noise
-?
-
-# audio.wavetable.supply.dust-to-storm
-< Dust to storm
-?
-
-# audio.wavetable.supply.wind-over-a-pipe
-< Wind over a pipe
-?
-
-# audio.wavetable.supply.combed-noise
-< Combed noise
-?
+> Aufgenommen
 
 # lang.file.line
 < Line {line}: {why}
@@ -11016,7 +10736,7 @@ plural other:
 
 # session.invalid-original-audio
 < Invalid original audio
-?
+> Ungültiges ursprüngliches Audio
 
 # session.unexpected-data-after-session
 < Unexpected data after session
@@ -11273,7 +10993,7 @@ plural other:
 
 # session.bounce.a-send-of-leaves-ahead-of-its-2
 < A send of {what} leaves ahead of its fader, and the trim of its type would come behind that. Bounce it with its folder sends instead
-?
+> Ein Send von {what} geht vor seinem Fader ab, und der Trim seines Typs käme dahinter. Stattdessen mit den Sends seines Ordners bouncen
 
 # session.bounce.the-tracks-of-play-on-several-outputs
 < The tracks of {what} play on several outputs. Bounce them one by one
@@ -11293,7 +11013,7 @@ plural other:
 
 # session.bounce.hardware-plays-the-notes-of-bounce-it
 < Hardware plays the notes of {name}. Bounce it before the fader instead
-?
+> Hardware spielt die Noten von {name}. Stattdessen vor dem Fader bouncen
 
 # session.bounce.other-tracks-follow-the-notes-of-bounce
 < Other tracks follow the notes of {name}. Bounce it to a new track
@@ -11349,7 +11069,7 @@ plural other:
 
 # session.bounce.length.a-modulator-follows-how-far-the-song
 < A modulator follows how far the song is, and this would change how long it is. Bounce to a file instead
-?
+> Ein Modulator folgt dem Fortschritt des Songs, und das hier würde dessen Länge ändern. Stattdessen in eine Datei bouncen
 
 # session.carried.these-carry-different-curves-for-the-track
 < These carry different curves for the track. Remove their event curves first
@@ -11902,8 +11622,8 @@ plural other:
 > Der Fade muss in den Clip passen
 
 # session.edits.overlap-the-end-with-a-later-clip
-< Overlap the end with a later clip on this lane
-> Das Ende mit einem späteren Clip dieser Lane überlappen
+< Overlap this clip with another one on this lane
+> Diesen Clip mit einem anderen auf dieser Lane überlappen
 
 # session.edits.unknown-edit
 < Unknown edit
@@ -12105,7 +11825,7 @@ plural other:
 
 # session.elastic.does-not-have-this-setting
 < {mode} does not have this setting
-?
+> {mode} hat diese Einstellung nicht
 
 # session.elastic.invalid-clip-length
 < Invalid clip length
@@ -12429,7 +12149,7 @@ plural other:
 
 # session.interchange.stayed
 < Stayed
-?
+> Geblieben
 
 # session.interchange.and-more
 < \sand {n} more
@@ -12749,7 +12469,7 @@ plural other:
 
 # session.interchange.dawproject.write-events.settings-of-the-stretching-that-move-over
 < Settings of the stretching that move over events on {name} are kept for TrackCraft. Export audio to have them elsewhere
-?
+> Einstellungen der Dehnung, die sich über Events auf {name} bewegen, bleiben für TrackCraft erhalten. Audio exportieren, um sie anderswo zu haben
 
 # session.interchange.dawproject.write-events.chance-repeats-and-conditions-of-events-on
 < Chance, repeats and conditions of events on {name} are kept for TrackCraft. Other programs play each of these events once, every time. Write out what the operators do to have it elsewhere
@@ -12800,16 +12520,16 @@ plural other:
 > Audio fehlt
 
 # session.interchange.folder.a-trackcraft-project-as-a-folder-open
-< {title}\n\nA TrackCraft project as a folder. Open project.json, or drop the folder on\nTrackCraft, to go on with it. All audio is 48 kHz, stereo, 32-bit float.\nFiles can be edited elsewhere if they keep their length.\n\nTempo and meter\n
-> {title}\n\nEin TrackCraft-Projekt als Ordner. Zum Weiterarbeiten project.json öffnen oder\nden Ordner auf TrackCraft ziehen. Alles Audio hat 48 kHz, Stereo, 32-Bit-Float.\nDateien dürfen anderswo bearbeitet werden, wenn ihre Länge bleibt.\n\nTempo und Taktart\n
+< {title}\n\nA TrackCraft project as a folder. Open project.json, or drop the folder on\nTrackCraft, to go on with it. All WAV files are 48 kHz, stereo, 32-bit float.\n
+> {title}\n\nEin TrackCraft-Projekt als Ordner. Zum Weiterarbeiten project.json öffnen oder\nden Ordner auf TrackCraft ziehen. Alle WAV-Dateien haben 48 kHz, Stereo, 32-Bit-Float.\n
 
 # session.interchange.folder.the-project-itself-works-at
 < The project itself works at {own}.\n
-?
+> Das Projekt selbst arbeitet mit {own}.\n
 
 # session.interchange.folder.files-can-be-edited-elsewhere-if-they
 < Files can be edited elsewhere if they keep their length.\n\nTempo and meter\n
-?
+> Dateien lassen sich anderswo bearbeiten, wenn sie ihre Länge behalten.\n\nTempo und Taktart\n
 
 # session.interchange.folder.no-key
 < No key
@@ -12905,11 +12625,11 @@ plural other:
 
 # session.interchange.folder.is-not-what-was-exported
 < {name} is not what was exported
-?
+> {name} ist nicht das, was exportiert wurde
 
 # session.interchange.folder.was-edited-so-its-frames-at-were
 < {beside} was edited, so its frames at {rate} were left out
-?
+> {beside} wurde bearbeitet, daher blieben seine Frames mit {rate} weg
 
 # session.interchange.inflate.damaged-compressed-data
 < Damaged compressed data
@@ -13011,17 +12731,17 @@ plural other:
 < Scale tuning
 > Skalenstimmung
 
-# session.interchange.multisample.sf2.this-is-not-a-soundfont-2-file
-< This is not a SoundFont 2 file
-> Das ist keine SoundFont-2-Datei
+# session.interchange.multisample.sf2.this-is-not-a-sf2-file
+< This is not an SF2 file
+> Das ist keine SF2-Datei
 
-# session.interchange.multisample.sf2.this-soundfont-holds-no-presets
-< This SoundFont holds no presets
-> Dieser SoundFont enthält keine Presets
+# session.interchange.multisample.sf2.this-sf2-file-holds-no-presets
+< This SF2 file holds no presets
+> Diese SF2-Datei enthält keine Presets
 
-# session.interchange.multisample.sf2.the-tables-of-this-soundfont-are-too
-< The tables of this SoundFont are too large
-> Die Tabellen dieses SoundFonts sind zu groß
+# session.interchange.multisample.sf2.the-tables-of-this-sf2-file-are-too
+< The tables of this SF2 file are too large
+> Die Tabellen dieser SF2-Datei sind zu groß
 
 # session.interchange.multisample.sf2.modulators
 < Modulators
@@ -13401,7 +13121,7 @@ plural other:
 
 # session.interchange.smf.what-note-plug-ins-make-of-the
 < What note plug-ins make of the notes is not in the file. "Record plug-in notes" notes it down
-?
+> Was Noten-Plug-ins aus den Noten machen, steht nicht in der Datei. „Noten der Plug-ins aufnehmen“ schreibt es auf
 
 # session.interchange.smf.add-notes-before-exporting-midi
 < Add notes before exporting MIDI
@@ -14250,7 +13970,7 @@ plural other:
 
 # session.launcher.this-audio-is-in-use
 < This audio is in use
-?
+> Dieses Audio ist in Gebrauch
 
 # session.launcher.choose-a-slot-from-1-to
 < Choose a slot from 1 to {count}
@@ -14407,7 +14127,7 @@ plural other:
 
 # session.library.factory.this-wavetable-is-gone
 < This wavetable is gone
-?
+> Diese Wavetable ist nicht mehr da
 
 # session.library.factory.this-factory-sound-is-gone
 < This factory sound is gone
@@ -14592,7 +14312,7 @@ plural other:
 
 # session.media.choose-audio-to-stretch
 < Choose audio to stretch
-?
+> Audio zum Dehnen wählen
 
 # session.media.read-past-the-end-of-the-audio
 < Read past the end of the audio
@@ -14974,7 +14694,7 @@ plural other:
 
 # session.notefx.its-instrument-plays-at-the-rate-of
 < Its instrument plays at the rate of the project
-?
+> Sein Instrument spielt mit der Rate des Projekts
 
 # session.notefx.its-note-effects-operators-or-groove-play
 < Its note effects, operators or groove play live
@@ -14990,7 +14710,7 @@ plural other:
 
 # session.notefx.hardware-plays-its-notes
 < Hardware plays its notes
-?
+> Hardware spielt seine Noten
 
 # session.notefx.again.velocity-step
 < Velocity step
@@ -15728,7 +15448,7 @@ plural other:
 
 # session.notefx.tuning.scl-file
 < SCL file
-?
+> SCL-Datei
 
 # session.notefx.tuning.tuning
 < Tuning
@@ -15751,8 +15471,8 @@ plural other:
 > Leere Skalendatei
 
 # session.notefx.tuning.not-a-scala-scale-file
-< Not a Scala scale file
-> Keine Scala-Skalendatei
+< Not an SCL scale file
+> Keine SCL-Skalendatei
 
 # session.notefx.tuning.a-scale-needs-1-to-notes-this
 < A scale needs 1 to {what} notes, this one has {count}
@@ -15793,187 +15513,188 @@ plural other:
 # session.older.older-parts
 <one {n} older part
 <other {n} older parts
-?
+>one {n} älterer Teil
+>other {n} ältere Teile
 
 # session.older.nothing-in-this-project-is-from-an
 < Nothing in this project is from an older release
-?
+> Nichts in diesem Projekt stammt aus einer älteren Version
 
 # session.older.brought-up-to-date-only-the-last
 < {count} brought up to date. Only the last bits of the sound are rounded in another way
-?
+> {count} auf den neuen Stand gebracht. Nur die letzten Bits des Klangs werden anders gerundet
 
 # session.older.brought-up-to-date-it-sounds-the
 < {count} brought up to date. It sounds the same to the bit
-?
+> {count} auf den neuen Stand gebracht. Es klingt bis aufs Bit gleich
 
 # session.older.stayed-as-before
 < {count} stayed as before: {what}
-?
+> {count} wie zuvor belassen: {what}
 
 # session.older.stayed-as-before-import-and-export-results
 < {count} stayed as before. “Import and export results” says why
-?
+> {count} wie zuvor belassen. „Ergebnisse von Import und Export“ sagt warum
 
 # session.older.brought-up-to-date-stayed-as-before
 < {count} brought up to date, {k} stayed as before. “Import and export results” says why
-?
+> {count} auf den neuen Stand gebracht, {k} wie zuvor belassen. „Ergebnisse von Import und Export“ sagt warum
 
 # session.older.a-relative-curve-lies-over-it
 < a relative curve lies over it
-?
+> eine relative Kurve liegt darüber
 
 # session.older.notes-or-events-carry-curves-for-it
 < notes or events carry curves for it
-?
+> Noten oder Events tragen Kurven dafür
 
 # session.older.the-random-range-of-a-point-goes
 < the random range of a point goes beyond its ends
-?
+> der Zufallsbereich eines Punkts geht über die Enden hinaus
 
 # session.older.the-amount-of-a-modulator-that-moves
 < the amount of a modulator that moves it is moved itself
-?
+> die Stärke eines Modulators, der es bewegt, wird selbst bewegt
 
 # session.older.a-modulator-pushes-it-against-its-ends
 < a modulator pushes it against its ends
-?
+> ein Modulator drückt es gegen seine Enden
 
 # session.older.mix.this-device-is-not-here
 < This device is not here
-?
+> Dieses Gerät ist nicht hier
 
 # session.older.mix.its-gain-is-higher-than-a-bus
 < its gain is higher than a bus can have
-?
+> sein Gain ist höher, als ein Bus ihn haben kann
 
 # session.older.mix.is-sent-or-listened-to-behind-the
 < {what} is sent or listened to behind the gain of the group
-?
+> {what} wird hinter dem Gain der Gruppe gesendet oder gehört
 
 # session.older.mix.has-dynamics-of-its-own-which-the
 < {what} has dynamics of its own, which the group did not hear
-?
+> {what} hat eine eigene Dynamik, die die Gruppe nicht hörte
 
 # session.older.mix.is-on-a-side-of-the-crossfader
 < {what} is on a side of the crossfader, which the group did not hear
-?
+> {what} liegt auf einer Seite des Crossfaders, was die Gruppe nicht hörte
 
 # session.older.mix.has-the-trim-of-a-stem-type
 < {what} has the trim of a stem type, which the group did not hear
-?
+> {what} hat den Trim eines Stem-Typs, den die Gruppe nicht hörte
 
 # session.older.mix.its-amount-is-out-of-the-usual
 < its amount is out of the usual range
-?
+> die Stärke liegt außerhalb des üblichen Bereichs
 
 # session.older.mix.the-track-is-sent-or-listened-to
 < the track is sent or listened to with its room
-?
+> die Spur wird mit ihrem Raum gesendet oder gehört
 
 # session.older.mix.the-dynamics-of-the-track-move
 < the dynamics of the track move
-?
+> die Dynamik der Spur bewegt sich
 
 # session.older.mix.the-dynamics-of-the-track-are-heard
 < the dynamics of the track are heard ahead of its fader as well
-?
+> die Dynamik der Spur wird auch vor ihrem Fader gehört
 
 # session.older.mix.the-trim-of-its-stem-type-moves
 < the trim of its stem type moves
-?
+> der Trim ihres Stem-Typs bewegt sich
 
 # session.older.mix.the-track-has-as-many-sends-as
 < the track has as many sends as fit
-?
+> die Spur hat so viele Sends, wie Platz haben
 
 # session.older.mix.an-effect-of-the-first-releases-is
 < an effect of the first releases is behind the devices of the track
-?
+> hinter den Geräten der Spur liegt ein Effekt der ersten Versionen
 
 # session.older.mix.a-plug-in-is-behind-the-devices
 < a plug-in is behind the devices of the track
-?
+> hinter den Geräten der Spur liegt ein Plug-in
 
 # session.older.mix.a-clip-comes-in-behind-the-devices
 < a clip comes in behind the devices of the track
-?
+> hinter den Geräten der Spur kommt ein Clip dazu
 
 # session.older.mix.the-devices-of-the-track-are-switched
 < the devices of the track are switched off
-?
+> die Geräte der Spur sind ausgeschaltet
 
 # session.older.mix.the-track-is-sent-or-listened-to-2
 < the track is sent or listened to both ahead of its ducking and behind it
-?
+> die Spur wird sowohl vor ihrem Ducking als auch dahinter gesendet oder gehört
 
 # session.older.mix.group
 < Group {number}
-?
+> Gruppe {number}
 
 # session.older.mix.group-together
 < Group {number} together
-?
+> Gruppe {number} zusammen
 
 # session.older.mix.ducked-by-group
 < Ducked by group {number}
-?
+> Von Gruppe {number} abgesenkt
 
 # session.older.mix.room-of
 < Room of {name}
-?
+> Raum von {name}
 
 # session.older.mix.its-group-is-the-bus
 < {name}: its group is the bus “{called}”
-?
+> {name}: seine Gruppe ist der Bus „{called}“
 
 # session.older.mix.ducked-by-the-dynamics-of-the-bus
 < {name}: ducked by the dynamics of the bus “{called}”
-?
+> {name}: abgesenkt durch die Dynamik des Busses „{called}“
 
 # session.older.mix.with-its-room
 < {name} with its room
-?
+> {name} mit seinem Raum
 
 # session.older.mix.the-room-is-gone
 < The room is gone
-?
+> Der Raum ist nicht mehr da
 
 # session.older.mix.its-room-is-the-last-device-of
 < {name}: its room is the last device of the track
-?
+> {name}: sein Raum ist das letzte Gerät der Spur
 
 # session.older.mix.its-room-is-the-send-to-the
 < {name}: its room is the send to the bus “{called}”
-?
+> {name}: sein Raum ist der Send an den Bus „{called}“
 
 # session.older.mix.ducked-by-the-dynamics-of-its-channel
 < {name}: ducked by the dynamics of its channel
-?
+> {name}: abgesenkt durch die Dynamik seines Kanals
 
 # session.older.mix.the-room-of
 < The room of {name}
-?
+> Der Raum von {name}
 
 # session.older.sine.the-track-has-as-many-modulators-as
 < the track has as many modulators as fit
-?
+> die Spur hat so viele Modulatoren, wie Platz haben
 
 # session.older.sine.another-modulator-moves-the-pan-of-the
 < another modulator moves the pan of the track as well
-?
+> ein weiterer Modulator bewegt ebenfalls das Panorama der Spur
 
 # session.older.sine.tremolo-and-auto-pan-of
 < Tremolo and auto pan of {name}
-?
+> Tremolo und Auto-Pan von {name}
 
 # session.older.sine.tremolo-and-pan
 < Tremolo and pan
-?
+> Tremolo und Pan
 
 # session.older.sine.the-lfo-of-the-track
 < {what}: the LFO “{called}” of the track
-?
+> {what}: der LFO „{called}“ der Spur
 
 # session.onsets.choose-audio-to-analyze
 < Choose audio to analyze
@@ -16153,7 +15874,7 @@ plural other:
 
 # session.preset.content.the-cycles-of-this-wavetable-are-damaged
 < The cycles of this wavetable are damaged
-?
+> Die Zyklen dieser Wavetable sind beschädigt
 
 # session.preset.content.this-preset-is-empty
 < This preset is empty
@@ -16786,12 +16507,12 @@ plural other:
 > Zuerst eine Zeitspanne markieren
 
 # session.stems.place.there-is-no-audio-here-to-split
-< There is no audio here to split
-> Hier ist kein Audio zum Zerlegen
+< There is nothing here to split
+> Hier gibt es nichts zu zerlegen
 
 # session.stems.place.the-audio-of-changed-meanwhile-split-it
-< The audio of {name} changed meanwhile. Split it again
-> Das Audio von {name} hat sich inzwischen geändert. Noch einmal zerlegen
+< What {name} plays changed meanwhile. Split it again
+> Was {name} spielt, hat sich inzwischen geändert. Noch einmal zerlegen
 
 # session.stems.place.tracks
 < {all} tracks
@@ -16879,31 +16600,27 @@ plural other:
 
 # session.stretch.live.a-part-came-out-too-short
 < A part came out too short
-?
-
-# session.stretch.live.stretch
-< stretch {threads}
-?
+> Ein Teil ist zu kurz geraten
 
 # session.stretch.live.play.this-sound-was-not-expected
 < This sound was not expected
-?
+> Dieser Klang wurde nicht erwartet
 
 # session.stretch.live.play.no-machine
 < No machine
-?
+> Kein Rechenwerk
 
 # session.stretch.steps.this-was-made-for-other-clips
 < This was made for other clips
-?
+> Das wurde für andere Clips gemacht
 
 # session.stretch.steps.nothing-to-make
 < Nothing to make
-?
+> Nichts zu machen
 
 # session.stretch.steps.grain.missing-map
 < Missing map
-?
+> Die Zuordnung fehlt
 
 # session.stretch.missing-cell
 < Missing cell
@@ -16911,31 +16628,31 @@ plural other:
 
 # session.stretch.steps.slide.too-much-of-the-source-at-once
 < Too much of the source at once
-?
+> Zu viel von der Quelle auf einmal
 
 # session.stretch.steps.sung.nothing-was-sung
 < Nothing was sung
-?
+> Es wurde nichts gesungen
 
 # session.stretch.steps.sung.too-many-periods-at-once
 < Too many periods at once
-?
+> Zu viele Perioden auf einmal
 
 # session.stretch.steps.weave.missing-window
 < Missing window
-?
+> Das Fenster fehlt
 
 # session.stretch.voice.nothing-to-stretch
 < Nothing to stretch
-?
+> Nichts zu dehnen
 
 # session.stretch.voice.notes-cannot-play-this-mode
 < Notes cannot play this mode
-?
+> Noten können diesen Modus nicht spielen
 
 # session.stretch.voice.missing-leg
 < Missing leg
-?
+> Ein Abschnitt fehlt
 
 # session.studio.select-a-clip-on-this-track
 < Select a clip on this track
@@ -17564,8 +17281,8 @@ plural other:
 > Master-Export   •   F1 kehrt zur Session zurück
 
 # studio.buses-and-sends-page-changes-section-f6
-< Buses and sends   •   Page changes section   •   F6 closes routing
-> Busse und Sends   •   Bild auf/ab wechselt den Abschnitt   •   F6 schließt das Routing
+< Buses and sends   •   Page changes section   •   F6 goes to the mixer
+> Busse und Sends   •   Bild auf/ab wechselt den Abschnitt   •   F6 geht zum Mixer
 
 # studio.stop-midi-recording-first
 < Stop MIDI recording first
@@ -18086,10 +17803,6 @@ plural other:
 < Automation clip {name}
 > Automationsclip {name}
 
-# access.model.table
-< table {what}
-?
-
 # access.model.lowering-it
 < {about} Lowering it {more}.
 > {about} Senken {more}.
@@ -18116,7 +17829,7 @@ plural other:
 
 # access.names.a-group-of-an-older-project
 < A group of an older project
-?
+> Eine Gruppe eines älteren Projekts
 
 # access.names.its-level-in-the-mix-at-0
 < Its level in the mix. At 0 decibels it plays as it is
@@ -18715,7 +18428,7 @@ plural other:
 
 # access.names.older-group
 < Older group
-?
+> Ältere Gruppe
 
 # access.names.before-the-fader
 < , before the fader
@@ -19293,10 +19006,6 @@ plural other:
 < Texts and frames
 > Texte und Rahmen
 
-# access.things.patch-mark
-< patch mark {i}
-?
-
 # access.things.patch-canvas-no-modules-yet
 < Patch canvas, no modules yet
 > Patch-Fläche, noch keine Module
@@ -19378,7 +19087,7 @@ plural other:
 
 # access.things.cycles
 < Cycles
-?
+> Zyklen
 
 # access.things.marked
 < marked
@@ -19386,67 +19095,31 @@ plural other:
 
 # access.things.cycle-of
 < Cycle {number} of {count}
-?
-
-# access.things.cycle
-< cycle {i}
-?
-
-# access.things.wave-none
-< wave none
-?
+> Zyklus {number} von {count}
 
 # access.things.at-level
 < At {at}%, level {part}%
-?
-
-# access.things.wave
-< wave {i}
-?
+> Bei {at} %, Pegel {part} %
 
 # access.things.levels-of-harmonics
 < Levels of harmonics
-?
+> Pegel der Obertöne
 
 # access.things.phases-of-harmonics
 < Phases of harmonics
-?
-
-# access.things.bench
-< bench {key}
-?
+> Phasen der Obertöne
 
 # access.things.phase-degrees
 < phase {phase} degrees
-?
+> Phase {phase} Grad
 
 # access.things.harmonic
 < Harmonic {number}, {value}
-?
+> Oberton {number}, {value}
 
 # instrument.wavetables
 < Wavetables
 > Wavetables
-
-# access.things.table
-< table {i}
-?
-
-# access.things.wave-2
-< wave {spot}
-?
-
-# access.things.level-2
-< level {bar}
-?
-
-# access.things.phase
-< phase {bar}
-?
-
-# access.things.table-2
-< table {pick}
-?
 
 # access.things.search-the-browser
 < Search the browser
@@ -20387,7 +20060,7 @@ plural other:
 
 # bounce.its-tail-does-not-count-for-modulators
 < \s  •   Its tail does not count for modulators that follow the song
-?
+> \s  •   Sein Ausklang zählt nicht für Modulatoren, die dem Song folgen
 
 # bounce.is-not-there-any-more
 < {dir} is not there any more
@@ -20511,7 +20184,7 @@ plural other:
 
 # bounce.the-notes-were-bounced-for-it
 < The notes were bounced for it
-?
+> Dafür wurden die Noten gebounct
 
 # bounce.its-hardware-was-heard-to-the-end
 < \s  •   Its hardware was heard to the end of the pass only
@@ -20653,11 +20326,11 @@ plural other:
 
 # bounce.first.ctrl-z-to-undo
 < \s  •   Ctrl+Z to undo
-?
+> \s  •   Strg+Z macht es rückgängig
 
 # bounce.first.nothing-plays-these-notes-that-could-be
 < Nothing plays these notes that could be bounced
-?
+> Nichts spielt diese Noten, das sich bouncen ließe
 
 # bounce.master.all-until-it-is-off
 < All until it is off
@@ -21676,7 +21349,7 @@ plural other:
 
 # browser.take.only-a-wavetable-goes-there
 < Only a wavetable goes there
-?
+> Dorthin passt nur eine Wavetable
 
 # browser.take.a-modulator-goes-on-a-track-or
 < A modulator goes on a track or a device
@@ -21840,7 +21513,7 @@ plural other:
 
 # carried.no-event-curves-yet-the-button-add
 < No event curves yet   •   The button Add chooses a setting for one
-?
+> Noch keine Event-Kurven   •   Der Knopf Hinzufügen wählt eine Einstellung dafür
 
 # carried.click-it-for-its-keys
 < \s  •   click it for its keys
@@ -22740,7 +22413,7 @@ plural other:
 
 # clip.this-clip-has-notes-give-keys-to
 < This clip has notes. Give keys to events bounces them first
-?
+> Dieser Clip hat Noten. „Tasten an Events geben“ bounct sie zuerst
 
 # clip.select-an-audio-clip-first
 < Select an audio clip first
@@ -22917,10 +22590,6 @@ plural other:
 # clip.s-in-the-clip-s-in-the
 < {number} s in the clip   •   {what} s in the source
 > {number} s im Clip   •   {what} s in der Quelle
-
-# clip.ahead.clip-hits
-< clip hits
-?
 
 # clips.trim
 < Trim {count}
@@ -23936,11 +23605,11 @@ plural other:
 
 # command-cue.late-effects-while-playing-live
 < Late effects while playing live
-?
+> Späte Effekte beim Live-Spiel
 
 # command-cue.play-effects-that-look-ahead-behind-live
 < Play effects that look ahead behind live tracks, or leave them out so that keys are heard at once
-?
+> Effekte, die vorausschauen, hinter live gespielten Spuren spielen oder weglassen, damit Tasten sofort zu hören sind
 
 # command-cue.crossfader-towards-a
 < Crossfader towards A
@@ -24767,303 +24436,304 @@ plural other:
 
 # command-tables.edit-wavetable
 < Edit wavetable
-?
+> Wavetable bearbeiten
 
 # command-tables.open-a-large-window-for-the-table
 < Open a large window for the table of the oscillator, module or modulator with the focus
-?
+> Ein großes Fenster für die Wavetable des Oszillators, Moduls oder Modulators mit dem Fokus öffnen
 
 # command-tables.choose-wavetable
 < Choose wavetable
-?
+> Wavetable wählen
 
 # command-tables.choose-among-pictures-of-the-tables-of
 < Choose among pictures of the tables of the program and those that you saved
-?
+> Unter Bildern der Tabellen des Programms und der selbst gespeicherten wählen
 
 # command-tables.save-wavetable
 < Save wavetable
-?
+> Wavetable speichern
 
 # command-tables.keep-the-table-with-the-focus-in
 < Keep the table with the focus in the library, for everything that reads one
-?
+> Die Tabelle mit dem Fokus in der Bibliothek aufheben, für alles, was eine liest
 
 # command-tables.wavetable-window
 < Wavetable window
-?
+> Wavetable-Fenster
 
 # command-tables.next-part-of-the-wavetable-window
 < Next part of the wavetable window
-?
+> Nächster Teil des Wavetable-Fensters
 
 # command-tables.give-the-keys-to-the-wave-the
 < Give the keys to the wave, the levels, the phases or the list, one after the other
-?
+> Die Tasten der Reihe nach der Welle, den Pegeln, den Phasen oder der Liste geben
 
 # command-tables.previous-part-of-the-wavetable-window
 < Previous part of the wavetable window
-?
+> Voriger Teil des Wavetable-Fensters
 
 # command-tables.place-before
 < Place before
-?
+> Stelle davor
 
 # command-tables.go-to-the-place-of-the-wave
 < Go to the place of the wave, the harmonic or the table before
-?
+> Zur vorigen Stelle der Welle, zum vorigen Oberton oder zur vorigen Tabelle gehen
 
 # command-tables.place-after
 < Place after
-?
+> Stelle danach
 
 # command-tables.go-to-the-next-place-of-the
 < Go to the next place of the wave, harmonic or table
-?
+> Zur nächsten Stelle der Welle, zum nächsten Oberton oder zur nächsten Tabelle gehen
 
 # command-tables.wave-or-harmonic-up
 < Wave or harmonic up
-?
+> Welle oder Oberton höher
 
 # command-tables.raise-the-wave-here-or-the-level
 < Raise the wave here, or the level or phase of the harmonic. In the list, go up
-?
+> Die Welle hier anheben, oder den Pegel oder die Phase des Obertons. In der Liste nach oben gehen
 
 # command-tables.wave-or-harmonic-down
 < Wave or harmonic down
-?
+> Welle oder Oberton tiefer
 
 # command-tables.lower-the-wave-here-or-the-level
 < Lower the wave here, or the level or phase of the harmonic. In the list, go down
-?
+> Die Welle hier senken, oder den Pegel oder die Phase des Obertons. In der Liste nach unten gehen
 
 # command-tables.wave-or-harmonic-a-little-up
 < Wave or harmonic a little up
-?
+> Welle oder Oberton etwas höher
 
 # command-tables.wave-or-harmonic-a-little-down
 < Wave or harmonic a little down
-?
+> Welle oder Oberton etwas tiefer
 
 # command-tables.next-cycle-of-the-table
 < Next cycle of the table
-?
+> Nächster Zyklus der Tabelle
 
 # command-tables.show-the-cycle-behind-this-one
 < Show the cycle behind this one
-?
+> Den Zyklus hinter diesem zeigen
 
 # command-tables.previous-cycle-of-the-table
 < Previous cycle of the table
-?
+> Voriger Zyklus der Tabelle
 
 # command-tables.show-the-cycle-before-this-one
 < Show the cycle before this one
-?
+> Den Zyklus vor diesem zeigen
 
 # command-tables.first-place-of-the-wave
 < First place of the wave
-?
+> Erste Stelle der Welle
 
 # command-tables.go-to-the-first-place-harmonic-or
 < Go to the first place, harmonic or table
-?
+> Zur ersten Stelle, zum ersten Oberton oder zur ersten Tabelle gehen
 
 # command-tables.last-place-of-the-wave
 < Last place of the wave
-?
+> Letzte Stelle der Welle
 
 # command-tables.go-to-the-last-place-harmonic-or
 < Go to the last place, harmonic or table
-?
+> Zur letzten Stelle, zum letzten Oberton oder zur letzten Tabelle gehen
 
 # command-tables.mark-cycle
 < Mark cycle
-?
+> Zyklus merken
 
 # command-tables.keep-this-cycle-as-one-end-of
 < Keep this cycle as one end of what is filled. Again, and none is marked
-?
+> Diesen Zyklus als ein Ende dessen merken, was gefüllt wird. Noch einmal, und keiner ist gemerkt
 
 # command-tables.wave-or-harmonic-to-zero
 < Wave or harmonic to zero
-?
+> Welle oder Oberton auf null
 
 # command-tables.bring-the-wave-here-to-zero-silence
 < Bring the wave here to zero, silence the harmonic, or let it begin like a sine
-?
+> Die Welle hier auf null bringen, den Oberton stumm machen oder ihn wie einen Sinus beginnen lassen
 
 # command-tables.add-cycle
 < Add cycle
-?
+> Zyklus hinzufügen
 
 # command-tables.put-a-copy-of-this-cycle-behind
 < Put a copy of this cycle behind it
-?
+> Eine Kopie dieses Zyklus dahinter setzen
 
 # command-tables.remove-cycle
 < Remove cycle
-?
+> Zyklus entfernen
 
 # command-tables.take-this-cycle-out-of-the-table
 < Take this cycle out of the table
-?
+> Diesen Zyklus aus der Tabelle nehmen
 
 # command-tables.fill-cycles-by-cross-fade
 < Fill cycles by cross-fade
-?
+> Zyklen überblendend füllen
 
 # command-tables.every-cycle-between-this-and-the-marked
 < Every cycle between this and the marked one becomes a mixture of both
-?
+> Jeder Zyklus zwischen diesem und dem gemerkten wird zu einer Mischung aus beiden
 
 # command-tables.fill-cycles-by-spectrum
 < Fill cycles by spectrum
-?
+> Zyklen nach Spektrum füllen
 
 # command-tables.every-cycle-between-this-and-the-marked-2
 < Every cycle between this and the marked one gets levels and phases on the way from one to the other
-?
+> Jeder Zyklus zwischen diesem und dem gemerkten bekommt Pegel und Phasen auf dem Weg vom einen zum anderen
 
 # command-tables.normalize-cycles
 < Normalize cycles
-?
+> Zyklen normalisieren
 
 # command-tables.every-cycle-reaches-full-scale
 < Every cycle reaches full scale
-?
+; not scale
+> Jeder Zyklus erreicht die Vollaussteuerung
 
 # command-tables.remove-constant-part
 < Remove constant part
-?
+> Gleichanteil entfernen
 
 # command-tables.every-cycle-swings-around-zero
 < Every cycle swings around zero
-?
+> Jeder Zyklus schwingt um null
 
 # command-tables.begin-cycles-alike
 < Begin cycles alike
-?
+> Zyklen gleich beginnen
 
 # command-tables.turn-every-cycle-so-that-its-first
 < Turn every cycle so that its first harmonic begins at zero and rises. The shapes stay
-?
+> Jeden Zyklus so drehen, dass sein erster Oberton bei null beginnt und steigt. Die Formen bleiben
 
 # command-tables.align-phases
 < Align phases
-?
+> Phasen angleichen
 
 # command-tables.give-each-harmonic-one-phase-in-all
 < Give each harmonic one phase in all cycles, so that none cancel between two of them. The shapes change
-?
+> Jedem Oberton in allen Zyklen eine Phase geben, damit sich zwischen zweien keine auslöschen. Die Formen ändern sich
 
 # command-tables.new-wavetable
 < New wavetable
-?
+> Neue Wavetable
 
 # command-tables.begin-with-one-cycle-of-a-sine
 < Begin with one cycle of a sine
-?
+> Mit einem Zyklus eines Sinus beginnen
 
 # command-tables.wavetable-from-expression
 < Wavetable from expression
-?
+> Wavetable aus Ausdruck
 
 # command-tables.type-an-expression-over-the-phase-x
 < Type an expression over the phase x and the place y in the table
-?
+> Einen Ausdruck über die Phase x und die Stelle y in der Tabelle eingeben
 
 # command-tables.next-clip-for-a-wavetable
 < Next clip for a wavetable
-?
+> Nächster Clip für eine Wavetable
 
 # command-tables.choose-the-clip-that-a-table-is
 < Choose the clip that a table is cut from
-?
+> Den Clip wählen, aus dem eine Tabelle geschnitten wird
 
 # command-tables.previous-clip-for-a-wavetable
 < Previous clip for a wavetable
-?
+> Voriger Clip für eine Wavetable
 
 # command-tables.more-cycles-for-a-new-table
 < More cycles for a new table
-?
+> Mehr Zyklen für eine neue Tabelle
 
 # command-tables.twice-as-many-cycles-from-an-expression
 < Twice as many cycles from an expression or a clip
-?
+> Doppelt so viele Zyklen aus einem Ausdruck oder Clip
 
 # command-tables.fewer-cycles-for-a-new-table
 < Fewer cycles for a new table
-?
+> Weniger Zyklen für eine neue Tabelle
 
 # command-tables.half-as-many-cycles-from-an-expression
 < Half as many cycles from an expression or a clip
-?
+> Halb so viele Zyklen aus einem Ausdruck oder Clip
 
 # command-tables.cut-clip-by-pitch
 < Cut clip by pitch
-?
+> Clip nach Tonhöhe schneiden
 
 # command-tables.cut-a-table-from-the-chosen-clip
 < Cut a table from the chosen clip at the pitch that is found in it
-?
+> Aus dem gewählten Clip eine Tabelle schneiden, nach der darin gefundenen Tonhöhe
 
 # command-tables.cut-clip-by-spectrum
 < Cut clip by spectrum
-?
+> Clip nach Spektrum schneiden
 
 # command-tables.make-each-cycle-from-the-spectrum-at
 < Make each cycle from the spectrum at its place of the clip, for sounds without a pitch
-?
+> Jeden Zyklus aus dem Spektrum an seiner Stelle des Clips machen, für Klänge ohne Tonhöhe
 
 # command-tables.next-sort-of-wavetables
 < Next sort of wavetables
-?
+> Nächste Sorte von Wavetables
 
 # command-tables.show-the-tables-of-another-family-in
 < Show the tables of another family in the list
-?
+> In der Liste die Tabellen einer anderen Familie zeigen
 
 # command-tables.previous-sort-of-wavetables
 < Previous sort of wavetables
-?
+> Vorige Sorte von Wavetables
 
 # command-tables.show-the-tables-of-the-family-before
 < Show the tables of the family before
-?
+> Die Tabellen der vorigen Familie zeigen
 
 # command-tables.use-wavetable
 < Use wavetable
-?
+> Wavetable verwenden
 
 # command-tables.play-the-chosen-table-of-the-list
 < Play the chosen table of the list here
-?
+> Hier die gewählte Tabelle der Liste spielen
 
 # command-tables.hear-wavetable
 < Hear wavetable
-?
+> Wavetable anhören
 
 # command-tables.play-the-table-from-its-first-cycle
 < Play the table from its first cycle to its last, away from the song
-?
+> Die Tabelle vom ersten bis zum letzten Zyklus spielen, abseits vom Song
 
 # command-tables.save-wavetable-from-its-window
 < Save wavetable from its window
-?
+> Wavetable aus ihrem Fenster speichern
 
 # command-tables.keep-this-table-in-the-library-under
 < Keep this table in the library under a name
-?
+> Diese Tabelle unter einem Namen in der Bibliothek aufheben
 
 # command-tables.close-wavetable-window
 < Close wavetable window
-?
+> Wavetable-Fenster schließen
 
 # command-tables.go-back-to-the-page-the-table
 < Go back to the page. The table stays as it is
-?
+> Zurück zur Seite. Die Tabelle bleibt, wie sie ist
 
 # commands.everywhere
 < Everywhere
@@ -25260,7 +24930,7 @@ plural other:
 
 # commands.open-the-wavetable-window-first
 < Open the wavetable window first
-?
+> Zuerst das Wavetable-Fenster öffnen
 
 # commands.open-the-zone-map-of-a-sampler
 < Open the zone map of a sampler first
@@ -25554,7 +25224,7 @@ plural other:
 
 # commands.forget-the-highest-load-the-count-of
 < Forget the highest load, the count of late blocks and how much was stretched simply
-?
+> Die höchste Last, die Zahl der verspäteten Blöcke und das einfach Gedehnte vergessen
 
 # commands.audio-device
 < Audio device
@@ -25823,11 +25493,11 @@ plural other:
 
 # commands.bring-project-up-to-date
 < Bring project up to date
-?
+> Projekt auf den neuen Stand bringen
 
 # commands.turn-what-older-projects-had-such-as
 < Turn what older projects had, such as groups with numbers and the room, into what does the same now
-?
+> Was ältere Projekte hatten, etwa Gruppen mit Nummern und den Raum, in das verwandeln, was heute dasselbe tut
 
 # commands.export-project-folder
 < Export project folder
@@ -25866,8 +25536,8 @@ plural other:
 > Ergebnisse von Import und Export
 
 # commands.see-what-the-last-import-or-export
-< See what the last import or export kept, changed and left out
-> Sehen, was der letzte Import oder Export behielt, änderte und wegließ
+< See what the last import or export kept, changed and left out, or what became of older parts
+> Sehen, was der letzte Import oder Export behielt, änderte und wegließ, oder was aus älteren Teilen wurde
 
 # commands.nothing-was-imported-or-exported-yet
 < Nothing was imported or exported yet
@@ -26355,19 +26025,19 @@ plural other:
 
 # commands.higher-sample-rate-for-the-project
 < Higher sample rate for the project
-?
+> Höhere Abtastrate für das Projekt
 
 # commands.work-everything-out-at-the-next-higher
 < Work everything out at the next higher rate. Nothing in the project moves
-?
+> Alles mit der nächsthöheren Rate berechnen. Im Projekt verschiebt sich nichts
 
 # commands.lower-sample-rate-for-the-project
 < Lower sample rate for the project
-?
+> Niedrigere Abtastrate für das Projekt
 
 # commands.work-everything-out-at-the-next-lower
 < Work everything out at the next lower rate. Nothing in the project moves
-?
+> Alles mit der nächstniedrigeren Rate berechnen. Im Projekt verschiebt sich nichts
 
 # commands.collect-and-save
 < Collect and save
@@ -27047,8 +26717,8 @@ plural other:
 > Gewählte Clips zusammenfassen
 
 # commands.join-the-selected-clips-or-the-marked
-< Join the selected clips, or the marked time, into one clip on every track. Notes stay notes
-> Die gewählten Clips oder die markierte Zeit auf jeder Spur zu einem Clip verbinden. Noten bleiben Noten
+< Join the selected clips, or the marked time, into one clip on every track. Only notes alone stay notes
+> Die gewählten Clips oder die markierte Zeit auf jeder Spur zu einem Clip verbinden. Nur Noten allein bleiben Noten
 
 # commands.cancel-bounce
 < Cancel bounce
@@ -27063,8 +26733,8 @@ plural other:
 > In Stems zerlegen
 
 # commands.take-clips-of-audio-or-marked-time
-< Take clips of audio, or marked time, apart into tracks for drums, bass, voice and the rest
-> Audioclips oder markierte Zeit in Spuren für Drums, Bass, Stimme und den Rest zerlegen
+< Take clips, or marked time, apart into tracks for drums, bass, voice and the rest
+> Clips oder markierte Zeit in Spuren für Drums, Bass, Stimme und den Rest zerlegen
 
 # commands.cancel-splitting
 < Cancel splitting
@@ -27708,11 +27378,11 @@ plural other:
 
 # commands.go-to-inserts-page
 < Go to Inserts page
-?
+> Zur Seite Inserts
 
 # commands.plug-in-files-and-the-small-effects
 < Plug-in files, and the small effects of the selected track
-?
+> Plug-in-Dateien und die kleinen Effekte der gewählten Spur
 
 # commands.go-to-buses-and-sends
 < Go to buses and sends
@@ -31078,15 +30748,15 @@ plural other:
 
 # commands.scene-next-action
 < Scene next action
-?
+> Nächste Aktion der Szene
 
 # commands.what-follows-after-this-scene-has-played
 < What follows after this scene has played for its bars. Empty scenes are passed over
 > Was folgt, wenn diese Szene ihre Takte gespielt hat. Leere Szenen werden übersprungen
 
 # commands.bars-before-scene-follow-action
-< Bars before scene follow action
-> Takte bis zur Folgeaktion der Szene
+< Bars before scene next action
+> Takte bis zur nächsten Aktion der Szene
 
 # commands.how-many-bars-this-scene-plays-before
 < How many bars this scene plays before what follows
@@ -31150,27 +30820,27 @@ plural other:
 
 # commands.track-next-action
 < Track next action
-?
+> Nächste Aktion der Spur
 
 # commands.what-clips-of-this-track-do-at
 < What clips of this track do at their end: go on, return to the arrangement, or launch the next one
-?
+> Was Clips dieser Spur an ihrem Ende tun: weitermachen, zum Arrangement zurückkehren oder den nächsten starten
 
 # commands.launch-scenes-from-midi-keys
 < Launch scenes from MIDI keys
-?
+> Szenen mit MIDI-Tasten starten
 
 # commands.launch-the-scenes-with-the-keys-36
 < Launch the scenes with the keys 36 to 51 of a MIDI input
-?
+> Die Szenen mit den Tasten 36 bis 51 eines MIDI-Eingangs starten
 
 # commands.clock-of-the-launcher
 < Clock of the launcher
-?
+> Clock des Launchers
 
 # commands.follow-the-clock-and-transport-of-a
 < Follow the clock and transport of a MIDI input, and show its tempo
-?
+> Clock und Transport eines MIDI-Eingangs folgen und sein Tempo zeigen
 
 # commands.print-performance-on-stop
 < Print performance on stop
@@ -32688,7 +32358,7 @@ plural other:
 
 # commands.keep-this-patch-in-your-library-under
 < Keep this patch in your library under a name
-?
+> Diesen Patch unter einem Namen in der Bibliothek aufheben
 
 # commands.note-patch-or-track-patch
 < Note patch or track patch
@@ -32940,11 +32610,11 @@ plural other:
 
 # commands.route-only-turns-down-or-both-ways
 < Route only turns down, or both ways
-?
+> Weg nur abwärts oder in beide Richtungen
 
 # commands.let-the-chosen-route-of-an-lfo
 < Let the chosen route of an LFO take a level down from where it stands, or move it up and down
-?
+> Den gewählten Weg eines LFO einen Pegel von seiner Stellung aus nur senken oder auf und ab bewegen lassen
 
 # commands.key-curve-straight-line
 < Key curve: straight line
@@ -33522,7 +33192,7 @@ plural other:
 
 # commands.inserts-page
 < Inserts page
-?
+> Seite Inserts
 
 # commands.plug-in-pages
 < Plug-in pages
@@ -36084,13 +35754,9 @@ plural other:
 < Disconnected
 > Getrennt
 
-# control.profile.mackie-control
-< Mackie Control
-?
-
 # control.profile.surface-with-8-motor-faders
 < Surface with 8 motor faders
-?
+> Controller mit 8 Motorfadern
 
 # control.profile.send-has-to-name-a-message
 < "send" has to name a message
@@ -38402,7 +38068,7 @@ plural other:
 
 # controls.late-effects
 < Late effects
-?
+> Späte Effekte
 
 # controls.back-to-session
 < Back to session
@@ -38912,11 +38578,11 @@ plural other:
 
 # controls.simple-stretch
 < Simple stretch
-?
+> Einfache Dehnung
 
 # controls.how-long-a-plainer-sound-stood-in
 < How long a plainer sound stood in for stretched clips. Click to start again
-?
+> Wie lange ein schlichterer Klang für gedehnte Clips einsprang. Klick beginnt neu
 
 # controls.load-by-track
 < Load by track
@@ -39084,11 +38750,11 @@ plural other:
 
 # controls.live-playing
 < Live playing
-?
+> Live-Spiel
 
 # controls.whether-the-thread-of-the-device-which
 < Whether the thread of the device, which plays your keys, goes ahead. Click to read what to do
-?
+> Ob der Thread des Geräts, der die Tasten spielt, Vorrang hat. Klick zeigt, was zu tun ist
 
 # controls.plug-in-processes
 < Plug-in processes
@@ -39172,11 +38838,11 @@ plural other:
 
 # controls.project-rate
 < Project rate
-?
+> Projektrate
 
 # controls.whether-the-device-runs-at-the-rate-2
 < Whether the device runs at the rate of the project. Click to read more
-?
+> Ob das Gerät mit der Rate des Projekts läuft. Klick zeigt mehr
 
 # controls.sample-rate
 < Sample rate
@@ -40413,7 +40079,7 @@ plural other:
 
 # controls.go-to-the-next-sixteen-pads-of
 < Go to the next sixteen pads of the drum machine
-?
+> Zu den nächsten sechzehn Pads des Drumcomputers
 
 # controls.pen
 < Pen
@@ -42097,7 +41763,7 @@ plural other:
 
 # controls.how-much-louder-notes-on-an-accent
 < How much louder notes on an accent are, and softer those between
-?
+> Wie viel lauter Noten auf einer Betonung sind, und leiser die dazwischen
 
 # controls.distance-between-accents
 < Distance between accents
@@ -42353,8 +42019,8 @@ plural other:
 > Datei laden
 
 # controls.choose-a-file-of-single-cycles-it
-< Choose a file of single cycles. It can be dropped here too
-> Eine Datei mit Einzelzyklen wählen. Sie lässt sich auch hier ablegen
+< Choose a file of single cycles. It can be dropped here too, as can a folder
+> Eine Datei mit Einzelzyklen wählen. Sie lässt sich auch hier ablegen, ebenso ein Ordner
 
 # controls.file-holds
 < File holds
@@ -42649,9 +42315,9 @@ plural other:
 < Write one file with the samples and their mapping. It can be dropped here again
 > Eine Datei mit den Samples und ihrer Verteilung schreiben. Sie lässt sich hier wieder ablegen
 
-# controls.load-the-next-preset-of-the-soundfont
-< Load the next preset of the SoundFont that was dropped here
-> Das nächste Preset des hier abgelegten SoundFonts laden
+# controls.load-the-next-preset-of-the-sf2-file
+< Load the next preset of the SF2 file that was dropped here
+> Das nächste Preset der hier abgelegten SF2-Datei laden
 
 # controls.let-zones-reach-half-way-to-their
 < Let zones reach half way to their neighbours, so that every key plays
@@ -42703,7 +42369,7 @@ plural other:
 
 # controls.speed-with-pitch-a-cycle-grains-slices
 < Speed with pitch, a cycle, grains, slices, a spectrum, or stretched as clips are
-?
+> Tempo mit Tonhöhe, ein Zyklus, Grains, Slices, ein Spektrum oder gedehnt wie Clips
 
 # controls.backwards
 < Backwards
@@ -42944,11 +42610,11 @@ plural other:
 
 # controls.clip-stretch
 < Clip stretch
-?
+> Clip-Dehnung
 
 # controls.keep-the-length-at-every-pitch-in
 < Keep the length at every pitch, in one of the ways in which clips are stretched
-?
+> Die Länge bei jeder Tonhöhe halten, auf eine der Arten, in denen Clips gedehnt werden
 
 # workspace.carried.setting
 < Setting
@@ -42956,23 +42622,23 @@ plural other:
 
 # controls.choose-which-setting-of-the-mode-value
 < Choose which setting of the mode “Value” turns
-?
+> Wählen, welche Einstellung des Modus „Wert“ dreht
 
 # controls.turn-the-chosen-setting-of-the-mode
 < Turn the chosen setting of the mode
-?
+> Die gewählte Einstellung des Modus drehen
 
 # controls.hear-this-zone-or-pad
 < Hear this zone or pad
-?
+> Diese Zone oder dieses Pad anhören
 
 # controls.lasts-beats
 < Lasts beats
-?
+> Dauer in Schlägen
 
 # controls.length-in-quarter-notes-to-follow-the
 < Length in quarter notes, to follow the tempo. Zero keeps the length of the recording
-?
+> Länge in Viertelnoten, um dem Tempo zu folgen. Null behält die Länge der Aufnahme
 
 # controls.clear-slices
 < Clear slices
@@ -43056,15 +42722,15 @@ plural other:
 
 # controls.show-the-next-sixteen-pads
 < Show the next sixteen pads
-?
+> Die nächsten sechzehn Pads zeigen
 
 # controls.shapes-this-drum-voice-each-sound-has
 < Shapes this drum voice. Each sound has knobs of its own
 > Formt diese Drumstimme. Jeder Klang hat eigene Regler
 
 # controls.opens-buses-and-sends
-< opens buses and sends
-> öffnet Busse und Sends
+< Buses and sends
+> Busse und Sends
 
 # controls.find-plugins
 < Find plugins
@@ -44766,11 +44432,11 @@ plural other:
 
 # controls.level-goes
 < Level goes
-?
+> Pegel geht
 
 # controls.whether-the-lfo-moves-the-level-up
 < Whether the LFO moves the level up and down, or only takes it down from where it stands
-?
+> Ob der LFO den Pegel auf und ab bewegt oder ihn von seiner Stellung aus nur senkt
 
 # controls.past-the-end
 < Past the end
@@ -45058,55 +44724,55 @@ plural other:
 
 # controls.another-oscillator-in-place-of-the-one
 < Another oscillator in place of the one under Type
-?
+> Ein anderer Oszillator anstelle dessen unter Typ
 
 # controls.how-many-saws-the-swarm-has
 < How many saws the swarm has
-?
+> Wie viele Sägen der Schwarm hat
 
 # controls.how-far-the-saws-lie-apart-in
 < How far the saws lie apart in pitch
-?
+> Wie weit die Sägen in der Tonhöhe auseinanderliegen
 
 # controls.how-far-the-saws-are-spread-between
 < How far the saws are spread between the speakers
-?
+> Wie weit die Sägen zwischen den Lautsprechern verteilt sind
 
 # controls.wave-of-the-first-oscillator-of-the
 < Wave of the first oscillator of the pair
-?
+> Welle des ersten Oszillators des Paars
 
 # controls.wave-of-the-second-oscillator
 < Wave of the second oscillator
-?
+> Welle des zweiten Oszillators
 
 # controls.how-far-b-lies-from-a
 < How far B lies from A
-?
+> Wie weit B von A entfernt liegt
 
 # controls.start-the-second-oscillator-over-with-the
 < Start the second oscillator over with the first
-?
+> Den zweiten Oszillator mit dem ersten neu beginnen
 
 # controls.how-far-a-moves-the-pitch-of
 < How far A moves the pitch of B
-?
+> Wie weit A die Tonhöhe von B bewegt
 
 # controls.how-far-b-moves-the-pulse-width
 < How far B moves the pulse width of A
-?
+> Wie weit B die Pulsbreite von A bewegt
 
 # controls.how-loud-the-first-oscillator-is
 < How loud the first oscillator is
-?
+> Wie laut der erste Oszillator ist
 
 # controls.how-loud-the-second-oscillator-is
 < How loud the second oscillator is
-?
+> Wie laut der zweite Oszillator ist
 
 # controls.how-loud-the-two-are-multiplied-with
 < How loud the two are multiplied with each other
-?
+> Wie laut das Produkt der beiden ist
 
 # controls.which-part-of-the-noise-is-strongest
 < Which part of the noise is strongest
@@ -45706,7 +45372,7 @@ plural other:
 
 # cue.late-effects
 < late effects
-?
+> späte Effekte
 
 # cue.changed-until-you-close-trackcraft-but-not
 < Changed until you close TrackCraft, but not saved in {path}
@@ -45734,15 +45400,15 @@ plural other:
 
 # cue.effects-that-are-late-are-left-out
 < Effects that are late are left out behind tracks that you play
-?
+> Späte Effekte bleiben hinter live gespielten Spuren weg
 
 # cue.effects-that-are-late-are-played-behind
 < Effects that are late are played behind every track
-?
+> Späte Effekte werden hinter jeder Spur gespielt
 
 # cue.from-the-next-start-on
 < {what}   •   From the next start on
-?
+> {what}   •   Ab dem nächsten Start
 
 # cue.the-cue-shares-the-output-of-the
 < The cue shares the output of the mix. Cue mix sets how much
@@ -45878,7 +45544,7 @@ plural other:
 
 # curves.drawn-wave-on
 < Drawn wave on {name}
-?
+> Gezeichnete Welle auf {name}
 
 # curves.curve-of-the-modulator
 < Curve of the modulator {what}
@@ -46386,23 +46052,23 @@ plural other:
 
 # edit.this-clip-shows-all-of-its-audio
 < This clip shows all of its audio. Trim it first
-?
+> Dieser Clip zeigt sein ganzes Audio. Ihn zuerst trimmen
 
 # edit.there-is-no-more-audio-on-that
 < There is no more audio on that side
-?
+> Auf dieser Seite gibt es kein weiteres Audio
 
 # edit.this-fade-cannot-change-any-further
 < This fade cannot change any further
-?
+> Diese Blende lässt sich nicht weiter ändern
 
 # edit.this-clip-has-no-fades
 < This clip has no fades
-?
+> Dieser Clip hat keine Blenden
 
 # edit.it-is-at-its-end-already
 < It is at its end already
-?
+> Es ist schon am Ende
 
 # edit.clip-stretched-ctrl-z-to-undo
 < Clip stretched   •   Ctrl+Z to undo
@@ -46498,7 +46164,7 @@ plural other:
 
 # engine.peak-load-late-blocks-and-simple-stretch
 < Peak load, late blocks and simple stretch start again
-?
+> Spitzenlast, verspätete Blöcke und einfache Dehnung beginnen neu
 
 # engine.engine-load-f1-returns-to-session
 < Engine load   •   F1 returns to Session
@@ -46874,7 +46540,7 @@ plural other:
 
 # events.select-a-clip-that-plays-something-first
 < Select a clip that plays something first
-?
+> Zuerst einen Clip wählen, der etwas spielt
 
 # events.name-of-this-event
 < Name of this event
@@ -47242,7 +46908,7 @@ plural other:
 
 # events.has-no-curve-any-more
 < {lane} has no curve any more
-?
+> {lane} hat keine Kurve mehr
 
 # events.are-as-they-were-found
 < {lane} are as they were found
@@ -47414,9 +47080,9 @@ plural other:
 > Tasten an Events geben
 
 # events.keys.choose-events-inside-the-selected-clip-of
-< Choose events inside the selected clip of sound with the keys. Esc gives the keys back
+< Choose events inside the selected clip with the keys. Notes are bounced for it. Esc gives the keys back
 ; not sound
-> Mit den Tasten Events im gewählten Clip wählen. Esc gibt die Tasten zurück
+> Mit den Tasten Events im gewählten Clip wählen. Noten werden dafür gebounct. Esc gibt die Tasten zurück
 
 # events.keys.write-out-operators-in-marked-time
 < Write out operators in marked time
@@ -48068,8 +47734,8 @@ plural other:
 > Nächste Kurve der Events
 
 # events.keys.show-events-gain-pan-pitch-formants-or
-< Show events, gain, pan, pitch, formants or onsets
-> Events, Gain, Panorama, Tonhöhe, Formanten oder Einsätze zeigen
+< Show events, gain, pan, pitch, formants, a setting of the stretch mode or onsets
+> Events, Gain, Panorama, Tonhöhe, Formanten, eine Einstellung des Dehnmodus oder Einsätze zeigen
 
 # events.keys.previous-curve-of-events
 < Previous curve of events
@@ -48660,15 +48326,15 @@ plural other:
 
 # handplay.only-a-plain-sound-for-keys
 < Only a plain sound for keys   •   {e}
-?
+> Nur ein schlichter Klang für die Tasten   •   {e}
 
 # handplay.nothing-stands
 < Nothing stands
-?
+> Nichts ist bereit
 
 # handplay.the-output-is-busy
 < The output is busy
-?
+> Der Ausgang ist belegt
 
 # hearing.equal-parts
 < Equal parts
@@ -49146,8 +48812,8 @@ plural other:
 > Dieses Plug-in ist deaktiviert. Es zuerst zurückholen
 
 # hosted.approve-on-the-mix-page-first
-< Approve {path} on the Mix page first
-> {path} zuerst auf der Seite Mix freigeben
+< Approve {path} on the Inserts page first
+> {path} zuerst auf der Seite Inserts freigeben
 
 # hosted.deactivated
 < Deactivated
@@ -49182,8 +48848,8 @@ plural other:
 > Es steht unter „Einrichtung“, sobald es ein Plug-in gibt
 
 # hosted.approve-its-file-on-the-mix-page
-< Approve its file on the Mix page first
-> Seine Datei zuerst auf der Seite Mix freigeben
+< Approve its file on the Inserts page first
+> Seine Datei zuerst auf der Seite Inserts freigeben
 
 # hosted.no-plug-in-on-this-track-sends
 < No plug-in on this track sends notes
@@ -49910,7 +49576,7 @@ plural other:
 
 # inspector.groups-with-a-number-are-from-older
 < Groups with a number are from older projects. Give the track a bus
-?
+> Gruppen mit Nummer stammen aus älteren Projekten. Der Spur einen Bus geben
 
 # inspector.type-a-length-such-as-4-beats
 < Type a length such as 4 beats
@@ -50137,7 +49803,7 @@ plural other:
 
 # instrument.further
 < Further
-?
+> Weitere
 
 # instrument.waveform
 < Waveform
@@ -50165,7 +49831,7 @@ plural other:
 
 # instrument.this-instrument-has-no-pages-of-its
 < This instrument has no pages of its own   •   Enter takes the next one, Shift+Enter the one before
-?
+> Dieses Instrument hat keine eigenen Seiten   •   Enter nimmt das nächste, Umschalt+Enter das vorige
 
 # instrument.instrument-page-changes-section-ctrl-makes
 < Instrument   •   Page changes section   •   Ctrl makes small steps   •   F4 closes
@@ -50436,8 +50102,8 @@ plural other:
 > {short}: {channels} Kanäle wurden auf Stereo heruntergemischt
 
 # interchange.converted-from-hz-to-48-khz
-< {short}: converted from {rate} Hz to 48 kHz
-> {short}: von {rate} Hz auf 48 kHz umgewandelt
+< {short}: converted from {rate} Hz to {own}
+> {short}: von {rate} Hz auf {own} umgewandelt
 
 # interchange.the-files-are-imported-once-playing-and
 < The files are imported once playing and recording stop
@@ -52130,7 +51796,7 @@ plural other:
 
 # launch.track-then
 < Track then
-?
+> Spur danach
 
 # launch.record-for
 < Record for
@@ -52172,8 +51838,8 @@ plural other:
 > Zufallsaktionen fallen in anderer Reihenfolge
 
 # launch.scene-follow-action-changed
-< Scene follow action changed
-> Folgeaktion der Szene geändert
+< Scene next action changed
+> Nächste Aktion der Szene geändert
 
 # launch.recordings-go-round
 < Recordings go round: {rounds}
@@ -52185,19 +51851,19 @@ plural other:
 
 # launch.choose-a-slot-of-a-track
 < Choose a slot of a track
-?
+> Einen Slot einer Spur wählen
 
 # launch.next-action-of-the-track-changed
 < Next action of the track changed
-?
+> Nächste Aktion der Spur geändert
 
 # launch.the-midi-keys-36-to-51-launch
 < The MIDI keys 36 to 51 launch scenes
-?
+> Die MIDI-Tasten 36 bis 51 starten Szenen
 
 # launch.midi-keys-only-play-notes
 < MIDI keys only play notes
-?
+> MIDI-Tasten spielen nur Noten
 
 # launch.print-on-stop-space-writes-what-you
 < Print on stop • Space writes what you heard into the arrangement
@@ -53208,7 +52874,7 @@ plural other:
 
 # mastering.converted-from
 < {describe} • converted from {own}
-?
+> {describe} • umgerechnet von {own}
 
 # mastering.files-together-they-are-the-mix
 < Files: {files}   •   Together they are the mix
@@ -53653,8 +53319,8 @@ plural other:
 > MIDI-Cue an   •   Spielt die gewählte Spur   •   Rechtsklick schaltet aus
 
 # midi.midi-cue-on-plain-tone-only-the
-< MIDI cue on   •   Plain tone, only the mix can play this track   •   Right-click to turn off
-> MIDI-Cue an   •   Schlichter Ton, nur der Mix kann diese Spur spielen   •   Rechtsklick schaltet aus
+< MIDI cue on   •   Plain tone, nothing on this track plays notes   •   Right-click to turn off
+> MIDI-Cue an   •   Schlichter Ton, nichts auf dieser Spur spielt Noten   •   Rechtsklick schaltet aus
 
 # midi.move-a-controller-for
 < Move a controller for {what}
@@ -54453,7 +54119,7 @@ plural other:
 
 # modulation.only-down
 < Only down
-?
+> Nur abwärts
 
 # modulation.on-every-frame
 < On every frame
@@ -54933,15 +54599,15 @@ plural other:
 
 # modulation-later.the-top-of-the-wave-is-the
 < The top of the wave is the level as it is, and the bottom takes the amount away
-?
+> Der Scheitel der Welle ist der Pegel, wie er ist, und das Tal nimmt die Stärke weg
 
 # modulation-later.the-wave-moves-the-level-up-and
 < The wave moves the level up and down
-?
+> Die Welle bewegt den Pegel auf und ab
 
 # modulation-later.only-an-lfo-on-the-gain-or
 < Only an LFO on the gain or volume of a track turns down
-?
+> Nur ein LFO auf Gain oder Lautstärke einer Spur senkt ab
 
 # modulation-later.set-value-from-to-drawn-curve-to
 < Set Value from to Drawn curve to draw here
@@ -55765,11 +55431,11 @@ plural other:
 
 # nest.loops.held-at-ms-as-its-loop-needs
 < Held at {least} ms, as its loop needs that
-?
+> Bei {least} ms gehalten, da seine Schleife das braucht
 
 # nest.loops.on-repeats-every-ms-as-fast-as
 < {what} on {name} repeats every {ms} ms, as fast as the devices in its loop let it
-?
+> {what} auf {name} wiederholt alle {ms} ms, so schnell, wie es die Geräte in seiner Schleife zulassen
 
 # nest.pads.open-a-drum-machine-and-choose-a
 < Open a drum machine and choose a pad first
@@ -55988,19 +55654,19 @@ plural other:
 
 # nest.panel.choose-what-is-in-this-chain-or
 < Choose what is in this chain, or the whole container
-?
+> Etwas in dieser Kette wählen, oder den ganzen Container
 
 # nest.panel.the-patch-of-a-track-has-its
 < The patch of a track has its place. Choose other devices
-?
+> Der Patch einer Spur hat seinen Platz. Andere Geräte wählen
 
 # nest.panel.this-device-has-its-place-choose-others
 < This device has its place. Choose others
-?
+> Dieses Gerät hat seinen Platz. Andere wählen
 
 # nest.panel.choose-what-is-in-this-layer-or
 < Choose what is in this layer, or the whole container
-?
+> Etwas in diesem Layer wählen, oder den ganzen Container
 
 # nest.panel.devices-in-the-order-the-sound-takes
 < Devices in the order the sound takes. The wheel scrolls
@@ -56315,8 +55981,8 @@ plural other:
 > Es gibt keine andere Spur, auf die er hören könnte
 
 # notefx.choose-a-scala-file-ending-in-scl
-< Choose a Scala file, ending in .scl
-> Eine Scala-Datei wählen, die auf .scl endet
+< Choose a file of a scale, ending in .scl
+> Eine Datei einer Skala wählen, die auf .scl endet
 
 # notefx.open-a-retune-effect-on-the-note
 < Open a Retune effect on the note effect page first
@@ -56744,7 +56410,7 @@ plural other:
 
 # notetools.lets-the-letters-play-or-choose-a
 < {key} lets the letters play, or choose a MIDI input on F4
-?
+> {key} lässt die Buchstaben spielen, oder auf F4 einen MIDI-Eingang wählen
 
 # notetools.step-input-off
 < Step input off
@@ -56780,7 +56446,7 @@ plural other:
 
 # older.what-became-of-older-parts
 < What became of older parts
-?
+> Was aus älteren Teilen wurde
 
 # outgoing.drag-it-to-another-program
 < Drag it to another program
@@ -57188,7 +56854,7 @@ plural other:
 
 # outgoing.worker.without-what-note-plug-ins-do
 < \s  •   Without what note plug-ins do
-?
+> \s  •   Ohne das, was Noten-Plug-ins tun
 
 # palette.on-another-section
 < On another section   •   {about}
@@ -57423,11 +57089,11 @@ plural other:
 
 # panels.device-and-project-both-at
 < {name} • device and project both at {own}
-?
+> {name} • Gerät und Projekt beide mit {own}
 
 # panels.device-at-project-at
 < {name} • device at {actual}, project at {own}
-?
+> {name} • Gerät mit {actual}, Projekt mit {own}
 
 # panels.could-not-check-the-output
 < {name} • could not check the output: {e}
@@ -58012,7 +57678,7 @@ plural other:
 
 # patch.marks.text-2
 < Text: {replace}
-?
+> Text: {replace}
 
 # patch.marks.text
 < Text: {start}
@@ -58023,8 +57689,8 @@ plural other:
 > kein Titel
 
 # patch.marks.frame-modules
-< Frame: {title}, {held} modules
-> Rahmen: {title}, {held} Module
+< Frame: {title}, {modules}
+> Rahmen: {title}, {modules}
 
 # patch.marks.module-for-this-cable
 < Module for this cable
@@ -58112,7 +57778,7 @@ plural other:
 
 # patch.marks.copied-paste-it-here-or-in-another
 < {what} copied. Paste it here or in another patch
-?
+> {what} kopiert. Hier oder in einem anderen Patch einfügen
 
 # patch.marks.a-curve-has-up-to-points
 < A curve has up to {POINTS} points
@@ -58664,16 +58330,17 @@ plural other:
 
 # projects.rate.the-project-works-at
 < The project works at {rate}
-?
+> Das Projekt arbeitet mit {rate}
 
 # projects.rate.the-device-at
 < , the device at {what}
-?
+> , das Gerät mit {what}
 
 # projects.rate.the-audio-of-tracks-is-converted
 <one \s  •   The audio of {n} track is converted
 <other \s  •   The audio of {n} tracks is converted
-?
+>one \s  •   Das Audio von {n} Spur wird umgerechnet
+>other \s  •   Das Audio von {n} Spuren wird umgerechnet
 
 # record.counting-in-r-or-space-to-finish
 < Counting in   •   R or Space to finish
@@ -59835,8 +59502,8 @@ plural other:
 > Noten umkehren
 
 # roll.desk.turn-the-selected-notes-upside-down-by
-< Turn the selected notes upside down, by steps of the key if they stay in it
-> Die gewählten Noten auf den Kopf stellen, in Schritten der Tonart, wenn sie darin bleiben
+< Turn the selected notes upside down, by steps of the key while Stay in key is on
+> Die gewählten Noten auf den Kopf stellen, in Schritten der Tonart, solange „In der Tonart bleiben“ an ist
 
 # roll.desk.reverse-time
 < Reverse time
@@ -60622,7 +60289,7 @@ plural other:
 
 # sampler.of-3
 < {at} of {banks}
-?
+> {at} von {banks}
 
 # sampler.slices-cleared
 < Slices cleared
@@ -60766,7 +60433,7 @@ plural other:
 
 # sampler.drop-an-sf2-file-here-first
 < Drop an SF2 file here first
-?
+> Zuerst eine SF2-Datei hier ablegen
 
 # sampler.to
 < {number} to {number2}%
@@ -61805,12 +61472,12 @@ plural other:
 > Die nächste Vorlage oder Kopie wählen
 
 # stems.select-a-clip-of-audio-or-mark
-< Select a clip of audio, or mark some time
-> Einen Audioclip wählen, oder Zeit markieren
+< Select a clip, or mark some time
+> Einen Clip wählen oder Zeit markieren
 
 # stems.select-clips-that-are-heard-or-mark
 < Select clips that are heard, or mark time with some in it
-?
+> Hörbare Clips wählen, oder Zeit markieren, in der welche liegen
 
 # stems.is-split-after
 < {name} is split after {what}
@@ -61844,7 +61511,7 @@ plural other:
 
 # stems.split-into-stems-the-notes-were-bounced
 < Split into stems   •   The notes were bounced for it and are silenced   •   Ctrl+Z to undo
-?
+> In Stems zerlegt   •   Die Noten wurden dafür gebounct und sind stumm   •   Strg+Z macht es rückgängig
 
 # stems.split-into-stems-the-original-is-silenced
 < Split into stems   •   The original is silenced   •   Ctrl+Z to undo
@@ -61852,7 +61519,7 @@ plural other:
 
 # stems.split-into-stems-the-notes-were-bounced-2
 < Split into stems   •   The notes were bounced for it   •   It is mono, so the voice is told by its overtones alone, which is weak
-?
+> In Stems zerlegt   •   Die Noten wurden dafür gebounct   •   Es ist mono, daher wird die Stimme allein an ihren Obertönen erkannt, was schwach ist
 
 # stems.split-into-stems-this-sound-is-mono
 < Split into stems   •   This sound is mono, so the voice is told from the rest by its overtones alone, which is weak
@@ -62015,11 +61682,11 @@ plural other:
 
 # stretch.pitch-formants-and-stretch-settings-have
 < Pitch, formants and stretch settings have curves of their own. Choose one under Edit in the audio editor
-?
+> Tonhöhe, Formanten und Dehnungseinstellungen haben eigene Kurven. Im Audioeditor unter Bearbeiten eine wählen
 
 # stretch.a-curve-moves-this-setting-choose-it
 < A curve moves this setting. Choose it under Edit and reset it first
-?
+> Eine Kurve bewegt diese Einstellung. Sie unter Bearbeiten wählen und zuerst zurücksetzen
 
 # stretch.stretch
 < Stretch {n}
@@ -62464,11 +62131,11 @@ plural other:
 
 # stretch.draw-curve-of-marked-setting
 < Draw curve of marked setting
-?
+> Kurve der markierten Einstellung zeichnen
 
 # stretch.show-the-curve-that-moves-the-marked
 < Show the curve that moves the marked setting while the clip plays, and give it the keys
-?
+> Die Kurve zeigen, die die markierte Einstellung bewegt, während der Clip spielt, und ihr die Tasten geben
 
 # stretch.close-stretch-page
 < Close stretch page
@@ -62480,43 +62147,43 @@ plural other:
 
 # stretch.curved.formants-held
 < Formants held
-?
+> Formanten halten
 
 # stretch.curved.mark-a-setting-of-the-mode-first
 < Mark a setting of the mode first
-?
+> Zuerst eine Einstellung des Modus markieren
 
 # stretch.curved.mark-a-setting-first
 < Mark a setting first
-?
+> Zuerst eine Einstellung markieren
 
 # stretch.curved.over-time-click-an-event-to-add
 < {lane} over time   •   Click an event to add a point
-?
+> {lane} über die Zeit   •   Klick auf ein Event setzt einen Punkt
 
 # stretched.as-it-is
 < As it is
-?
+> Wie es ist
 
 # stretched.give-this-pad-a-sample-first
 < Give this pad a sample first
-?
+> Diesem Pad zuerst ein Sample geben
 
 # stretched.plays-at-the-speed-of-its-pitch
 < Plays at the speed of its pitch again
-?
+> Spielt wieder im Tempo seiner Tonhöhe
 
 # stretched.choose-a-mode-for-the-stretching-first
 < Choose a mode for the stretching first
-?
+> Zuerst einen Modus für die Dehnung wählen
 
 # stretched.this-mode-has-no-settings
 < This mode has no settings
-?
+> Dieser Modus hat keine Einstellungen
 
 # stretched.length-in-beats-set-set-follows-on
 < Length in beats set   •   Set Follows on the page Motion to Song tempo to use it
-?
+> Länge in Schlägen gesetzt   •   Auf der Seite Bewegung „Folgt“ auf „Songtempo“ stellen, damit sie gilt
 
 # strips.follows-its-automation-curve
 < follows its automation curve
@@ -63428,15 +63095,15 @@ plural other:
 
 # tables.all-wavetables
 < All wavetables
-?
+> Alle Wavetables
 
 # tables.what-played-this-wavetable-is-gone
 < What played this wavetable is gone
-?
+> Was diese Wavetable spielte, ist nicht mehr da
 
 # tables.choose-an-oscillator-a-module-or-a
 < Choose an oscillator, a module or a modulator that reads a wavetable first
-?
+> Zuerst einen Oszillator, ein Modul oder einen Modulator wählen, der eine Wavetable liest
 
 # waves.this-instrument-reads-no-tables
 < This instrument reads no tables
@@ -63444,79 +63111,79 @@ plural other:
 
 # tables.wavetable-of-oscillator-on
 < Wavetable of oscillator {osc} on {name}
-?
+> Wavetable von Oszillator {osc} auf {name}
 
 # tables.oscillator-on
 < oscillator {osc} on {name}
-?
+> Oszillator {osc} auf {name}
 
 # tables.wavetable-of-the-module
 < Wavetable of the module {n}
-?
+> Wavetable des Moduls {n}
 
 # tables.the-module
 < the module {n}
-?
+> das Modul {n}
 
 # tables.wavetable-of-the-modulator
 < Wavetable of the modulator {m}
-?
+> Wavetable des Modulators {m}
 
 # tables.the-modulator
 < the modulator {m}
-?
+> der Modulator {m}
 
 # tables.no-audio-yet
 < No audio yet
-?
+> Noch kein Audio
 
 # tables.wavetable-from-the-library
 < Wavetable from the library
-?
+> Wavetable aus der Bibliothek
 
 # tables.a-built-in-table-plays-here-make
 < A built-in table plays here. Make or load one first
-?
+> Hier spielt eine eingebaute Tabelle. Zuerst eine machen oder laden
 
 # tables.wavetable-from-an-expression
 < Wavetable from an expression
-?
+> Wavetable aus einem Ausdruck
 
 # tables.a-built-in-table-plays-draw-or
 < A built-in table plays. Draw, or choose one of the list
-?
+> Eine eingebaute Tabelle spielt. Zeichnen oder eine aus der Liste wählen
 
 # tables.cycle-of
 < Cycle {at} of {cycles}
-?
+> Zyklus {at} von {cycles}
 
 # tables.to-marked
 < \s  •   {from} to {to} marked
-?
+> \s  •   {from} bis {to} markiert
 
 # tables.harmonic-level-phase
 < \s  •   harmonic {bar}, level {level}%, phase {phase}°
-?
+> \s  •   Oberton {bar}, Pegel {level} %, Phase {phase}°
 
 # tables.no-wavetable-of-this-sort-save-one
 < No wavetable of this sort. Save one with S
-?
+> Keine Wavetable dieser Sorte. Mit S eine speichern
 
 # tables.wavetable-window-closed
 < Wavetable window closed
-?
+> Wavetable-Fenster geschlossen
 
 # tables.cycle-marked-go-to-another-one-and
 < Cycle {number} marked. Go to another one and fill
-?
+> Zyklus {number} gemerkt. Zu einem anderen gehen und füllen
 
 # tables.no-cycle-is-marked
 < No cycle is marked
-?
+> Kein Zyklus ist gemerkt
 
 # tables.choose-a-table-of-the-list-first
 < Choose a table of the list first
-?
+> Zuerst eine Tabelle der Liste wählen
 
 # waves.this-project-has-no-audio-yet
 < This project has no audio yet
@@ -63524,7 +63191,7 @@ plural other:
 
 # tables.is-cut
 < {what} is cut
-?
+> {what} wird geschnitten
 
 # waves.cycles
 <one {n} cycle
@@ -63534,71 +63201,72 @@ plural other:
 
 # tables.expressions-and-clips-give
 < Expressions and clips give {many}
-?
+> Ausdrücke und Clips ergeben {many}
 
 # tables.wave-drawn
 < Wave drawn
-?
+> Welle gezeichnet
 
 # tables.this-harmonic-is-silent
 < This harmonic is silent
-?
+> Dieser Oberton ist stumm
 
 # tables.go-to-the-wave-or-the-bars
 < Go to the wave or the bars first
-?
+> Zuerst zur Welle oder zu den Balken gehen
 
 # tables.cycle-added
 < Cycle added
-?
+> Zyklus hinzugefügt
 
 # tables.cycle-removed
 < Cycle removed
-?
+> Zyklus entfernt
 
 # tables.mark-the-cycle-at-the-other-end
 < Mark the cycle at the other end with M first
-?
+> Zuerst mit M den Zyklus am anderen Ende merken
 
 # tables.cycles-filled-by-cross-fade
 < Cycles filled by cross-fade
-?
+> Zyklen überblendend gefüllt
 
 # tables.cycles-filled-by-spectrum
 < Cycles filled by spectrum
-?
+> Zyklen nach Spektrum gefüllt
 
 # tables.every-cycle-at-full-scale
 < Every cycle at full scale
-?
+; not scale
+> Jeder Zyklus voll ausgesteuert
 
 # tables.constant-part-removed
 < Constant part removed
-?
+> Gleichanteil entfernt
 
 # tables.cycles-begin-alike
 < Cycles begin alike
-?
+> Zyklen beginnen gleich
 
 # tables.phases-agree
 < Phases agree
-?
+> Phasen stimmen überein
 
 # tables.cut-by-spectrum
 < Cut by spectrum
-?
+> Nach Spektrum geschnitten
 
 # tables.wavetable-from-a-clip
 < Wavetable from a clip
-?
+> Wavetable aus einem Clip
 
 # tables.a-table-has-at-least-one-cycle
 < A table has at least one cycle
-?
+> Eine Tabelle hat mindestens einen Zyklus
 
 # tables.there-is-no-room-for-another-cycle
 < There is no room for another cycle
-?
+> Für einen weiteren Zyklus ist kein Platz
 
 # takes.select-a-clip-that-was-recorded-more
 < Select a clip that was recorded more than once first
@@ -64045,7 +63713,7 @@ plural other:
 
 # tempo.what-is-printed-or-recorded-keeps-its
 < What is printed or recorded keeps its tempo. Stop it first
-?
+> Was gebounct oder aufgenommen wird, behält sein Tempo. Es zuerst stoppen
 
 # tempo.no-later-change-of-tempo-or-meter
 < No later change of tempo or meter
@@ -64249,7 +63917,7 @@ plural other:
 
 # tools.tools-do-not-work-in-the-wavetable
 < Tools do not work in the wavetable window. Drag to draw in it
-?
+> Werkzeuge wirken im Wavetable-Fenster nicht. Darin mit Ziehen zeichnen
 
 # tools.in
 < {tool} in {editor}   •   {hint}
@@ -64309,7 +63977,7 @@ plural other:
 
 # tools.draw-ctrl-selects-alt-leaves-the-grid
 < Draw. Ctrl selects, Alt leaves the grid
-?
+> Zeichnen. Strg wählt aus, Alt verlässt das Raster
 
 # tools.draw-alt-erases
 < Draw. Alt erases
@@ -64893,7 +64561,7 @@ plural other:
 
 # tools.select.the-wavetable-window-has-one-place-at
 < The wavetable window has one place at a time. Close it to select elsewhere
-?
+> Das Wavetable-Fenster hat immer nur eine Stelle. Es schließen, um anderswo auszuwählen
 
 # tools.select.the-curve-window-has-one-point-at
 < The curve window has one point at a time. Close it to select elsewhere
@@ -65043,11 +64711,11 @@ plural other:
 
 # touch.board.choose-a-track-with-a-drum-machine
 < Choose a track with a drum machine first
-?
+> Zuerst eine Spur mit einem Drumcomputer wählen
 
 # touch.board.pads-to-to
 < Pads {from} to {to}   •   {low} to {high}
-?
+> Pads {from} bis {to}   •   {low} bis {high}
 
 # touch.board.pads-in-a-row-is-three-notes
 < Pads in {board_scale}   •   A row is three notes above the one below
@@ -65136,19 +64804,19 @@ plural other:
 
 # touch.keys.next-bank-of-pads
 < Next bank of pads
-?
+> Nächste Pad-Bank
 
 # touch.keys.go-to-the-next-sixteen-pads-of
 < Go to the next sixteen pads of the drum machine, on its page, for fingers and on controllers
-?
+> Zu den nächsten sechzehn Pads des Drumcomputers, auf seiner Seite, für Finger und auf Controllern
 
 # touch.keys.previous-bank-of-pads
 < Previous bank of pads
-?
+> Vorige Pad-Bank
 
 # touch.keys.go-to-the-sixteen-pads-before-on
 < Go to the sixteen pads before, on the page of the drum machine, for fingers and on controllers
-?
+> Zu den sechzehn Pads davor, auf der Seite des Drumcomputers, für Finger und auf Controllern
 
 # touch.keys.slides-on-the-keys-page
 < Slides on the Keys page
@@ -65188,11 +64856,11 @@ plural other:
 
 # touch.page.no-drum-machine
 < No drum machine
-?
+> Kein Drumcomputer
 
 # touch.page.bank-of-8
 < Bank {number} of 8
-?
+> Bank {number} von 8
 
 # touch.page.the-usual-actions
 < {under}   •   The usual actions
@@ -65651,23 +65319,19 @@ plural other:
 
 # waves.its-folder
 < Its folder
-?
+> Ihr Ordner
 
 # waves.x-is-the-phase-and-y-the
 < x is the phase and y the place in the table, both from 0 to 1. Try sin(tau * x) * (1 - y) + saw(x) * y
-?
-
-# waves.sin-tau-x-3-y-sin-2
-< sin(tau * x + 3 * y * sin(2 * tau * x))
-?
+> x ist die Phase und y die Stelle in der Tabelle, beide von 0 bis 1. Zum Beispiel sin(tau * x) * (1 - y) + saw(x) * y
 
 # waves.is-damaged-the-built-in-table-plays
 < {name} is damaged. The built-in table plays instead
-?
+> {name} ist beschädigt. Stattdessen spielt die eingebaute Tabelle
 
 # waves.cut-at-cents
-< \s  •   Cut at {near} {cents} cents
-> \s  •   Geschnitten bei {near} {cents} Cent
+< Cut at {near} {cents} cents
+> Geschnitten bei {near} {cents} Cent
 
 # waves.of-2
 < {osc} of 2
@@ -65695,27 +65359,27 @@ plural other:
 
 # waves.this-file-has-no-folder
 < This file has no folder
-?
+> Diese Datei hat keinen Ordner
 
 # waves.from-of-the-folder
 < \s  •   from {plural} of the folder
-?
+> \s  •   aus {plural} des Ordners
 
 # waves.could-not-be-read
 < , {plural} could not be read
-?
+> , {plural} nicht lesbar
 
 # waves.had-no-more-room
 < , {plural} had no more room
-?
+> , {plural} ohne Platz
 
 # waves.add
 < Add {name}
-?
+> {name} hinzufügen
 
 # waves.a-track-of-its-own
 < a track of its own
-?
+> eine eigene Spur
 
 # waves.making-a-wavetable
 < Making a wavetable
@@ -66044,15 +65708,15 @@ plural other:
 
 # whereis.the-list-in-the-window-for-wavetables
 < The list in the window for wavetables
-?
+> Die Liste im Fenster für Wavetables
 
 # whereis.edit-table-beside-the-wavetable
 < “Edit table” beside the wavetable
-?
+> „Tabelle bearbeiten“ neben der Wavetable
 
 # whereis.save-in-the-window-for-wavetables
 < “Save” in the window for wavetables
-?
+> „Speichern“ im Fenster für Wavetables
 
 # whereis.s-on-the-strip-of-the-type
 < S on the strip of the type in the stems view of the mixer
@@ -66144,7 +65808,7 @@ plural other:
 
 # whereis.click-a-plug-in-on-the-mixer
 < Click a plug-in on the mixer or among the devices
-?
+> Auf ein Plug-in im Mixer oder unter den Geräten klicken
 
 # whereis.the-bus-of-the-whole-mix-is
 < The bus of the whole mix is made when it is first opened
@@ -66252,7 +65916,7 @@ plural other:
 
 # whereis.only-older-projects-need-it-and-the
 < Only older projects need it, and the first change of an older part does the same
-?
+> Nur ältere Projekte brauchen es, und die erste Änderung eines älteren Teils tut dasselbe
 
 # whereis.it-lays-all-points-of-the-key
 < It lays all points of the key curve anew. By hand, drag them in the picture
@@ -66452,7 +66116,7 @@ plural other:
 
 # whereis.click-drag-or-right-click-in-the-4
 < Click, drag or right-click in the window for wavetables
-?
+> Im Fenster für Wavetables klicken, ziehen oder rechtsklicken
 
 # whereis.click-and-drag-in-the-picture-of
 < Click and drag in the picture of the sample or the zones
@@ -67051,11 +66715,12 @@ plural other:
 
 # wires.check.nothing-is-played-live-choose-a-track
 < Nothing is played live. Choose a track with an instrument, turn on MIDI cue or the piano, and look again
-?
+> Nichts wird live gespielt. Eine Spur mit einem Instrument wählen, MIDI-Cue oder das Klavier einschalten und noch einmal nachsehen
 
 # wires.check.the-thread-of-the-device-plays-your
 < The thread of the device plays your keys, their tracks and the buses behind them, and has to wait in line with everything else. {ASK}
-?
+; not line
+> Der Thread des Geräts spielt die Tasten, ihre Spuren und die Busse dahinter und muss mit allem anderen in der Schlange stehen. {ASK}
 
 # wires.check.refused
 < Refused
@@ -67063,7 +66728,7 @@ plural other:
 
 # wires.check.the-thread-of-the-device-had-real
 < The thread of the device had real-time priority when you last played
-?
+> Der Thread des Geräts hatte beim letzten Spielen Echtzeitpriorität
 
 # wires.check.had-it
 < Had it
@@ -67071,19 +66736,19 @@ plural other:
 
 # wires.check.your-keys-their-tracks-and-the-buses
 < Your keys, their tracks and the buses behind them are played by a thread of the sound server, as urgent as it has made it
-?
+> Die Tasten, ihre Spuren und die Busse dahinter spielt ein Thread des Soundservers, so dringend, wie dieser ihn gemacht hat
 
 # wires.check.by-the-server
 < By the server
-?
+> Durch den Server
 
 # wires.check.the-thread-of-the-device-plays-your-2
 < The thread of the device plays your keys, their tracks and the buses behind them, one block after they come, and goes ahead of everything else
-?
+> Der Thread des Geräts spielt die Tasten, ihre Spuren und die Busse dahinter, einen Block nach ihrem Eintreffen, und hat Vorrang vor allem anderen
 
 # wires.check.at-the-device
 < At the device
-?
+> Am Gerät
 
 # wires.check.add-your-user-to-the-group-for
 < Add your user to the group for audio that most systems have, or allow the user a real-time priority of 95 in the limits of the system, then log in again
@@ -67143,8 +66808,8 @@ plural other:
 > hat sie auch
 
 # wires.check.is-an-ordinary-one-since-it-only
-< is an ordinary one, since it only copies what is ready
-> ist ein gewöhnlicher, da er nur kopiert, was fertig ist
+< is an ordinary one, as long as it only copies what is ready
+> ist ein gewöhnlicher, solange er nur kopiert, was fertig ist
 
 # wires.check.the-thread-that-serves-the-device
 < \s  •   The thread that serves the device {kind}
@@ -67228,7 +66893,7 @@ plural other:
 
 # wires.check.the-system-does-not-say-how-the
 < The system does not say how the processor chooses its speed. That is usual in a virtual machine
-> Das System sagt nicht, wie der Prozessor seine Geschwindigkeit wählt. Das ist in einer virtuellen Maschine üblich
+> Das System sagt nicht, wie der Prozessor seine Geschwindigkeit wählt. Das ist in einem virtuellen Rechner üblich
 
 # wires.check.the-processor-slows-down-when-it-has
 < The processor slows down when it has little to do, and is late to speed up ({names}). If there are gaps with small buffers, choose performance in the power settings of the desktop
@@ -67308,19 +66973,19 @@ plural other:
 
 # wires.check.everything-is-worked-out-at-this-rate
 < Everything is worked out at this rate, and nothing is resampled for the device
-?
+> Alles wird mit dieser Rate berechnet, und für das Gerät wird nichts umgerechnet
 
 # wires.check.converted
 < {own}, converted
-?
+> {own}, umgerechnet
 
 # wires.check.the-device-does-not-run-at-the-2
 < The device does not run at the rate of the project, so what it plays and records is resampled. Files are exported without that
-?
+> Das Gerät läuft nicht mit der Rate des Projekts, daher wird umgerechnet, was es spielt und aufnimmt. Dateien werden ohne das exportiert
 
 # wires.check.the-device-is-set-to-another-rate
 < The device is set to another rate than the project has, so what it plays and records is resampled. With its sample rate on Auto it follows the project if it can
-?
+> Das Gerät ist auf eine andere Rate gestellt als das Projekt, daher wird umgerechnet, was es spielt und aufnimmt. Mit der Abtastrate auf Auto folgt es dem Projekt, wenn es kann
 
 # wires.check.is-used-for-something-but-it-is
 < {name} is used for something, but it is not connected
@@ -67853,11 +67518,11 @@ plural other:
 
 # workspace.stereo
 < {own} stereo
-?
+> {own} Stereo
 
 # workspace.device
 < {own}, device {rate}
-?
+> {own}, Gerät {rate}
 
 # workspace.writing
 < writing
@@ -68781,15 +68446,15 @@ plural other:
 
 # workspace.device.to-of
 < {first} to {last} of {count}
-?
+> {first} bis {last} von {count}
 
 # workspace.device.no-devices-on-this-track
 < No devices on this track
 > Keine Geräte auf dieser Spur
 
 # workspace.device.press-f7-to-design-its-sound-or
-< Press F7 to design its sound, or F6 for inserts.
-> F7 drücken, um ihren Klang zu gestalten, oder F6 für Inserts.
+< Press F7 to design its sound, or F6 for the mixer.
+> F7 drücken, um ihren Klang zu gestalten, oder F6 für den Mixer.
 
 # workspace.device.no-sound-devices-in-this-layer
 < No sound devices in this layer
@@ -69332,7 +68997,7 @@ plural other:
 
 # workspace.keys-page.to
 < {from} to {to}
-?
+> {from} bis {to}
 
 # workspace.keys-page.from-c
 < From C{what}
@@ -69754,11 +69419,11 @@ plural other:
 
 # workspace.launcher.right-click-to-clear
 < right-click to clear
-?
+> Rechtsklick leert
 
 # workspace.launcher.right-click-for-settings
 < right-click for settings
-?
+> Rechtsklick für Einstellungen
 
 # workspace.launcher.scene-2
 < Scene {number}, {name}: {does}
@@ -69790,7 +69455,7 @@ plural other:
 
 # workspace.launcher.drag-to-move
 < {is}{mode}, drag to move, {more}
-?
+> {is}{mode}, ziehen zum Bewegen, {more}
 
 # workspace.launcher.click-to-record
 < click to record
@@ -69974,15 +69639,15 @@ plural other:
 
 # workspace.launcher.what-clips-of-this-track-do-at
 < What clips of this track do at their end, unless they say it themselves
-?
+> Was Clips dieser Spur an ihrem Ende tun, wenn sie es nicht selbst sagen
 
 # workspace.launcher.the-keys-36-to-51-of-a
 < The keys 36 to 51 of a MIDI input launch the scenes
-?
+> Die Tasten 36 bis 51 eines MIDI-Eingangs starten die Szenen
 
 # workspace.launcher.follow-the-clock-of-a-midi-input
 < Follow the clock of a MIDI input. A right click sends the clock instead
-?
+> Der Clock eines MIDI-Eingangs folgen. Ein Rechtsklick sendet die Clock stattdessen
 
 # workspace.launcher.comp.choose-a-slot-to-see-its-takes
 < Choose a slot to see its takes
@@ -70037,8 +69702,8 @@ plural other:
 > Die Spuren von {name} zum Arrangement zurückführen
 
 # workspace.launcher.sweeps.automation-of-right-click-for-settings
-< automation of {what}, {is}{mode}, right-click for settings
-> Automation von {what}, {is}{mode}, Rechtsklick für Einstellungen
+< automation of {what}, {is}{mode}, {more}
+> Automation von {what}, {is}{mode}, {more}
 
 # workspace.launcher.sweeps.scene-empty-automation-below-adds-a-clip
 < Scene {number}, {name}: empty, Automation below adds a clip
@@ -70106,7 +69771,7 @@ plural other:
 
 # workspace.mixer.group-of-an-older-project-click-takes
 < Group of an older project. Click takes the track out of it
-?
+> Gruppe eines älteren Projekts. Klick nimmt die Spur heraus
 
 # workspace.mixer.drag-for-the-level-right-click-takes
 < Drag for the level, right-click takes it before or after the fader. Alt+click automates
@@ -70394,7 +70059,7 @@ plural other:
 
 # workspace.nest.no-layers-yet-so-no-note-is
 < No layers yet, so no note is heard
-?
+> Noch keine Layer, daher ist keine Note zu hören
 
 # workspace.nest.alt-shift-insert-adds-one
 < Alt+Shift+Insert adds one
@@ -70784,7 +70449,7 @@ plural other:
 
 # workspace.patch.edit-table
 < Edit table
-?
+> Tabelle bearbeiten
 
 # workspace.patch.nodes
 <one {n} node
@@ -71156,19 +70821,21 @@ plural other:
 
 # workspace.roll.tool-select
 < Tool Select
-?
+> Werkzeug Auswahl
+~ Auswahl
 
 # workspace.roll.tool-draw
 < Tool Draw
-?
+> Werkzeug Zeichnen
+~ Zeichnen
 
 # workspace.roll.to-select
 < To select
-?
+> Zur Auswahl
 
 # workspace.roll.to-draw
 < To draw
-?
+> Zum Zeichnen
 
 # workspace.roll.snap
 < snap
@@ -71213,7 +70880,7 @@ plural other:
 
 # workspace.roll.at
 < {note} at {place}
-?
+> {note} bei {place}
 
 # workspace.roll.select
 < select
@@ -71229,7 +70896,7 @@ plural other:
 
 # workspace.roll.drag-for-the-selected-notes-or-esc
 < Drag for the {n} selected notes, or Esc for all
-?
+> Ziehen für die {n} gewählten Noten, oder Esc für alle
 
 # workspace.roll.drag-a-bar-or-drag-across-bars
 < Drag a bar, or drag across bars for a ramp
@@ -71374,7 +71041,7 @@ plural other:
 
 # workspace.sampler.zone-is-stretched
 < Zone is stretched
-?
+> Zone ist gedehnt
 
 # workspace.sampler.playhead
 < Playhead
@@ -71708,67 +71375,67 @@ plural other:
 
 # workspace.tables.click-shows-a-cycle-shift-click-marks
 < Click shows a cycle, Shift+click marks up to it, right click marks it
-?
+> Klick zeigt einen Zyklus, Umschalt+Klick markiert bis zu ihm, Rechtsklick merkt ihn
 
 # workspace.tables.drag-draws-the-wave-of-this-cycle
 < Drag draws the wave of this cycle. The wheel goes to another one
-?
+> Ziehen zeichnet die Welle dieses Zyklus. Das Mausrad geht zu einem anderen
 
 # workspace.tables.drag-sets-how-loud-each-harmonic-is
 < Drag sets how loud each harmonic is. Right click silences one
-?
+> Ziehen stellt ein, wie laut jeder Oberton ist. Rechtsklick macht einen stumm
 
 # workspace.tables.drag-sets-where-each-harmonic-begins-right
 < Drag sets where each harmonic begins. Right click begins it like a sine
-?
+> Ziehen stellt ein, wo jeder Oberton beginnt. Rechtsklick lässt ihn wie einen Sinus beginnen
 
 # workspace.tables.fill-by-fade
 < Fill by fade
-?
+> Füllen mit Blende
 
 # workspace.tables.fill-by-spectrum
 < Fill by spectrum
-?
+> Füllen nach Spektrum
 
 # workspace.tables.no-constant
 < No constant
-?
+> Ohne Gleichanteil
 
 # workspace.tables.begin-alike
 < Begin alike
-?
+> Gleich beginnen
 
 # workspace.tables.cut-by-pitch
 < Cut by pitch
-?
+> Nach Tonhöhe schneiden
 
 # workspace.tables.by-spectrum
 < By spectrum
-?
+> Nach Spektrum
 
 # workspace.tables.cycles
 < {count} cycles
-?
+> {count} Zyklen
 
 # workspace.tables.a-built-in-table-plays-here
 < A built-in table plays here
-?
+> Hier spielt eine eingebaute Tabelle
 
 # workspace.tables.draw-choose-a-table-on-the-right
 < Draw, choose a table on the right, or begin with New
-?
+> Zeichnen, rechts eine Tabelle wählen oder mit Neu beginnen
 
 # workspace.tables.phases
 < Phases
-?
+> Phasen
 
 # workspace.tables.no-wavetables
 < No wavetables
-?
+> Keine Wavetables
 
 # workspace.tables.of-samples
 < {name}   •   {cycles} of {size} samples
-?
+> {name}   •   {cycles} zu je {size} Samples
 
 # workspace.tabs.show-this-project-drag-moves-its-tab
 < Show this project, drag moves its tab, right-click closes it
@@ -72000,4 +71667,4 @@ plural other:
 
 # workspace.waves.damaged-the-built-in-table-plays-instead
 < Damaged. The built-in table plays instead
-?
+> Beschädigt. Stattdessen spielt die eingebaute Tabelle

@@ -29,7 +29,7 @@ Tipp, um zu suchen. Jedes Wort muss im Namen, im Ordner, im Titel, beim Autor od
 - Die Projekte, die zuletzt offen waren, wo immer sie liegen, und jedes Projekt in deinen Projektordnern und den Ordnern darin. Verweisen auf andere Ordner wird nicht gefolgt.
 - Die Ordner sind eine Einstellung: „Projektordner“ auf der [page.settings|Seite Einstellungen] und <start.add-folder> hier fügen einen hinzu; ein Rechtsklick auf die Einstellung oder <focus.lower> nimmt den letzten wieder weg. Hast du nichts gewählt, ist es der Ordner des Programms in deinem Musikordner.
 - Sie werden im Hintergrund gelesen, du kannst also weitermachen. Was gefunden wurde, merkt sich das Programm, und nur geänderte Dateien werden neu gelesen.
-- Datum und Länge, das erste Tempo, die Zahl der Spuren und der Kommentar kommen aus der Datei selbst. „Ab“ vor einem Tempo heißt, dass es sich unterwegs ändert. Eine Datei, die sich nicht öffnen lässt, sagt, warum.
+- Datum und Länge, das erste Tempo, die Zahl der Spuren und der Kommentar kommen aus der Datei selbst. „Ab“ vor einem Tempo heißt, dass es sich unterwegs ändert. Eine andere [page.project|Abtastrate] als 48 kHz steht vor dem Kommentar. Eine Datei, die sich nicht öffnen lässt, sagt, warum.
 ## Die Liste in Ordnung halten
 <start.pin> hält ein Projekt oben, und <start.sort> sortiert die anderen nach Datum oder Namen. <start.remove> nimmt eines aus der Liste und löscht nie eine Datei; <start.restore> bringt alle zurück, die herausgenommen wurden. <start.folder> zeigt den Ordner, in dem ein Projekt liegt.
 ## Wenn ein Projekt verschoben wurde

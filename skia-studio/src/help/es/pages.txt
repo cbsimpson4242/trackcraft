@@ -29,7 +29,7 @@ Escribe para buscar. Cada palabra tiene que estar en el nombre, la carpeta, el t
 - Los proyectos abiertos hace poco, estén donde estén, y todos los de tus carpetas de proyectos y las carpetas que hay en ellas. Los enlaces a otras carpetas no se siguen.
 - Las carpetas son un ajuste: «Carpetas de proyectos» en la [page.settings|página de ajustes] y <start.add-folder> aquí añaden una; un clic derecho en el ajuste, o <focus.lower>, quita la última. Si no has elegido nada, es la carpeta del programa dentro de tu carpeta de música.
 - Se leen en segundo plano, así que puedes seguir mientras tanto. Lo encontrado se recuerda, y solo se leen de nuevo los archivos que cambiaron.
-- La fecha y la duración, el primer tempo, el número de pistas y el comentario vienen del propio archivo. «Desde» delante de un tempo significa que cambia por el camino. Un archivo que no se puede abrir dice por qué.
+- La fecha y la duración, el primer tempo, el número de pistas y el comentario vienen del propio archivo. «Desde» delante de un tempo significa que cambia por el camino. Una [page.project|frecuencia de muestreo] distinta de 48 kHz aparece antes del comentario. Un archivo que no se puede abrir dice por qué.
 ## Mantener la lista en orden
 <start.pin> deja un proyecto arriba, y <start.sort> ordena los demás por fecha o por nombre. <start.remove> quita uno de la lista y nunca borra un archivo; <start.restore> devuelve todos los que se quitaron. <start.folder> muestra la carpeta en la que está un proyecto.
 ## Cuando se movió un proyecto

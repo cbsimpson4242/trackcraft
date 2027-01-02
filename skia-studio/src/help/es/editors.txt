@@ -54,7 +54,7 @@ Si tocaste algo bueno mientras no se grababa nada, <record.phrase> hace un clip 
 
 # page.launcher
 title: Lanzador de clips
-see: page.follow, page.launch, panel.slot-automation, page.bounce, page.cue, page.arranger
+see: page.follow, panel.slot-automation, page.bounce, page.cue, page.arranger, guide.older-pages
 Una cuadrícula de clips: una fila para cada pista y una columna para cada escena. Los clips se lanzan a mano, en cualquier orden, y esperan al compás siguiente o a otro punto de la cuadrícula, así que no se salen del tiempo.
 Haz clic en una ranura llena para lanzarla, y en la cabeza de una columna para lanzar la escena en todas las pistas. Una pista reproduce un clip a la vez; un clip lanzado ocupa en su pista el lugar del arreglo hasta que lo devuelves. Un clip en una ranura es lo mismo que uno en el [page.clips|arreglo]: tiene notas o eventos propios, puede enlazarse y puede pasar de un sitio al otro. Arrastra un clip a otra ranura, y haz clic derecho en él para ver sus ajustes bajo la cuadrícula.
 Una ranura puede contener [panel.slot-automation|automatización] en lugar de música, y las carpetas y los buses también tienen ranuras para ella.
@@ -66,6 +66,9 @@ Puedes editar un clip mientras suena desde su ranura. <launcher.again> lo inicia
 «Cambios» dice cuándo se oye un cambio así: al momento, o entero con la vuelta siguiente, para que nadie oiga la mitad. Un lanzamiento o una parada antes de eso trae la versión más nueva. Lo que pide más que otras notas u otro trozo de audio, como otro instrumento, se oye siempre al momento. Es un ajuste tuyo y no del proyecto.
 - Disparo inicia el clip, Gate lo reproduce mientras se mantiene, Alternar lo inicia y lo para.
 - «Después» dice qué [page.follow|sigue] tras algunas veces o compases, por ejemplo el clip siguiente o uno al azar.
+- «Pista, luego» dice qué hacen al acabar los clips de la pista si su propio «Después» lo deja abierto: siguen, vuelven al arreglo o pasan al siguiente.
+- «Pads MIDI» lanza las primeras escenas con las teclas 36 a 51 de un dispositivo MIDI. Para otras teclas y para ranuras sueltas, [page.mappings|asígnalas].
+- «Reloj» sigue el reloj, el inicio y la parada de un dispositivo externo, y muestra su tempo. Un clic derecho envía en su lugar el reloj del programa. La [page.sync|página de sincronización] lo tiene todo.
 - Con «Escribir al parar», lo tocado se escribe en el arreglo cuando para la reproducción.
 ! go.launcher
 - <bounce.in-place> convierte en audio la ranura con el foco, como un bucle de la misma duración.

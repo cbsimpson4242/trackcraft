@@ -508,7 +508,7 @@ impl Studio {
             }
             Action::Tables(tables::Part::Row(n)) => {
                 let top = self.desk.bench.as_ref()?.top.get();
-                told!("table {what}", what = top * curves::COLUMNS + n as usize)
+                format!("table {}", top * curves::COLUMNS + n as usize)
             }
             Action::Help(help::Part::Row(n)) => {
                 let top = self.desk.help.manual.as_ref()?.top;

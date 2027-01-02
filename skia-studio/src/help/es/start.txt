@@ -60,7 +60,7 @@ Este es un camino desde un proyecto vacío hasta un archivo. El orden es cosa tu
 - Abre la página MIDI con <go.midi> y elige «Secuencia nueva». Esto añade una pista con una secuencia vacía y un instrumento.
 - Pulsa <go.notes> para abrir el [page.piano|piano roll]. Arrastra sobre la cuadrícula para dibujar notas. <transport.play> reproduce y hace pausa.
 - Elige otro instrumento u otro sonido con <go.instrument>.
-- Añade un efecto con <go.sound> y «Añadir o quitar» bajo Cadena.
+- Añade un efecto con <go.sound> y «Añadir o quitar».
 - Equilibra las pistas en el mezclador con <view.mix> y vuelve con <view.arrange>.
 - Guarda con <file.save> y escribe un archivo de audio con <file.export>.
 
@@ -97,6 +97,7 @@ Todo se dice en el idioma del programa, y el lector de pantalla se entera de cu�
 - Las páginas con filas de controles, el mezclador, el inspector, la cadena de dispositivos, los menús y las preguntas, los campos de texto, la paleta de comandos, los atajos, el navegador, el manual y el recorrido.
 - El arreglo: pistas, carpetas y clips con sus nombres y sus lugares en compases. Las tomas, el tiempo marcado y el punto elegido en un [page.lanes|carril de automatización].
 - Los eventos de un clip de audio, con su lugar, su ganancia y si están silenciados, y los puntos de una [panel.curves|curva dibujada] en su ventana grande.
+- Los ciclos de una [panel.wavetable|tabla de ondas], los lugares de su onda y sus armónicos con sus niveles y fases.
 - El [page.piano|piano roll]: la nota bajo el cursor con tono, lugar, duración y velocidad, o qué hay allí si no hay ninguna.
 - El [page.modular|lienzo del patch]: el módulo, la toma o el mando con el foco, y todos los módulos en una lista.
 - Con el lector puedes pulsar, subir y bajar controles, fijar un valor, elegir filas y cambiar el texto de un campo. Hace lo mismo que la tecla o un clic, y un paso de deshacer lo quita.

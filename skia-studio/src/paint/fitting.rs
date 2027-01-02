@@ -20,7 +20,8 @@ use std::cell::RefCell;
 const SIZES: [f32; 5] = [11., 10.5, 10., 9.5, 9.];
 /// Between two texts, and between a text and a button.
 const GAP: f32 = 4.;
-/// Between a text and the edge of the box that it is on.
+/// Between a text and the edge of the box that it is on. Words that are the same
+/// in English stand as near to it as they do there.
 const EDGE: f32 = 3.;
 /// Letters may be drawn a little wider than they count.
 const SLACK: f32 = 1.;
@@ -311,7 +312,8 @@ pub(super) fn put(d: &Draw<'_>, line: &Line) -> bool {
         if seen.width() > 0. && seen.height() > 0. && begins {
             let (low, high) = bounds(p, &new);
             let most = between(&new, low, high);
-            let fits = new.smaller(d, most - EDGE * s);
+            let edge = if crate::lang::english(&new.line.label).is_some() { EDGE } else { 0. };
+            let fits = new.smaller(d, most - edge * s);
             if most > 6. * s && !fits {
                 new.squeeze(d, most);
             }

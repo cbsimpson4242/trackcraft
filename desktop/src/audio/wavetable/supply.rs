@@ -15,7 +15,7 @@ pub const CYCLES: usize = 32;
 /// Points that a formula over the phase is worked out at.
 const POINTS: usize = 8192;
 
-pub const FAMILIES: [&str; 7] = [
+pub const FAMILIES: [&str; 7] = crate::texts![
     "Moving width",
     "Added harmonics",
     "Vowels",
@@ -33,10 +33,11 @@ pub const CATEGORIES: &[&str] = &[
     FAMILIES[4],
     FAMILIES[5],
     FAMILIES[6],
-    "Drawn",
-    "Formula",
-    "Recorded",
+    MADE[0],
+    MADE[1],
+    MADE[2],
 ];
+const MADE: [&str; 3] = crate::texts!["Drawn", "Formula", "Recorded"];
 enum Make {
     /// From the phase and the place in the table, both from 0 to 1.
     Wave(fn(f64, f64) -> f64),

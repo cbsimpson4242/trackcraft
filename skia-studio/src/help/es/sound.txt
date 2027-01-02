@@ -4,7 +4,7 @@ order: 30
 
 # page.mixer
 title: Mezclador
-see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.mix, page.buses, panel.track-head, page.automation
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, page.mixer-layers, page.mixer-remotes, guide.stems-view, guide.stem-types, page.cue, page.inserts, page.buses, panel.track-head, page.automation
 Un canal para cada pista, carpeta y bus, y el máster a la derecha. Cada uno tiene un fader, un panorama, un medidor, silencio, solo, su salida, envíos y los dispositivos insertados. También están ahí el cue y el lado del [page.cue|crossfader].
 Arrastra un fader arriba y abajo, y haz clic derecho en él para 0 dB. El número sobre el medidor es el pico más alto hasta ahora. Se pone rojo cuando el nivel pasó de 0 dB; un clic lo borra. Las inserciones están de arriba abajo en el orden en que el sonido pasa por ellas. Haz clic en una para abrirla, arrástrala a otro lugar, haz clic derecho para desactivarla.
 En el teclado, <mixer.left> y <mixer.right> eligen un canal, <mixer.next-part> recorre sus controles, y Arriba y Abajo los cambian.
@@ -28,7 +28,7 @@ El orden importa: un compresor antes de un ecualizador oye otros niveles que uno
 # page.sound
 title: Página Sonido
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
-Donde se añaden, se ordenan y se ajustan con números los dispositivos. Sus hojas son Módulos, Modulación, Fuentes, Biblioteca y Dispositivo.
+Donde se añaden, se ordenan y se ajustan con números los dispositivos. Se abre con la hoja Dispositivo. «Página» pasa a las demás: Módulos, Modulación, Fuentes y Biblioteca.
 «Añadir o quitar» añade un dispositivo detrás del elegido. «Familia» y «Tipo» eligen entonces cuál es. «Sonido de» cambia entre la pista y los buses. La hoja Biblioteca carga sonidos terminados y guarda los tuyos.
 Una división envía el sonido por hasta cuatro cadenas en paralelo: todo, el centro y los lados, izquierda y derecha, o bandas de frecuencias. En cada cadena puede haber dispositivos, y hasta 16 contenedores pueden estar unos dentro de otros, u ocho con capas.
 Las hojas de modulación más antiguas, con dos LFO, un seguidor y macros, siguen funcionando. Los [page.modulation|moduladores] pueden más y son más fáciles de asignar.
