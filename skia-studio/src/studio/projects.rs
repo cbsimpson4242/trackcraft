@@ -336,6 +336,7 @@ impl Studio {
         next.wires = std::mem::take(&mut self.wires);
         next.wires.moved_on();
         next.desk.palette = None;
+        next.desk.choices = None;
         next.desk.editor = None;
         next.desk.comment = None;
         next.desk.board = None;
@@ -946,7 +947,11 @@ impl Studio {
         let at = now
             .and_then(|n| all.iter().position(|t| t.0 == *n))
             .map_or(0, |i| i + 1);
-        let next = (at as i32 + d).rem_euclid(all.len() as i32 + 1) as usize;
+        let name = |i: usize| match i.checked_sub(1) {
+            None => "Empty project",
+            Some(i) => all[i].0.as_str(),
+        };
+        let next = choices::pick(at, d, all.len() + 1, name)?;
         self.shelf.settings.template = next.checked_sub(1).map(|i| all[i].0.clone());
         self.status = match &self.shelf.settings.template {
             Some(n) => format!("New projects start from {n}"),

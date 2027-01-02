@@ -59,7 +59,8 @@ fn every_chooser_has_favourites_first_and_no_hidden_port() -> Result<()> {
     assert_eq!(all, WHOLE.map(Some));
     let all = round(&mut a, |a| {
         let s = a.now.session.clone();
-        let next = a.app.next_output(&s, s.tracks[0].lane.routing.output, 1, None)?;
+        let ways = a.app.outputs(&s, &[0], None);
+        let next = a.app.output_turn(&ways, s.tracks[0].lane.routing.output, true, 1)?;
         a.now.session.tracks[0].lane.routing.output = next;
         Ok(port(next))
     })?;
@@ -127,7 +128,7 @@ fn every_chooser_has_favourites_first_and_no_hidden_port() -> Result<()> {
         let at = at.with_context(|| format!("no {name}"))?;
         m.params[at] = 0.;
         let all = round(&mut a, |a| {
-            m.params[at] = a.app.setting_step(&m, at, 1).context("no connector")?;
+            m.params[at] = a.app.setting_step(&m, at, 1).context("no connector")??;
             Ok(Jack::of_code(m.params[at]))
         })?;
         assert_eq!(ports(&all), want, "{name}");
@@ -139,7 +140,7 @@ fn every_chooser_has_favourites_first_and_no_hidden_port() -> Result<()> {
     // A modulator that reads a voltage.
     let mut code = 0.;
     let all = round(&mut a, |a| {
-        code = a.app.gauge_step(code, 1);
+        code = a.app.gauge_step(code, 1)?;
         Ok(Jack::of_code(code))
     })?;
     assert_eq!(ports(&all), SINGLE);

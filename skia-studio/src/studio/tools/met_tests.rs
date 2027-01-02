@@ -404,6 +404,7 @@ fn one_page_at_a_time_stands_beside_the_events() -> Result<()> {
     assert!(a.stretch_shown() && !a.carried_shown() && !a.carried_focused());
     assert_eq!(a.layers()[0], Place::Stretch);
     click(&mut a, tab(1))?;
+    go_on(&mut a)?;
     see(&mut a);
     assert!(!a.stretch_shown() && a.events.panel == Side::Operators);
     let chance = Action::Event(Own::Knob(Dial::Act(Act::Chance)));

@@ -176,7 +176,7 @@ impl Studio {
                 return Ok(());
             }
             "More in use" => {
-                self.wires.leaf = (leaf as i32 + d.signum()).rem_euclid(pages as i32) as usize;
+                self.wires.leaf = choices::pick(leaf, d.signum(), pages, choices::leaf)?;
                 return Ok(());
             }
             _ => {}

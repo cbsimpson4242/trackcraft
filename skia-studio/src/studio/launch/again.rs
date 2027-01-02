@@ -4,6 +4,7 @@
 //! changed is heard at once or from its next round.
 use super::*;
 use session::takes::Place;
+use settings::Turns;
 
 const NONE: &str = "No clip of the launcher plays on this track";
 const CLOSED: &str = "Open the clip that plays in the piano roll or the audio editor, or choose a point of its automation curve";

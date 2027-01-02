@@ -142,9 +142,9 @@ pub(in crate::studio) fn recall(dir: &Path, slot: usize) -> Result<Chain> {
     chain.relisten(|_| 0);
     Ok(chain)
 }
-fn next_of(all: &[(u32, &str)], now: u32, d: i32) -> u32 {
+fn next_of(all: &[(u32, &str)], now: u32, d: i32) -> Result<u32> {
     let i = all.iter().position(|x| x.0 == now).unwrap_or(0);
-    all[(i as i32 + d.signum()).clamp(0, all.len() as i32 - 1) as usize].0
+    Ok(all[choices::pick_to(i, d.signum(), all.len(), |i| all[i].1)?].0)
 }
 fn name_of(all: &[(u32, &'static str)], now: u32) -> &'static str {
     all.iter().find(|x| x.0 == now).map_or("-", |x| x.1)
@@ -187,6 +187,28 @@ pub fn lane_name(d: Option<&Device>, lane: usize) -> &'static str {
         _ => "Chance",
     }
 }
+/// Lets the setting `place` of a note effect name another track.
+fn listen_to(
+    s: &mut Session,
+    (track, way): (usize, crate::session::rig::Way),
+    (at, place): (usize, usize),
+    id: u16,
+) -> Result<()> {
+    let t = &mut s.tracks[track];
+    if t.lane.sequence.is_none() {
+        t.lane.sequence = Some(t.sequence()?);
+    }
+    let q = t
+        .lane
+        .within_mut(way.path())
+        .and_then(|l| l.sequence.as_mut());
+    let device = q.and_then(|q| q.fx.get_mut(at));
+    let device = device.context("This effect is gone")?;
+    let all = device.kind.specs().iter().skip(device.values.len());
+    device.values.extend(all.map(|s| s.default));
+    device.values[place] = i16::try_from(id).context("Too many tracks")?;
+    Ok(())
+}
 fn skips(d: &Device) -> bool {
     d.kind == Kind::Arpeggiator
 }
@@ -227,8 +249,7 @@ impl Change {
             Self::Chance(d) => o.chance = step_by(o.chance, d as i32, 10, 0, 100),
             Self::When(d) => {
                 let all = Occurrence::ALL;
-                let i = all.iter().position(|x| *x == o.occurrence).unwrap_or(0);
-                o.occurrence = all[cycle(i, all.len(), d as i32)];
+                o.occurrence = choices::turn(&all, &o.occurrence, d.into(), |x| x.name())?;
             }
             Self::Loop(d) => {
                 o.cycles = step_by(o.cycles, d as i32, 1, 1, 8);
@@ -798,9 +819,37 @@ impl Studio {
         // Whatever would play its own notes again is passed over, and named.
         let (mut refused, mut why) = (vec![], None);
         let mut next = now.map_or(0, |i| i + 1);
+        let mut first = None;
+        if choices::listing() {
+            let mut draft = s.clone();
+            listen_to(&mut draft, (track, way), (at, place), 0)?;
+            let draft = std::cell::RefCell::new(draft);
+            let closes = |to: usize| {
+                let mut s = draft.borrow_mut();
+                // Only one that hears others can lead back to this track.
+                if s.posts_alone(to) {
+                    return false;
+                }
+                let Ok(audio::routing::Key::Track(id)) = audio::routing::track_key(&mut s, to)
+                else {
+                    return false;
+                };
+                let set = listen_to(&mut s, (track, way), (at, place), id);
+                set.and_then(|_| s.check_posts()).is_err()
+            };
+            let row = |i: usize| match i.checked_sub(1) {
+                None => choices::Row::new("No track"),
+                Some(k) => {
+                    let to = others[k];
+                    let why = closes(to).then_some("It would play its own notes again");
+                    choices::Row::new(&s.tracks[to].lane.name).id(to as u64).refused(why)
+                }
+            };
+            first = Some(choices::choose(Some(next), others.len() + 1, row, || Ok(next))?);
+        }
         for _ in 0..=others.len() {
             // None comes before the first one.
-            next = cycle(next, others.len() + 1, d);
+            next = first.take().unwrap_or_else(|| cycle(next, others.len() + 1, d));
             let to = next.checked_sub(1).map(|i| others[i]);
             let name = to.map_or("No track", |i| s.tracks[i].lane.name.as_str());
             let mut draft = s.clone();
@@ -811,19 +860,7 @@ impl Studio {
                 },
                 None => 0,
             };
-            let t = &mut draft.tracks[track];
-            if t.lane.sequence.is_none() {
-                t.lane.sequence = Some(t.sequence()?);
-            }
-            let q = t
-                .lane
-                .within_mut(way.path())
-                .and_then(|l| l.sequence.as_mut());
-            let device = q.and_then(|q| q.fx.get_mut(at));
-            let device = device.context("This effect is gone")?;
-            let all = device.kind.specs().iter().skip(device.values.len());
-            device.values.extend(all.map(|s| s.default));
-            device.values[place] = i16::try_from(id).context("Too many tracks")?;
+            listen_to(&mut draft, (track, way), (at, place), id)?;
             if let Err(e) = draft.check_posts() {
                 why = Some(e);
                 refused.push(name.to_string());
@@ -981,8 +1018,7 @@ impl Studio {
     pub(super) fn fx_tool(&mut self, page: Page, i: usize, d: i32) -> Result<()> {
         if i == 0 {
             let all = Page::ALL;
-            let at = all.iter().position(|p| *p == page).unwrap_or(0);
-            self.midi.fx.page = Some(all[cycle(at, all.len(), d)]);
+            self.midi.fx.page = Some(choices::turn(&all, &page, d, |p| p.name())?);
             return Ok(());
         }
         ensure!(i < self.fx_tools(page).len(), "Unknown note control");
@@ -1010,11 +1046,15 @@ impl Studio {
             Some((Kind::Humanize, _)) if i == 8 + BANK => {
                 let device = chain.get_mut(shown).context("This effect is gone")?;
                 let n = SHAPES.len();
-                let next = match device.shape() {
-                    Some(now) => cycle(now, n, d),
-                    None if d > 0 => 0,
-                    None => n - 1,
+                let now = device.shape();
+                let step = || {
+                    Ok(match now {
+                        Some(now) => cycle(now, n, d),
+                        None if d > 0 => 0,
+                        None => n - 1,
+                    })
                 };
+                let next = choices::choose(now, n, |i| SHAPES[i].0, step)?;
                 *device = device.clone().shaped(next);
                 let status = format!("Timing shape   •   {}", SHAPES[next].0);
                 return self.fx_apply(&status, chain);
@@ -1040,9 +1080,8 @@ impl Studio {
                 // What is inside comes along, so it has to fit.
                 let fits = |k: &&Kind| !full || k.holds() == holds && k.layered() == layered;
                 let all: Vec<Kind> = Kind::ALL.iter().filter(fits).copied().collect();
-                let k = all.iter().position(|k| *k == device.kind).unwrap_or(0);
                 ensure!(all.len() > 1, "Unwrap or empty it first");
-                all[cycle(k, all.len(), d)]
+                choices::turn(&all, &device.kind, d, |k| k.name())?
             }
             _ => Kind::Arpeggiator,
         };
@@ -1069,13 +1108,18 @@ impl Studio {
             };
             return self.fx_apply(status, chain);
         }
+        let names: Vec<String> = match i {
+            1 => chain.all().iter().map(|d| d.title().to_string()).collect(),
+            _ => vec![],
+        };
         let list = nest::locate(&mut chain.0, at).context("Add an effect first");
         let (list, place) = list?;
         let device = &mut list[place];
         let specs = device.kind.specs();
         let status = match i {
             1 => {
-                (e.device, e.bank) = (cycle(at, count, d), 0);
+                let name = |i: usize| format!("{} {}", i + 1, names[i]);
+                (e.device, e.bank) = (choices::pick(at, d, count, name)?, 0);
                 return Ok(());
             }
             2 => {
@@ -1123,7 +1167,12 @@ impl Studio {
                 format!("Moved to place {} of {}", to + 1, list.len())
             }
             6 => {
-                e.bank = cycle(e.bank, specs.len().div_ceil(BANK).max(1), d);
+                let name = |i: usize| {
+                    let end = specs.len().min((i + 1) * BANK);
+                    let first = specs.get(i * BANK).map_or("None", |s| s.name);
+                    format!("{} to {end}, from {first}", i * BANK + 1)
+                };
+                e.bank = choices::pick(e.bank, d, specs.len().div_ceil(BANK).max(1), name)?;
                 return Ok(());
             }
             8 if device.patch.is_some() => {
@@ -1161,12 +1210,13 @@ impl Studio {
                 }
                 if device.kind == Kind::Retune && k == 0 && device.scale.is_none() {
                     // Without a file there is nothing behind the last choice.
-                    let next = cycle(device.get(0) as usize, FILE, d);
+                    let now = device.get(0) as usize;
+                    let next = choices::pick(now, d, FILE, |i| spec.show(i as i16))?;
                     device.values[0] = next as i16;
                     let status = format!("{}   •   {}", spec.name, spec.show(next as i16));
                     return self.fx_apply(&status, chain);
                 }
-                let value = spec.turn(device.get(k), d);
+                let value = choices::settings::notes(spec, device.get(k), d)?;
                 device.values[k] = value;
                 format!("{}   •   {}", spec.name, spec.show(value))
             }
@@ -1250,7 +1300,8 @@ impl Studio {
         }
         let mut chain = self.fx_notes()?;
         if i == 1 {
-            self.midi.fx.lane = cycle(self.midi.fx.lane % LANES, LANES, d);
+            let now = self.midi.fx.lane % LANES;
+            self.midi.fx.lane = choices::pick(now, d, LANES, |i| lane_name(None, i))?;
             return Ok(());
         }
         let at = self
@@ -1266,7 +1317,8 @@ impl Studio {
         if i == 4 + STEPS {
             let parts = device.kind.pattern() / STEPS;
             ensure!(parts > 1, "All steps of an arpeggiator are shown");
-            self.midi.fx.part = cycle(part, parts, d);
+            let name = |i: usize| format!("{} to {}", i * STEPS + 1, (i + 1) * STEPS);
+            self.midi.fx.part = choices::pick(part, d, parts, name)?;
             return Ok(());
         }
         let status = match i {
@@ -1368,16 +1420,16 @@ impl Studio {
                     c.straight = !c.straight;
                 }
                 4 => g.shuffle = step_by(g.shuffle, d, 3, 0, Groove::MAX_SHUFFLE as i32),
-                5 => g.rate = next_of(&Groove::STEPS, g.rate, d),
+                5 => g.rate = next_of(&Groove::STEPS, g.rate, d)?,
                 6 => (g.shuffle, g.on) = (33, true),
                 7 => *g = Groove::default(),
                 8 => g.accent = step_by(g.accent, d, 5, 0, 100),
-                9 => g.accent_rate = next_of(&Groove::ACCENTS, g.accent_rate, d),
+                9 => g.accent_rate = next_of(&Groove::ACCENTS, g.accent_rate, d)?,
                 10 => g.phase = (g.phase as i32 + 5 * d).rem_euclid(100) as u8,
                 11 => {
                     let all = Play::FILLS;
-                    let i = all.iter().position(|f| f.0 == p.fill).unwrap_or(0);
-                    p.fill = all[cycle(i, all.len(), d)].0;
+                    let now = all.iter().position(|f| f.0 == p.fill).unwrap_or(0);
+                    p.fill = all[choices::pick(now, d, all.len(), |i| all[i].1)?].0;
                 }
                 _ => p.seed = (p.seed as i64 + d as i64).clamp(0, 999_999) as u32,
             }
@@ -1405,7 +1457,7 @@ impl Studio {
         let e = &mut self.midi.fx;
         let (status, mut chain) = match i {
             12 => {
-                e.slot = cycle(e.slot, SLOTS, d);
+                e.slot = choices::pick(e.slot, d, SLOTS, |i| (i + 1).to_string())?;
                 return Ok(());
             }
             15 if on => {

@@ -36,20 +36,32 @@ impl Studio {
         now: Option<Jack>,
         d: i32,
         (who, volts): (Who, bool),
-    ) -> (Option<Jack>, Option<String>) {
+    ) -> Result<(Option<Jack>, Option<String>)> {
         let claimed = self.claimed();
+        let no = |jack| claims::refusal(&claimed, who, jack, volts);
+        if choices::listing() {
+            let row = |i: usize| match all[i] {
+                None => choices::Row::new("None"),
+                Some(jack) => {
+                    let row = choices::Row::new(self.jack_name(false, jack));
+                    row.refused(no(jack).filter(|_| all[i] != now))
+                }
+            };
+            let at = all.iter().position(|j| *j == now);
+            let to = choices::choose(at, all.len(), row, || Ok(at.unwrap_or(0)))?;
+            return Ok((all[to], None));
+        }
         let count = all.len() as i32;
         let at = all.iter().position(|j| *j == now).unwrap_or(0) as i32;
         let mut why = None;
         for k in 1..count {
             let next = all[(at + k * d.signum()).rem_euclid(count) as usize];
-            let no = next.and_then(|jack| claims::refusal(&claimed, who, jack, volts));
-            match no {
+            match next.and_then(no) {
                 Some(no) => why = why.or(Some(no)),
-                None => return (next, why),
+                None => return Ok((next, why)),
             }
         }
-        (now, why)
+        Ok((now, why))
     }
     /// The setting of a device on the sound pages that is a connector.
     fn socket(&self, m: &Module, param: usize) -> Who {
@@ -61,7 +73,7 @@ impl Studio {
         }
     }
     /// The next output for such a setting. A voltage goes to one channel only.
-    pub(super) fn output_step(&mut self, m: &Module, param: usize, d: i32) -> Option<Jack> {
+    pub(super) fn output_step(&mut self, m: &Module, param: usize, d: i32) -> Result<Option<Jack>> {
         self.ask_channels(false);
         let volts = volts::sends(m.kind);
         let mut all = vec![None];
@@ -73,9 +85,9 @@ impl Studio {
         if now.is_some() && !all.contains(&now) {
             all.push(now);
         }
-        let (next, why) = self.step_free(&all, now, d, (self.socket(m, param), volts));
+        let (next, why) = self.step_free(&all, now, d, (self.socket(m, param), volts))?;
         self.wires_note(why);
-        next
+        Ok(next)
     }
     /// What the user has to know about the connectors of a device, and whether
     /// something is wrong with them.
@@ -136,7 +148,7 @@ impl Studio {
         }
     }
     /// The next one. A voltage comes from one channel.
-    pub(super) fn gauge_step(&mut self, code: f32, d: i32) -> f32 {
+    pub(super) fn gauge_step(&mut self, code: f32, d: i32) -> Result<f32> {
         self.ask_channels(true);
         let mut all = vec![None];
         all.extend(self.port_singles(true).into_iter().map(Some));
@@ -145,8 +157,7 @@ impl Studio {
         if !all.contains(&now) {
             all.push(now);
         }
-        let at = all.iter().position(|j| *j == now).unwrap_or(0) as i32;
-        let next = Jack::code(all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]);
+        let next = Jack::code(self.jack_turned(true, &all, now, d)?);
         let marked = Jack::of_code(next).is_some_and(|jack| self.port_dc(true, jack));
         let note = match marked {
             true => "This input is DC-coupled. It moves things a sixth of a second later",
@@ -155,7 +166,7 @@ impl Studio {
             }
         };
         self.wires_note(Some(note.into()));
-        next
+        Ok(next)
     }
     /// Whether a setting is a connector of the device that plays, not listens.
     pub(super) fn is_output(m: &Module, param: usize) -> bool {

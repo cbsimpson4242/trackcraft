@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The page with everything that can be set about fingers and pens. It belongs
 //! to the settings of the program, so none of it is part of a project.
-use super::super::settings::{on, turn, DOTS};
+use super::super::settings::{on, Turns, DOTS};
 use super::*;
 use crate::{bridge::Tool as Row, touch::pen::Feel};
 
@@ -36,7 +36,7 @@ impl Studio {
     }
     /// The palette picks a command for the place that is shown.
     fn ring_choose(&mut self) -> Result<()> {
-        self.desk.palette = None;
+        (self.desk.palette, self.desk.choices) = (None, None);
         self.toggle_palette()?;
         self.touch.wants = Some(self.touch.edits);
         self.status = "Pick a command for the ring   •   Esc leaves it as it is".into();
@@ -79,17 +79,23 @@ impl Studio {
             (_, "Touch mode") => return self.touch_mode_step(d),
             (_, "Enlarge") => self.prefer(|s| s.glass = !s.glass),
             (_, "Knobs") => self.prefer(|s| s.turn.step(d)),
-            (_, "Dots in an inch") => self.prefer(|s| s.dots = turn(&DOTS, s.dots, d)),
+            (_, "Dots in an inch") => {
+                let name = |n: &u16| match n {
+                    0 => "Automatic".into(),
+                    n => n.to_string(),
+                };
+                self.prefer(|s| s.dots = choices::value(&DOTS, s.dots, d.signum(), name))
+            }
             (_, "Back to settings") => return self.open_settings(),
             (_, "Modifier keys") => return self.touch_keys(),
             (_, "Ring for") => {
-                let under = &mut self.touch.edits.0;
-                *under = turn(ring::Under::ALL, *under, d);
-                (self.touch.edits.1, self.touch.wants) = (0, None);
+                let now = self.touch.edits.0;
+                let next = choices::turn(ring::Under::ALL, &now, d.signum(), |u| u.name())?;
+                (self.touch.edits, self.touch.wants) = ((next, 0), None);
             }
             (_, "Place") => {
-                let n = &mut self.touch.edits.1;
-                *n = (*n as i32 + d.signum()).rem_euclid(ring::PLACES as i32) as usize;
+                let now = self.touch.edits.1;
+                self.touch.edits.1 = choices::pick(now, d.signum(), ring::PLACES, ring::side)?;
             }
             (_, "Action") if d < 0 => {
                 let (under, n) = self.touch.edits;
@@ -105,7 +111,9 @@ impl Studio {
             }
             (_, "Note velocity") => self.prefer(|s| s.notes.step(d)),
             (_, "Curve level") => self.prefer(|s| s.curves.step(d)),
-            (_, "Pressure") => self.prefer(|s| s.feel = turn(Feel::ALL, s.feel, d)),
+            (_, "Pressure") => {
+                self.prefer(|s| s.feel = choices::value(Feel::ALL, s.feel, d.signum(), |f| f.name()))
+            },
             (_, "Side button") => self.prefer(|s| s.barrel.step(d)),
             (_, "Tilt on keys") => self.prefer(|s| s.tilt = !s.tilt),
             (_, "Layout") => return self.board_step(d),

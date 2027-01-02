@@ -102,6 +102,28 @@ pub fn closing(s: &Session, from: usize) -> Vec<bool> {
     }
     out
 }
+/// Whose sound is in that of any of these, and they themselves, by position with
+/// the tracks first. None of them can play or send to one of those without a
+/// ring.
+#[allow(dead_code)] // Classic has no list of buses.
+pub fn within(s: &Session, of: &[usize]) -> Vec<bool> {
+    let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
+    let count = channels.len() + s.routing.buses.len();
+    let mut out = vec![false; count];
+    let inner = super::spouts(s);
+    let Ok((links, _)) = super::plan(&s.routing, &channels, &super::ears(s), &inner) else {
+        return out;
+    };
+    let needs = super::needs(&links);
+    let mut todo = of.to_vec();
+    while let Some(i) = todo.pop() {
+        if out.get(i) == Some(&false) {
+            out[i] = true;
+            todo.extend(&needs[i]);
+        }
+    }
+    out
+}
 /// Whether an edit made a ring where there was none, and what to say then.
 pub fn made(old: &Session, new: &Session) -> Option<String> {
     let e = super::check(new).err()?;
@@ -171,5 +193,45 @@ mod tests {
             assert!(known[from]);
         }
         assert_eq!(closing(&s, 0), [true, false, true, false, true, true]);
+    }
+    #[test]
+    fn whoever_cannot_be_played_to_is_known_beforehand() {
+        use super::super::{check, Key, Output, Send};
+        use crate::session::{sequence_track, Sequence, Voice};
+        let mut s = Session {
+            tracks: vec![],
+            ..Session::default()
+        };
+        for _ in 0..2 {
+            let notes = Sequence::new(120, 1);
+            let t = sequence_track("T".into(), notes, Voice::Saw, 0, &[]).unwrap();
+            s.tracks.push(t);
+        }
+        let ids: Vec<u16> = (0..5).map(|i| s.routing.add(&format!("{i}")).unwrap()).collect();
+        // 0 plays to 1, which sends to 2, and a track listens to 1. The last
+        // one hears 3.
+        s.routing.buses[0].output = Output::Bus(ids[1]);
+        s.routing.buses[1].sends.push(Send {
+            bus: ids[2],
+            level: 1.,
+            pre: false,
+        });
+        s.tracks[1].lane.routing.dynamics.key = Key::Bus(ids[1]);
+        s.routing.buses[4].dynamics.key = Key::Bus(ids[3]);
+        check(&s).unwrap();
+        for from in 0..7 {
+            let known = within(&s, &[from]);
+            for (to, id) in ids.iter().enumerate() {
+                let mut trial = s.clone();
+                match from.checked_sub(2) {
+                    None => trial.tracks[from].lane.routing.output = Output::Bus(*id),
+                    Some(b) => trial.routing.buses[b].output = Output::Bus(*id),
+                }
+                assert_eq!(check(&trial).is_err(), known[2 + to], "{from} to {to}");
+            }
+        }
+        // Several at once: nobody that one of them hears.
+        let both = within(&s, &[1, 6]);
+        assert_eq!(both, [false, true, true, true, false, true, true]);
     }
 }

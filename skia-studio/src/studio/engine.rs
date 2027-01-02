@@ -251,8 +251,12 @@ impl Studio {
         match k {
             0 => {
                 let places = pool::cores() as i32 + 1;
-                let next = (self.engine.cores as i32 + d.signum()).rem_euclid(places);
-                self.set_cores(next as usize)
+                let name = |i: usize| match i {
+                    0 => "Automatic".to_string(),
+                    n => n.to_string(),
+                };
+                let next = choices::pick(self.engine.cores, d.signum(), places as usize, name)?;
+                self.set_cores(next)
             }
             1 if self.engine.open => self.forget_load(),
             1 => self.open_engine(),
@@ -265,8 +269,7 @@ impl Studio {
         let shown = tracks.saturating_sub(page * TRACKS).min(TRACKS);
         match k {
             0 => {
-                let next = (page as i32 + d).rem_euclid(pages as i32);
-                self.engine.page = next as usize;
+                self.engine.page = choices::pick(page, d, pages, choices::leaf)?;
                 Ok(())
             }
             1..=3 => self.engine_row(k - 1, d),

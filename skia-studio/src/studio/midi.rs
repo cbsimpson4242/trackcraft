@@ -923,8 +923,7 @@ impl Studio {
                 }
                 _ => {
                     let voice = own.voice;
-                    let now = VOICES.iter().position(|v| *v == voice).unwrap_or(0);
-                    let voice = VOICES[cycle(now, VOICES.len(), d)];
+                    let voice = choices::turn(&VOICES, &voice, d, |v| format!("{v:?}"))?;
                     if way.out().is_none() {
                         return self.midi_sound(voice, swing);
                     }
@@ -1346,7 +1345,8 @@ impl Studio {
         let count = self.midi.roll.count();
         match k {
             Key::Grid(d) => {
-                self.midi.grid = cycle(self.midi.grid, GRIDS.len(), d as i32);
+                let name = |i: usize| GRIDS[i].1;
+                self.midi.grid = choices::pick(self.midi.grid, d as i32, GRIDS.len(), name)?;
                 self.midi.step = None;
                 self.midi.roll.grid = GRIDS[self.midi.grid].0;
                 self.snap_follow(GRIDS[self.midi.grid].0);

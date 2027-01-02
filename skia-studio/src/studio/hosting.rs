@@ -22,11 +22,6 @@ fn few(names: &[String]) -> String {
         all => format!("{} others", all.len()),
     }
 }
-/// The one before or after, with ends that meet.
-pub(super) fn turned<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
-    let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
-    all[(at + d).rem_euclid(all.len() as i32) as usize]
-}
 
 impl Studio {
     /// How plug-ins are kept apart here. Read once, as only this changes it.
@@ -182,13 +177,13 @@ impl Studio {
     pub(super) fn hosting_tool(&mut self, p: &Plugin, k: usize, d: i32) -> Result<()> {
         match k {
             2 => {
-                let mut all = vec![None];
-                all.extend(Apart::ALL.map(Some));
-                let to = turned(&all, self.plugin_rules().own(p), d);
+                let now = self.plugin_rules().own(p);
+                let to = choices::maybe(&Apart::ALL, &now, d, "As all", |x| x.name())?;
                 self.plugin_apart(Some(p), to)
             }
             3 => {
-                let to = turned(&Apart::ALL, self.plugin_rules().all, d);
+                let now = self.plugin_rules().all;
+                let to = choices::turn(&Apart::ALL, &now, d, |x| x.name())?;
                 self.plugin_apart(None, Some(to))
             }
             4 => {

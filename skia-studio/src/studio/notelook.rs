@@ -49,10 +49,6 @@ impl Tint {
             Self::Layer => "Layer or pad",
         }
     }
-    pub fn next(self, d: i32) -> Self {
-        let at = Self::ALL.iter().position(|t| *t == self).unwrap_or(0) as i32;
-        Self::ALL[(at + d).rem_euclid(Self::ALL.len() as i32) as usize]
-    }
 }
 
 /// How a window shows notes.
@@ -294,7 +290,7 @@ impl Studio {
     }
     pub(super) fn note_tint(&mut self, d: i32) -> Result<()> {
         let look = &mut self.midi.roll.tools.look;
-        look.tint = look.tint.next(d);
+        look.tint = choices::turn(&Tint::ALL, &look.tint, d, |t| t.name())?;
         self.status = format!("Colors of notes by   •   {}", look.tint.name());
         Ok(())
     }
@@ -315,6 +311,6 @@ impl Studio {
 #[rustfmt::skip]
 pub(super) fn commands(r: &mut commands::Rows) {
     use commands::Run::Call;
-    r.add("view.note-colors", &[], "Next colors of notes", "Color notes in this window like their clip, or by channel, pitch class, velocity, layer or pad", Call(|a| a.note_tint(1)));
+    r.add("view.note-colors", &[], "Colors of notes", "Color notes in this window like their clip, or by channel, pitch class, velocity, layer or pad", Call(|a| a.note_tint(1)));
     r.add("view.note-colors-back", &[], "Previous colors of notes", "Go back to the choice before for the colors of notes in this window", Call(|a| a.note_tint(-1)));
 }

@@ -43,7 +43,10 @@ fn turn(a: &mut Studio, label: &str, d: i32) -> Result<()> {
         all.any(|t| t.group == *g && t.label == label)
     });
     a.panel.focus = Some(at(a, group.context("no such control")?, label));
-    press(a, if d > 0 { "Enter" } else { "Shift+Enter" })
+    press(a, if d > 0 { "Enter" } else { "Shift+Enter" })?;
+    super::shell_tests::go_on(a)?;
+    fresh(a);
+    Ok(())
 }
 fn value(a: &Studio, label: &str) -> String {
     let t = a.panel.tools.iter().find(|t| t.label == label);

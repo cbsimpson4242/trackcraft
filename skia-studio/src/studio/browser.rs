@@ -699,7 +699,7 @@ impl Studio {
             ensure!(!self.capturing(), commands::TAKING);
         }
         self.trial_end();
-        self.desk.palette = None;
+        (self.desk.palette, self.desk.choices) = (None, None);
         self.desk.editor = None;
         let place = self.browser_seat(place);
         self.browser_takes_keys();
@@ -1083,9 +1083,7 @@ impl Studio {
             Key::Describe => return self.describe_open(),
             Key::Order(d) => {
                 let all = Order::ALL;
-                let at = all.iter().position(|o| *o == self.browser.order);
-                let at = at.unwrap_or(0) as i32 + d;
-                self.browser.order = all[at.rem_euclid(all.len() as i32) as usize];
+                self.browser.order = choices::turn(&all, &self.browser.order, d, |o| o.name())?;
                 self.browser_asks_anew();
                 self.status = format!("Sorted by {}", self.browser.order.name().to_lowercase());
             }

@@ -272,9 +272,13 @@ impl Studio {
                 ensure!(!o.layouts.is_empty(), "{name} has one set of channels only");
                 let now = p.layout.or(o.layout);
                 let at = o.layouts.iter().position(|l| Some(l.id) == now);
-                let n = o.layouts.len() as i32;
-                let to =
-                    &o.layouts[(at.map_or(-d.min(0), |at| at as i32) + d).rem_euclid(n) as usize];
+                let n = o.layouts.len();
+                let step = || {
+                    let from = at.map_or(-d.min(0), |at| at as i32);
+                    Ok((from + d).rem_euclid(n as i32) as usize)
+                };
+                let row = |i: usize| choices::Row::new(&o.layouts[i].name).id(i as u64);
+                let to = &o.layouts[choices::choose(at, n, row, step)?];
                 let id = to.id;
                 self.plugin_change(seat, "Channels", |p| {
                     p.layout = Some(id);
@@ -317,20 +321,25 @@ impl Studio {
             }
             (5, 2) => {
                 ensure!(!o.programs.is_empty(), "{name} has no lists of programs");
-                let n = o.programs.len() as i32;
-                let at = (self.hosted.guests.part.min(n as usize - 1)) as i32;
-                self.hosted.guests.part = (at + d).rem_euclid(n) as usize;
+                let n = o.programs.len();
+                let at = self.hosted.guests.part.min(n - 1);
+                let row = |i: usize| choices::Row::new(&o.programs[i].name).id(i as u64);
+                self.hosted.guests.part = choices::pick(at, d, n, row)?;
             }
             (5, 3) => {
                 let part = self.guest_part(&o.programs);
                 let part = part.filter(|p| !p.names.is_empty());
                 let part = part.context("This plug-in has no programs")?;
-                let n = part.names.len() as i32;
-                let to = match part.now {
-                    Some(at) => (at as i32 + d).rem_euclid(n) as usize,
-                    None if d > 0 => 0,
-                    None => n as usize - 1,
+                let n = part.names.len();
+                let step = || {
+                    Ok(match part.now {
+                        Some(at) => (at as i32 + d).rem_euclid(n as i32) as usize,
+                        None if d > 0 => 0,
+                        None => n - 1,
+                    })
                 };
+                let row = |i: usize| choices::Row::new(&part.names[i]).id(i as u64);
+                let to = choices::choose(part.now, n, row, step)?;
                 self.guest_program(&i, part, to)?;
             }
             (5, 4) => self.guest_programs()?,

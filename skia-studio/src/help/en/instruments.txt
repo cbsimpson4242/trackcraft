@@ -361,8 +361,8 @@ share: filter, voices, stack
 see: instrument.Drums, drum.sweep-kick, page.instruments
 One drum voice on every key. Use it for a kick that plays a bass line, or give each drum a track with its own effects.
 = [Drum] Sound: The drum voice. It sets the names of the six knobs.
-= [Drum] Further sound: The drum voices that came later. The page steps through all of them with Sound; a curve has the two apart.
-= [Drum] Latest sound: The drum voices of the third round, such as the fold kick. Sound on the page steps through them as well.
+= [Drum] Further sound: The drum voices that came later. The page lists all of them under Sound; a curve has the two apart.
+= [Drum] Latest sound: The drum voices of the third round, such as the fold kick. Sound on the page lists them as well.
 = [Drum] Tune: Pitch in semitones.
 = [Drum] Fine: Pitch in cents.
 = [Drum] Decay: How long it rings.
@@ -401,7 +401,7 @@ A long window is best for held sounds, a short one for rhythm. At speed zero it 
 # sampler-mode.Stretched
 see: instrument.Sampler, page.stretch, page.sampler, page.pads
 Stretches the recording in one of the ways in which audio clips are stretched, so it has the same length on every key. It is the same sound as that of a clip with this mode, pitch and length, to the bit. In Raw the pitch follows the speed, as it does in a clip, so there a key changes the length.
-Choose the mode on the instrument page “Stretch”, for the zone or pad that is chosen beside it. “Setting” goes through the settings of the mode and “Value” turns the one on show. Mix cannot be chosen, since it takes longer to make than it lasts.
+Choose the mode on the instrument page “Stretch”, for the zone or pad that is chosen beside it. “Setting” lists the settings of the mode and “Value” turns the one on show. Mix cannot be chosen, since it takes longer to make than it lasts.
 To follow the tempo, give the zone its length in quarter notes with “Lasts beats” and set “Follows” of the card Motion to Song tempo. A pad needs the length alone. A note goes by the tempo at which it begins, and a loop by the tempo at which each round begins. Where the tempo of the song glides, the nearest of up to 65 steps is taken. Speed and Position of Motion do not count here.
 A voice goes by the key that it began with. A glide, the pitch wheel and vibrato bend that sound as on tape, so they change its speed by as little as its pitch.
 An instrument sounds up to 16 of these voices at once, and one in the mode Stretch counts as 2. The first that was let go makes way for the next. Other voices do not count.

@@ -72,10 +72,6 @@ impl Default for Settings {
         }
     }
 }
-fn cycle<T: Copy + PartialEq>(list: &[T], now: T, d: i32) -> T {
-    let i = list.iter().position(|v| *v == now).unwrap_or(0) as i32;
-    list[(i + d).rem_euclid(list.len() as i32) as usize]
-}
 fn khz(rate: u32) -> String {
     format!("{} kHz", f64::from(rate) / 1000.)
 }
@@ -497,7 +493,7 @@ impl Studio {
         let own = self.now.session.chosen.hz();
         let name = s.format.name();
         match k {
-            4 => s.format = cycle(&Format::ALL, s.format, d),
+            4 => s.format = choices::turn(&Format::ALL, &s.format, d, |f| f.name())?,
             5 => {
                 let rates = s.format.rates();
                 ensure!(
@@ -505,28 +501,37 @@ impl Studio {
                     "{name} runs at {} only. Other formats offer more rates",
                     khz(rates[0])
                 );
-                s.rate = cycle(rates, s.rate(), d);
+                s.rate = choices::turn(rates, &s.rate(), d, |r| khz(*r))?;
                 s.follows = s.rate == own;
             }
             6 => match s.lossy() {
-                Some(i) => s.quality[i] = cycle(s.format.qualities(), s.quality[i], d),
-                None => s.bits = cycle(s.format.depths(), s.bits(), d),
+                Some(i) => {
+                    let name = |q: &Quality| s.format.quality_name(*q);
+                    s.quality[i] = choices::turn(s.format.qualities(), &s.quality[i], d, name)?;
+                }
+                None => {
+                    let name = |b: &u16| Settings { bits: *b, ..s }.spec().depth_name();
+                    s.bits = choices::turn(s.format.depths(), &s.bits(), d, name)?;
+                }
             },
             7 => {
                 let i = s
                     .depth()
                     .context("Dither is for 16-bit and 24-bit WAV, FLAC, AIFF or ALAC")?;
-                s.dither[i] = cycle(&Dither::ALL, s.dither[i], d);
+                s.dither[i] = choices::turn(&Dither::ALL, &s.dither[i], d, |x| x.name())?;
             }
             8 => s.normalize = !s.normalize,
             9 => {
-                let n = PRESETS.len() as i32;
-                let i = match s.preset() {
-                    Some(i) => (i as i32 + d).rem_euclid(n),
-                    None if d < 0 => n - 1,
-                    None => 0,
+                let n = PRESETS.len();
+                let step = || {
+                    Ok(match s.preset() {
+                        Some(i) => (i as i32 + d).rem_euclid(n as i32) as usize,
+                        None if d < 0 => n - 1,
+                        None => 0,
+                    })
                 };
-                (_, s.target, s.ceiling) = PRESETS[i as usize];
+                let i = choices::choose(s.preset(), n, |i| PRESETS[i].0, step)?;
+                (_, s.target, s.ceiling) = PRESETS[i];
                 s.normalize = true;
             }
             10 | 11 => {

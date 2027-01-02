@@ -4,7 +4,8 @@
 use super::{
     super::{
         code::Stamp,
-        follow::{rate_step, Follow, DROPOUTS},
+        code::Rate,
+        follow::{Follow, DROPOUTS},
         send::FAR,
     },
     *,
@@ -205,7 +206,8 @@ impl Studio {
             "Back to Sync" => return self.open_sync(),
             "Follow a port" => return self.follow_step(d),
             "Takes" => {
-                let now = step(&Follow::ALL, self.sync.prefs.follow, d);
+                let now = self.sync.prefs.follow;
+                let now = choices::turn(&Follow::ALL, &now, d.signum(), |f| f.name())?;
                 self.sync.prefs.follow = now;
                 self.status = match now {
                     Follow::Both => "Tempo, start, stop and position come from the other device",
@@ -218,7 +220,7 @@ impl Studio {
             }
             "Rate" => {
                 let p = &mut self.sync.prefs;
-                p.rate = rate_step(p.rate, d);
+                p.rate = choices::turn(&Rate::ALL, &p.rate, d.signum(), |r| r.name())?;
                 self.status = format!("Time code of {} frames a second", p.rate.name());
             }
             "Song begins at" => {
@@ -235,15 +237,19 @@ impl Studio {
                 self.status = format!("Goes on without time code for {now} frames");
             }
             "For port" => {
-                let n = self.control.ports.all().len();
+                let all = self.control.ports.all();
+                let n = all.len();
                 ensure!(n > 0, "No MIDI port found");
-                let at = self.sync.port.min(n - 1) as i32 + d.signum();
-                self.sync.port = at.rem_euclid(n as i32) as usize;
+                let row = |i: usize| choices::Row::new(&all[i].1).id(i as u64);
+                let now = self.sync.port.min(n - 1);
+                self.sync.port = choices::pick(now, d.signum(), n, row)?;
                 self.status = self.sync_port().map(|p| p.1).unwrap_or_default();
                 return Ok(());
             }
             "Direction" => {
-                self.sync.from ^= true;
+                let names = ["To the port", "From the port"];
+                let now = usize::from(self.sync.from);
+                self.sync.from = choices::pick(now, d, 2, |i| names[i])? == 1;
                 self.status = match self.sync.from {
                     true => "How this port is followed",
                     false => "What this port is sent",
@@ -259,7 +265,7 @@ impl Studio {
             }
             "More clocks" => {
                 let (leaf, leaves) = self.sync_leaf(self.clock_rows().len());
-                self.sync.leaf = (leaf as i32 + d.signum()).rem_euclid(leaves as i32) as usize;
+                self.sync.leaf = choices::pick(leaf, d.signum(), leaves, choices::leaf)?;
                 return Ok(());
             }
             "Locked to" | "State" | "Incoming tempo" | "Incoming code" | "Incoming jitter"
@@ -330,21 +336,25 @@ impl Studio {
         self.control.ports.refresh();
         // A port that is not plugged in cannot lead.
         let all = self.control.ports.all().into_iter().filter(|p| p.2);
-        let all: Vec<String> = all.map(|p| p.0).collect();
+        let (all, names): (Vec<String>, Vec<String>) = all.map(|p| (p.0, p.1)).unzip();
         let lead = |id: &String| {
             let s = self.control.ports.setups.get(id);
             s.is_some_and(|s| s.roles.clock_in)
         };
         let now = all.iter().position(lead).filter(|_| self.following());
-        let n = all.len() as i32 + 1;
-        let at = (now.map_or(0, |k| k as i32 + 1) + d.signum()).rem_euclid(n);
+        let name = |i: usize| match i.checked_sub(1) {
+            None => "None".to_string(),
+            Some(i) => names[i].clone(),
+        };
+        let from = now.map_or(0, |k| k + 1);
+        let at = choices::pick(from, d.signum(), all.len() + 1, name)?;
         if at == 0 {
             return match self.following() {
                 true => self.follow_toggle(),
                 false => Err(anyhow::anyhow!("No MIDI port found")),
             };
         }
-        self.sync_lead(&all[at as usize - 1], true)
+        self.sync_lead(&all[at - 1], true)
     }
     /// Send to the chosen port, or follow it, or stop that.
     fn sync_use(&mut self) -> Result<()> {

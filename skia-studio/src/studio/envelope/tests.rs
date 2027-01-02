@@ -207,6 +207,7 @@ fn every_control_takes_focus_and_both_directions() -> Result<()> {
         let lacks = matches!(c, Control::Learn | Control::Dice);
         assert!(r.is_ok() || lacks, "{c:?} {d}: {r:?}");
         a.release()?;
+        crate::studio::shell_tests::go_on(&mut a)?;
         a.curve_refresh();
         a.envelope.finder = None;
         if lane(&a, TRACK, &Param::Gain).is_empty() {

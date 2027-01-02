@@ -569,12 +569,16 @@ impl Studio {
             Knob::Length => "Clip length changed",
             _ => "Clip loop changed",
         };
+        let mut end = self.now.session.sweep(rail, j).map_or(Default::default(), |x| x.end);
+        if knob == Knob::Ending {
+            end = choices::turn(&Ending::ALL, &end, d, |e| e.name())?;
+        }
         self.grid_change(status, |s| {
             s.edit_sweep(rail, j, |x| {
                 let (len, (a, b)) = (x.len, x.loop_range());
                 let least = STEP.min(len);
                 match knob {
-                    Knob::Ending => x.end = x.end.step(d),
+                    Knob::Ending => x.end = end,
                     Knob::Length => {
                         x.len = step(len).clamp(STEP, session::launcher::sweeps::LONGEST);
                     }

@@ -623,7 +623,8 @@ impl Studio {
                 s.tracks[i].lane.look.color
             }
         };
-        let next = (now as i32 + d).rem_euclid(MAX_HUE as i32 + 1) as u8;
+        let hue = |i: usize| inspector::hued(i as u8);
+        let next = choices::pick(now.into(), d, MAX_HUE as usize + 1, hue)? as u8;
         self.set_color(next)
     }
     pub(super) fn set_color(&mut self, color: u8) -> Result<()> {

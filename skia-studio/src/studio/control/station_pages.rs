@@ -89,12 +89,6 @@ fn yes(on: bool) -> &'static str {
         "Off"
     }
 }
-/// Another of several, or none, in a circle.
-fn next(all: &[String], now: Option<&String>, d: i32) -> Option<String> {
-    let at = now.and_then(|n| all.iter().position(|x| x == n));
-    let at = turned(at.map_or(0, |i| i + 1), d, all.len() + 1);
-    at.checked_sub(1).map(|i| all[i].clone())
-}
 fn rows(feed: &Feed, which: Which) -> Vec<Row> {
     let now = Instant::now();
     let lines = feed.lines.iter().filter(|l| which.has(l.way));
@@ -207,20 +201,19 @@ impl Studio {
         all.push(tool(m, "Clear", "Remove", false));
     }
     /// The four tools of the monitor, from zero.
-    fn feed_tool(&mut self, k: usize, d: i32) {
+    fn feed_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let network = self.control.page.open == Some(pages::Kind::Network);
         let at = self.station().map(|s| s.0);
         let c = &mut self.control;
         let feed = match at {
             _ if network => &mut c.net.feed,
             Some(i) => &mut c.stations.list[i].feed,
-            None => return,
+            None => return Ok(()),
         };
         let p = &mut c.page.station;
         match k {
             0 => {
-                let at = Which::ALL.iter().position(|w| *w == p.which);
-                p.which = Which::ALL[turned(at.unwrap_or(0), d, Which::ALL.len())];
+                p.which = choices::turn(&Which::ALL, &p.which, d, |w| w.name())?;
                 p.back = 0;
             }
             1 => feed.held ^= true,
@@ -239,6 +232,7 @@ impl Studio {
                 }
             }
         }
+        Ok(())
     }
     pub(super) fn station_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let n = self.control.stations.list.len();
@@ -246,7 +240,15 @@ impl Studio {
         let chosen = at.context("Add a controller first");
         match k {
             1 => {
-                self.control.page.station.at = turned(chosen?, d, n);
+                let list = &self.control.stations.list;
+                let all = &self.control.stations.library.all;
+                let name = |i: usize| {
+                    let key = &list[i].setup.script;
+                    let found = all.iter().find(|e| e.key == *key);
+                    let name = found.map_or(key.as_str(), |e| e.name());
+                    format!("{} {name}", i + 1)
+                };
+                self.control.page.station.at = choices::pick(chosen?, d, n, name)?;
                 self.control.page.station.back = 0;
                 self.station_told();
             }
@@ -274,10 +276,9 @@ impl Studio {
                 let all = &self.control.stations.library.all;
                 let keys: Vec<String> = all.iter().map(|e| e.key.clone()).collect();
                 let now = &self.control.stations.list[i].setup.script;
-                let to = match keys.iter().position(|x| x == now) {
-                    Some(at) => turned(at, d, keys.len()),
-                    None => 0,
-                };
+                let now = keys.iter().position(|x| x == now);
+                let step = || Ok(now.map_or(0, |at| turned(at, d, keys.len())));
+                let to = choices::choose(now, keys.len(), |i| all[i].name(), step)?;
                 let key = keys.get(to).context("There are no scripts")?.clone();
                 self.station_change(i, |s| s.script = key)?;
                 self.station_told();
@@ -302,24 +303,27 @@ impl Studio {
                         all.push(id.clone());
                     }
                 }
+                let s = &self.control.stations.list[i].setup;
+                let now = if k == 9 { &s.input } else { &s.output };
+                let next = choices::maybe(&all, now, d, "None", |p| self.port_name(p))?;
                 self.station_change(i, |s| {
                     if k == 9 {
                         let both = s.input == s.output;
-                        s.input = next(&all, s.input.as_ref(), d);
+                        s.input = next;
                         if both {
                             s.output = s.input.clone();
                         }
                     } else {
-                        s.output = next(&all, s.output.as_ref(), d);
+                        s.output = next;
                     }
                 })?;
                 self.station_told();
             }
             11 => {
-                self.station_change(chosen?, |s| {
-                    let at = Looks::ALL.iter().position(|l| *l == s.looks);
-                    s.looks = Looks::ALL[turned(at.unwrap_or(0), d, Looks::ALL.len())];
-                })?;
+                let i = chosen?;
+                let now = self.control.stations.list[i].setup.looks;
+                let next = choices::turn(&Looks::ALL, &now, d, |l| l.name())?;
+                self.station_change(i, |s| s.looks = next)?;
                 let looks = self.station().map(|(_, x)| x.setup.looks);
                 self.status = match looks.unwrap_or_default() {
                     Looks::Selection => "It follows the selected track and the device in focus",
@@ -349,7 +353,7 @@ impl Studio {
                     "Such as 127.0.0.1:9001, with commas between several. Empty for none",
                 );
             }
-            14..=17 => self.feed_tool(k - 14, d),
+            14..=17 => self.feed_tool(k - 14, d)?,
             _ => {
                 let i = chosen?;
                 let set = self.station_settings().get(k - 18);
@@ -361,7 +365,7 @@ impl Studio {
                     (lang::Range::Choice(all), v) => {
                         let is = |x: &String| *x == v.show();
                         let at = all.iter().position(is).unwrap_or(0);
-                        Word::text(&all[turned(at, d, all.len())])
+                        Word::text(&all[choices::pick(at, d, all.len(), |i| all[i].as_str())?])
                     }
                     (lang::Range::Number(low, high), v) => {
                         let whole = low.fract() == 0. && high.fract() == 0. && high - low >= 1.;
@@ -506,7 +510,9 @@ impl Studio {
                 self.enter(What::Listen, "Port for network control", port, note);
             }
             4 => {
-                self.net_change(|s| s.everywhere ^= true);
+                let now = self.control.net.set.everywhere;
+                let all = choices::either(now, ["This computer", "Any computer"])?;
+                self.net_change(|s| s.everywhere = all);
                 self.status = match self.control.net.set.everywhere {
                     true => "Every computer on your network can now move this program",
                     false => "Only programs on this computer can reach it",
@@ -532,7 +538,7 @@ impl Studio {
                 let address = address.context("This setting has no address")?;
                 self.status = format!("/param/{address}");
             }
-            10..=13 => self.feed_tool(k - 10, d),
+            10..=13 => self.feed_tool(k - 10, d)?,
             _ => {}
         }
         Ok(())

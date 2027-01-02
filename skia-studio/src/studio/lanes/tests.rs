@@ -689,6 +689,7 @@ fn write_modes_of_one_track_leave_the_others_alone() -> Result<()> {
         see(&mut a);
         for _ in 0..mode {
             click(&mut a, action(Part::Mode(FIRST)))?;
+            go_on(&mut a)?;
         }
         assert_eq!((a.strand_mode(FIRST), a.strand_mode(SECOND)), (mode, 0));
         run(&mut a, &mut l, 8000)?;

@@ -520,11 +520,16 @@ impl Studio {
     }
     pub(in crate::studio) fn remote_device(&mut self, d: i32) -> Result<()> {
         let t = self.now.session.tracks.get(self.now.track);
-        let n = t.map_or(0, |t| places(&t.lane).len());
+        let all = t.map_or(vec![], |t| places(&t.lane));
+        let n = all.len();
         ensure!(n > 0, "This track has no devices");
-        let at = self.control.focus.device.min(n - 1) as i32;
+        let at = self.control.focus.device.min(n - 1);
+        let name = |i: usize| {
+            choices::Row::new(format!("{} {}", i + 1, all[i].1)).id(i as u64)
+        };
+        let device = choices::pick(at, d, n, name)?;
         self.control.focus = Focus {
-            device: (at + d).rem_euclid(n as i32) as usize,
+            device,
             ..Focus::default()
         };
         self.remote_says();

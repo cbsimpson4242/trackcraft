@@ -532,7 +532,11 @@ impl Studio {
             Deed::Color(by) => {
                 let most = i32::from(session::launcher::MAX_COLOR) + 1;
                 let old = self.blocks_get(&all[0]).map_or(0, |b| b.color);
-                let to = (i32::from(old) + by).rem_euclid(most) as u8;
+                let hue = |i: usize| match i {
+                    0 => choices::Row::new("As the lane"),
+                    i => inspector::hued(i as u8),
+                };
+                let to = choices::pick(old.into(), by, most as usize, hue)? as u8;
                 self.blocks_change(d, false, |s| {
                     s.each_block(&all, true, |b| std::mem::replace(&mut b.color, to) != to)
                 })?;

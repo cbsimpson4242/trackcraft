@@ -202,7 +202,7 @@ impl Studio {
         };
         let e = &mut self.midi.inst.waves;
         match i {
-            0 if kind == Kind::Wavetable => e.osc = cycle(osc, 2, d),
+            0 if kind == Kind::Wavetable => e.osc = choices::pick(osc, d, 2, |i| ["A", "B"][i])?,
             0 => self.status = "This instrument has one oscillator".into(),
             1 => self.inst_listen(),
             2 => return self.waves_step(goal, own.as_ref(), d),
@@ -211,7 +211,7 @@ impl Studio {
                 return self.waves_put(goal, None);
             }
             6 => return self.waves_browse(goal),
-            7 => e.holds = cycle(e.holds, HOLDS.len(), d),
+            7 => e.holds = choices::pick(e.holds, d, HOLDS.len(), |i| HOLDS[i])?,
             8 => {
                 let step = if fine { 1 } else { 32 };
                 let next = (e.row / step) as i32 + d;
@@ -223,7 +223,8 @@ impl Studio {
                 let clips = self.waves_clips();
                 ensure!(!clips.is_empty(), "This project has no audio yet");
                 let e = &mut self.midi.inst.waves;
-                e.clip = cycle(e.clip % clips.len(), clips.len(), d);
+                let row = |i: usize| choices::Row::new(&clips[i].2).id(i as u64);
+                e.clip = choices::pick(e.clip % clips.len(), d, clips.len(), row)?;
                 self.status = clips[e.clip].2.clone();
             }
             10 => {
@@ -253,11 +254,15 @@ impl Studio {
         out
     }
     /// The built-in tables, then each of the project, one after the other.
-    pub(in crate::studio) fn waves_next(&self, now: Option<&Own>, d: i32) -> Option<Own> {
+    pub(in crate::studio) fn waves_next(&self, now: Option<&Own>, d: i32) -> Result<Option<Own>> {
         let all = self.now.session.waves();
         let at = now.and_then(|w| all.iter().position(|a| *a == w));
-        let next = cycle(at.map_or(0, |i| i + 1), all.len() + 1, d);
-        next.checked_sub(1).map(|i| all[i].clone())
+        let name = |i: usize| match i.checked_sub(1) {
+            None => choices::Row::new("Built in"),
+            Some(i) => choices::Row::new(&all[i].name).within("In this project").id(i as u64),
+        };
+        let next = choices::pick(at.map_or(0, |i| i + 1), d, all.len() + 1, name)?;
+        Ok(next.checked_sub(1).map(|i| all[i].clone()))
     }
     /// Go on to the next table of the project for whoever asks.
     pub(in crate::studio) fn waves_step(
@@ -270,7 +275,7 @@ impl Studio {
             self.status = "This project has no table yet. Load one, or cut one from audio".into();
             return Ok(());
         }
-        let next = self.waves_next(now, d);
+        let next = self.waves_next(now, d)?;
         self.waves_put(goal, next)
     }
     /// List files for whoever asked.

@@ -105,11 +105,17 @@ fn yes(on: bool) -> &'static str {
 pub(in crate::studio) fn around(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
-/// Another of several names, or none, in a circle.
-fn next(all: &[String], now: Option<&String>, d: i32) -> Option<String> {
-    let at = now.and_then(|n| all.iter().position(|x| x == n));
-    let at = around(at.map_or(0, |i| i + 1), d, all.len() + 1);
-    at.checked_sub(1).map(|i| all[i].clone())
+/// Another channel out of all sixteen, or none, which has a name.
+fn channel(now: Option<u8>, d: i32, none: &str) -> Result<Option<u8>> {
+    let all: Vec<u8> = (0..16).collect();
+    choices::maybe(&all, &now, d, none, |c| format!("Channel {}", c + 1))
+}
+/// What a track takes its notes from: every port, one of them, or nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::studio) enum From {
+    All,
+    Port(String),
+    Nothing,
 }
 fn step(x: u8, d: i32, low: i32, high: i32) -> u8 {
     (x as i32 + d).clamp(low, high) as u8
@@ -250,7 +256,7 @@ impl Studio {
         let late = format!("{:+.0} ms", setup.latency);
         all.push(tool("Device", "Late by", late, setup.latency != 0.));
         all.push(tool("Device", "Forget port", "Remove", false));
-        let files = ["As they say", "Always", "Never"][self.midi.reading % 3];
+        let files = READINGS[self.midi.reading % 3];
         all.push(tool(
             "MIDI files",
             "Read as MPE",
@@ -274,16 +280,21 @@ impl Studio {
             return Ok(());
         }
         if k == 17 {
-            self.midi.reading = around(self.midi.reading, d, 3);
+            self.midi.reading = choices::pick(self.midi.reading, d, 3, |i| READINGS[i])?;
             self.status = "How the channels of the next MIDI file are read".into();
             return Ok(());
         }
         if k == 1 || k == 2 {
             self.control.ports.refresh();
-            let n = self.control.ports.all().len();
+            let all = self.control.ports.all();
+            let n = all.len();
             ensure!(n > 0, "No MIDI port found in /dev/snd");
             let at = self.control.page.port.min(n - 1);
-            self.control.page.port = around(at, if k == 1 { d } else { 0 }, n);
+            let row = |i: usize| choices::Row::new(&all[i].1).id(i as u64);
+            self.control.page.port = match k {
+                1 => choices::pick(at, d, n, row)?,
+                _ => at,
+            };
             let (id, name, here) = self.chosen_port().context("No MIDI port found")?;
             self.status = match self.control.ports.trouble(&id) {
                 Some(why) => format!("{name}   •   {why}"),
@@ -314,7 +325,7 @@ impl Studio {
             }
             9 => {
                 let now = self.control.ports.zones(&id);
-                let zones = around(zone_kind(&now), d, ZONES.len());
+                let zones = choices::pick(zone_kind(&now), d, ZONES.len(), |i| ZONES[i])?;
                 self.control.ports.set_zones(&id, zones_of(zones));
             }
             10..=12 => {
@@ -344,7 +355,7 @@ impl Studio {
                 let names = self.control.profiles.iter().map(|p| p.name.clone());
                 let names: Vec<_> = names.collect();
                 let s = self.control.ports.setup_mut(&id);
-                s.profile = next(&names, s.profile.as_ref(), d);
+                s.profile = choices::maybe(&names, &s.profile, d, "No profile", |n| n.clone())?;
                 if s.profile.is_some() {
                     s.roles.surface = true;
                 }
@@ -471,7 +482,8 @@ impl Studio {
     fn mapping_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
             14 => {
-                self.control.page.target = around(self.control.page.target, d, TARGETS.len());
+                let now = self.control.page.target % TARGETS.len();
+                self.control.page.target = choices::pick(now, d, TARGETS.len(), |i| TARGETS[i].0)?;
                 return Ok(());
             }
             15 if self.control_learning().is_some() => {
@@ -490,9 +502,8 @@ impl Studio {
                 return self.control_learn_goal(goal, name.into());
             }
             16 => {
-                let at = Scope::ALL.iter().position(|s| *s == self.control.scope);
-                let at = around(at.unwrap_or(0), d, Scope::ALL.len());
-                self.control.scope = Scope::ALL[at];
+                self.control.scope =
+                    choices::turn(&Scope::ALL, &self.control.scope, d, |s| s.name())?;
                 self.status = match self.control.scope {
                     Scope::Project => "New mappings are saved with this project",
                     Scope::Global => "New mappings work in every project",
@@ -511,11 +522,20 @@ impl Studio {
         let (spot, at, n) = self.chosen_mapping().context("Learn a control first")?;
         let m = self.mapping(&spot).cloned().context("It is gone")?;
         match k {
-            1 => self.control.page.mapping = around(at, d, n),
+            1 => {
+                let all = self.mapping_spots();
+                let name = |i: usize| {
+                    let m = all.get(i).and_then(|s| self.mapping(s));
+                    let text = m.map_or("It is gone".into(), |m| {
+                        format!("{}: {}", m.from.signal.name(), self.goal_name(m))
+                    });
+                    choices::Row::new(format!("{} {text}", i + 1)).id(i as u64)
+                };
+                self.control.page.mapping = choices::pick(at, d, n, name)?;
+            }
             2 => {
                 // To another place, as one that has just been learned there.
-                let i = Scope::ALL.iter().position(|s| *s == spot.scope);
-                let to = Scope::ALL[around(i.unwrap_or(0), d, Scope::ALL.len())];
+                let to = choices::turn(&Scope::ALL, &spot.scope, d, |s| s.name())?;
                 let before = std::mem::replace(&mut self.control.scope, to);
                 let moved = self.mapping_add(m);
                 self.control.scope = before;
@@ -536,25 +556,26 @@ impl Studio {
             }
             5 => {
                 let ports: Vec<_> = self.control.ports.all().into_iter().map(|p| p.0).collect();
-                let now = Some(&m.from.port).filter(|p| !p.is_empty());
-                let port = next(&ports, now, d).unwrap_or_default();
+                let now = Some(m.from.port.clone()).filter(|p| !p.is_empty());
+                let port = choices::maybe(&ports, &now, d, "Any", |p| self.port_name(p))?;
+                let port = port.unwrap_or_default();
                 self.mapping_change(&spot, |m| m.from.port = port);
             }
-            6 => self.mapping_change(&spot, |m| {
-                let at = around(m.from.channel.map_or(0, |c| c as usize + 1), d, 17);
-                m.from.channel = at.checked_sub(1).map(|c| c as u8);
-            }),
+            6 => {
+                let next = channel(m.from.channel, d, "Any")?;
+                self.mapping_change(&spot, |m| m.from.channel = next);
+            }
             7 => {
                 let relative = matches!(m.from.signal, Signal::Cc(_));
-                let mut at = Reading::ALL.iter().position(|r| *r == m.reading);
-                let reading = loop {
-                    let i = around(at.unwrap_or(0), d, Reading::ALL.len());
-                    let r = Reading::ALL[i];
-                    if relative || r.steps(1).is_none() {
-                        break r;
-                    }
-                    at = Some(i);
+                let at = Reading::ALL.iter().position(|r| *r == m.reading);
+                let fits = |i: usize| relative || Reading::ALL[i].steps(1).is_none();
+                let row = |i: usize| {
+                    let why = (!fits(i)).then_some("Only a controller can send steps up and down");
+                    choices::Row::new(Reading::ALL[i].name()).refused(why)
                 };
+                let (now, n) = (at.unwrap_or(0), Reading::ALL.len());
+                let step = || Ok(choices::pass(now, d, n, fits).unwrap_or(now));
+                let reading = Reading::ALL[choices::choose(at, n, row, step)?];
                 self.mapping_change(&spot, |m| m.reading = reading);
             }
             8 => {
@@ -579,8 +600,7 @@ impl Studio {
             }),
             12 => self.mapping_change(&spot, |m| m.invert ^= true),
             13 => {
-                let at = Takeover::ALL.iter().position(|t| *t == m.takeover);
-                let to = Takeover::ALL[around(at.unwrap_or(0), d, Takeover::ALL.len())];
+                let to = choices::turn(&Takeover::ALL, &m.takeover, d, |t| t.name())?;
                 self.mapping_change(&spot, |m| m.takeover = to);
                 self.status = match to {
                     Takeover::Jump => "The parameter jumps to the control",
@@ -680,8 +700,7 @@ impl Studio {
         let s = "Audio return";
         let input = o.map(|o| match o.audio {
             None => "Off".into(),
-            Some(0) => "Stereo".to_string(),
-            Some(n) => format!("Input {n}"),
+            Some(n) => return_name(n),
         });
         let on = o.is_some_and(|o| o.audio.is_some());
         all.push(tool(s, "Input", or(input), on));
@@ -744,6 +763,38 @@ impl Studio {
         }
         Ok(())
     }
+    /// What the notes of a track can come from, and what they come from now.
+    pub(in crate::studio) fn note_ports(
+        &self,
+        input: &In,
+    ) -> (Vec<(From, choices::Row)>, Option<usize>) {
+        let mut all = vec![(From::All, choices::Row::new("All ports"))];
+        all.extend(self.control.ports.all().into_iter().map(|(id, name, _)| {
+            (From::Port(id), choices::Row::new(name).within("Ports"))
+        }));
+        all.push((From::Nothing, choices::Row::new("No notes").within("Nothing")));
+        let now = match (&input.port, input.off) {
+            (_, true) => From::Nothing,
+            (None, _) => From::All,
+            (Some(id), _) => From::Port(id.clone()),
+        };
+        let at = all.iter().position(|x| x.0 == now);
+        (all, at)
+    }
+    /// Take the notes of a track from there.
+    pub(in crate::studio) fn note_port_put(&mut self, track: usize, from: From) -> Result<()> {
+        let was = std::mem::replace(&mut self.now.track, track);
+        let done = self.track_change("", |m| {
+            m.input.off = from == From::Nothing;
+            m.input.port = match from {
+                From::Port(id) => Some(id),
+                _ => None,
+            };
+            Ok(())
+        });
+        self.now.track = was;
+        done
+    }
     fn output_change(
         &mut self,
         status: &str,
@@ -760,25 +811,17 @@ impl Studio {
     pub(in crate::studio) fn track_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let ports: Vec<_> = self.control.ports.all().into_iter().map(|p| p.0).collect();
         match k {
-            1 => self.track_change("", |m| {
-                // All inputs, every port, and nothing at all.
-                let mut all = ports;
-                all.push("\0".into());
-                let nothing = "\0".to_string();
-                let now = if m.input.off {
-                    Some(&nothing)
-                } else {
-                    m.input.port.as_ref()
-                };
-                let port = next(&all, now, d);
-                m.input.off = port.as_deref() == Some("\0");
-                m.input.port = port.filter(|_| !m.input.off);
-                Ok(())
-            }),
+            1 => {
+                let track = self.now.track;
+                let t = self.now.session.tracks.get(track);
+                let input = t.context("Select a track first")?.lane.midi.input.clone();
+                let (all, now) = self.note_ports(&input);
+                let step = || Ok(around(now.unwrap_or(0), d, all.len()));
+                let at = choices::choose(now, all.len(), |i| all[i].1.clone(), step)?;
+                self.note_port_put(track, all[at].0.clone())
+            }
             2 => self.track_change("", |m| {
-                let at = m.input.channel.map_or(0, |c| c as usize + 1);
-                let at = around(at, d, 17);
-                m.input.channel = at.checked_sub(1).map(|c| c as u8);
+                m.input.channel = channel(m.input.channel, d, "All channels")?;
                 Ok(())
             }),
             3 => self.panic(),
@@ -787,7 +830,8 @@ impl Studio {
                 let t = t.context("Select a track first")?;
                 ensure!(!ports.is_empty(), "No MIDI port found in /dev/snd");
                 let now = t.lane.midi.output.as_ref().map(|o| o.port.clone());
-                let port = next(&ports, now.as_ref(), d);
+                let name = |p: &String| self.port_name(p);
+                let port = choices::maybe(&ports, &now, d, "None", name)?;
                 if let Some(p) = &port {
                     self.instrument_port(p);
                 }
@@ -815,12 +859,17 @@ impl Studio {
                 Ok(())
             }
             5 => self.output_change("", |o| {
-                o.channel = around(o.channel as usize, d, 16) as u8;
+                let name = |i: usize| format!("Channel {}", i + 1);
+                o.channel = choices::pick(o.channel.into(), d, 16, name)? as u8;
                 Ok(())
             }),
             6 => self.output_change("", |o| {
                 let was = o.members;
-                o.members = around(o.members as usize, d, 16) as u8;
+                let name = |i: usize| match i {
+                    0 => "Off".to_string(),
+                    n => n.to_string(),
+                };
+                o.members = choices::pick(o.members.into(), d, 16, name)? as u8;
                 // The usual ranges of both ways.
                 if (was == 0) != (o.members == 0) {
                     o.bend = if o.members == 0 { 2 } else { 48 };
@@ -832,8 +881,9 @@ impl Studio {
                 Ok(())
             }),
             8 => self.output_change("", |o| {
-                let at = around(o.program.map_or(0, |p| p as usize + 1), d, 129);
-                o.program = at.checked_sub(1).map(|p| p as u8);
+                let all: Vec<u8> = (0..128).collect();
+                let name = |p: &u8| (p + 1).to_string();
+                o.program = choices::maybe(&all, &o.program, d, "Off", name)?;
                 Ok(())
             }),
             9 => self.output_change("", |o| {
@@ -844,7 +894,9 @@ impl Studio {
             10 => {
                 let o = self.output()?;
                 ensure!(!o.controls.is_empty(), "Add a controller first");
-                self.control.page.cc = around(self.control.page.cc, d, o.controls.len());
+                let name = |i: usize| auto::control_name(o.controls[i].0);
+                let now = self.control.page.cc;
+                self.control.page.cc = choices::pick(now, d, o.controls.len(), name)?;
                 Ok(())
             }
             11 => {
@@ -885,8 +937,8 @@ impl Studio {
                 Ok(())
             }
             13 => self.output_change("", |o| {
-                let at = around(o.audio.map_or(0, |a| a as usize + 1), d, 18);
-                o.audio = at.checked_sub(1).map(|a| a as u8);
+                let all: Vec<u8> = (0..17).collect();
+                o.audio = choices::maybe(&all, &o.audio, d, "Off", |a| return_name(*a))?;
                 Ok(())
             }),
             14 => self.listen_return(),
@@ -988,8 +1040,7 @@ impl Studio {
     pub(in crate::studio) fn control_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let kind = self.control.page.open.context("Open its page first")?;
         if k == 0 {
-            let at = KINDS.iter().position(|x| *x == kind).unwrap_or(0);
-            let to = KINDS[around(at, d, KINDS.len())];
+            let to = choices::turn(&KINDS, &kind, d, |k| k.title())?;
             self.open_control(to)?;
             self.panel.focus = Some(0);
             return Ok(());
@@ -1017,6 +1068,16 @@ impl Studio {
     }
 }
 
+/// How the channels of a file are read.
+const READINGS: [&str; 3] = ["As they say", "Always", "Never"];
+/// The input of the device that a hardware instrument comes back on: a pair
+/// at first, and one channel alone after that.
+fn return_name(input: u8) -> String {
+    match input {
+        0 => "Stereo".into(),
+        n => format!("Input {n}"),
+    }
+}
 const ZONES: [&str; 5] = ["Off", "MPE lower", "MPE upper", "MPE both", "One per note"];
 fn zone_kind(z: &Zones) -> usize {
     match (z.lower.is_some(), z.upper.is_some(), z.each) {

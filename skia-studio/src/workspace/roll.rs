@@ -1543,7 +1543,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Key::Help => "Show or hide the key list",
             Key::Operators => "Chance, repeats and conditions of the selected notes",
             Key::Effects => "Arpeggiator, chords, echo and other note effects",
-            Key::Feel(_) => "Next expression lane, right-click for the one before",
+            Key::Feel(_) => "Another expression lane, right-click for the one before",
             Key::Desk(act, way) => return notetools::describe(roll, act, way),
             _ => "Use this control",
         }

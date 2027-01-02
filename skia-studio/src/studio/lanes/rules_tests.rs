@@ -25,7 +25,10 @@ fn a_rule_is_chosen_at_the_lane_by_key_and_by_name() -> Result<()> {
     // The key at the head of the lane, forwards and back.
     for want in [Some(Rule::Follows), Some(Rule::Stays), Some(Rule::Locked), None] {
         let p = button(&mut a)?;
-        exact(&mut a, |a| click(a, action(p)))?;
+        exact(&mut a, |a| {
+            click(a, action(p))?;
+            go_on(a)
+        })?;
         assert_eq!(rule(&a, &VOLUME), want);
     }
     let p = action(button(&mut a)?);
@@ -38,7 +41,10 @@ fn a_rule_is_chosen_at_the_lane_by_key_and_by_name() -> Result<()> {
     // The button above the lanes.
     a.strand_give(Place::new(FIRST, VOLUME));
     see(&mut a);
-    exact(&mut a, |a| click(a, action(Part::Do(Do::Rule))))?;
+    exact(&mut a, |a| {
+        click(a, action(Part::Do(Do::Rule)))?;
+        go_on(a)
+    })?;
     assert_eq!(rule(&a, &VOLUME), None);
     // Keys and names.
     a.strand_give(Place::new(FIRST, VOLUME));

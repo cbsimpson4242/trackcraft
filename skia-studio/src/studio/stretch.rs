@@ -255,16 +255,21 @@ impl Setting {
         }))
     }
     /// The edit that takes it a step up, or down with less than zero.
-    pub fn turned(self, w: &Warp, d: i32) -> Edit {
+    pub fn turned(self, w: &Warp, d: i32) -> Result<Edit> {
         let style = w.style();
         let to = |x: i32, by: i32, (a, b): (i32, i32)| (x + d.signum() * by).clamp(a, b);
-        match self {
-            Self::Formants => Edit::Formants(!style.formants),
+        Ok(match self {
+            Self::Formants => {
+                Edit::Formants(choices::either(style.formants, ["Move", "Held"])?)
+            }
             Self::Formant => {
                 let most = crate::session::elastic::MAX_FORMANT;
                 Edit::Formant(to(w.formant(), 100, (-most, most)))
             }
-            Self::Gaps => Edit::Tail(style.tail.step(d)),
+            Self::Gaps => {
+                let all = session::stretch::Tail::ALL;
+                Edit::Tail(choices::turn(&all, &style.tail, d, |t| t.name())?)
+            }
             Self::Length => {
                 // About a semitone, and at least a tenth of a millisecond.
                 let now = i32::from(style.cycle.length);
@@ -292,7 +297,10 @@ impl Setting {
                 Edit::Knob(Knob::Blend(to(now, 5, (a.into(), b.into())) as u8))
             }
             Self::Follow => Edit::Knob(Knob::Follow(!style.cycle.follow)),
-            Self::After => Edit::Knob(Knob::After(style.cutting.after.step(d))),
+            Self::After => {
+                let all = After::ALL;
+                Edit::Knob(Knob::After(choices::turn(&all, &style.cutting.after, d, |a| a.name())?))
+            }
             Self::Keep => {
                 let (a, b) = Cutting::KEEP;
                 let now = i32::from(style.cutting.keep);
@@ -300,7 +308,7 @@ impl Setting {
             }
             Self::Fade => Edit::Fade(to(style.fade.into(), 5, (0, 2000)) as u16),
             Self::Sense => Edit::Sense(to(style.sense.into(), 5, (0, 100)) as u8),
-        }
+        })
     }
 }
 /// The command that gives all that is selected a mode.
@@ -564,7 +572,7 @@ impl Studio {
         let w = self.stretch_map().context("Select an audio clip first")?;
         ensure!(!what.moved(&w), CURVED);
         ensure!(Setting::of(w.style().mode).contains(&what), what.needs());
-        let edit = what.turned(&w, d);
+        let edit = what.turned(&w, d)?;
         let new = w.clone().styled(what.after(&w, &edit));
         let mut done = format!("{} {}", what.name(), what.value(&new));
         if let (Setting::Formant, Edit::Formant(to)) = (what, &edit) {
@@ -579,7 +587,8 @@ impl Studio {
         self.editable()?;
         self.finish_write();
         let base = self.now.clone();
-        let mode = self.now.session.usual_mode().step(d.signum());
+        let now = self.now.session.usual_mode();
+        let mode = choices::turn(&Mode::ALL, &now, d.signum(), |m| m.name())?;
         // The one it has anyway needs no word in the file.
         self.now.session.stretching = Some(mode).filter(|m| *m != Style::fresh().mode);
         self.wave.usual = self.now.session.stretching;
@@ -813,7 +822,7 @@ impl Setting {
 pub(super) fn option_edit(w: &Warp, d: i32) -> Result<(Edit, &'static str)> {
     let style = w.style();
     let what = Setting::main(style.mode).context(NO_OPTION)?;
-    let edit = what.turned(w, d);
+    let edit = what.turned(w, d)?;
     use session::stretch::Tail;
     let says = match edit {
         Edit::Tail(Tail::Silent) => "Gaps after slices stay silent",
@@ -879,7 +888,7 @@ pub(super) fn register(r: &mut Rows) {
     }
     let usual = Row::Usual.about();
     let busy = |a: &Studio| a.capturing().then_some(commands::TAKING).or(a.live.running.then_some(commands::LIVE));
-    r.add("stretch.usual", &[], "Next stretch mode for new clips", usual, Call(|a| a.stretch_usual(1))).when(busy);
+    r.add("stretch.usual", &[], "Stretch mode for new clips", usual, Call(|a| a.stretch_usual(1))).when(busy);
     r.add("stretch.usual.lower", &[], "Previous stretch mode for new clips", usual, Call(|a| a.stretch_usual(-1))).when(busy);
     r.section("Stretch page", Place::Stretch, 0);
     r.add("stretch.down", &["Down"], "Next row", "Mark the row below", Call(|a| a.stretch_move(1))).repeats();

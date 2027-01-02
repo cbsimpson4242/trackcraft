@@ -890,30 +890,34 @@ impl Studio {
         f.touched = true;
         form.sure = None;
     }
-    fn form_turn(&mut self, at: usize, d: i32) {
+    fn form_turn(&mut self, at: usize, d: i32) -> Result<()> {
         let Some(f) = self
             .browser
             .form
             .as_mut()
             .and_then(|f| f.fields.get_mut(at))
         else {
-            return;
+            return Ok(());
         };
         if f.choices.is_empty() {
-            return;
+            return Ok(());
         }
-        let n = f.choices.len() as i32;
+        let n = f.choices.len();
         let now = f
             .choices
             .iter()
             .position(|c| c.eq_ignore_ascii_case(&f.text));
-        let next = match now {
-            Some(i) => (i as i32 + d).rem_euclid(n),
-            None if d > 0 => 0,
-            None => n - 1,
+        let step = || {
+            Ok(match now {
+                Some(i) => (i as i32 + d).rem_euclid(n as i32) as usize,
+                None if d > 0 => 0,
+                None => n - 1,
+            })
         };
-        f.text = f.choices[next as usize].clone();
+        let next = choices::choose(now, n, |i| f.choices[i].as_str(), step)?;
+        f.text = f.choices[next].clone();
         (f.touched, f.fresh) = (true, true);
+        Ok(())
     }
     pub(in crate::studio) fn form_key(&mut self, k: Key) -> Result<()> {
         let Some(form) = &mut self.browser.form else {
@@ -929,7 +933,7 @@ impl Studio {
                 }
             }
             Key::Edge(last) => form.at = if last { n - 1 } else { 0 },
-            Key::Across(d) => self.form_turn(at, d),
+            Key::Across(d) => self.form_turn(at, d)?,
             Key::Erase => {
                 let f = &mut form.fields[at];
                 f.fresh = false;
@@ -960,7 +964,7 @@ impl Studio {
             }
             Part::Turn(k, d) => {
                 self.form_press(Part::Input(k))?;
-                self.form_turn(k as usize, d);
+                self.form_turn(k as usize, d)?;
             }
             Part::Do(k @ (Key::Use(_) | Key::Close)) => return self.form_key(k),
             _ => {}

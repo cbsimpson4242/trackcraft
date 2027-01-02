@@ -35,6 +35,13 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 fn stacks(seat: Seat, p: &Plugin) -> bool {
     p.instrument() && seat.spot == Spot::Own
 }
+/// The longest tail that a plug-in is given, in words.
+fn ring_name(seconds: u16) -> String {
+    match seconds {
+        0 => "Off".into(),
+        n => format!("{n} s"),
+    }
+}
 const PAGES: [&str; 8] = [
     "Device",
     "Parameters",
@@ -748,8 +755,7 @@ impl Studio {
         self.release()?;
         let d = d.signum();
         if k == 0 {
-            self.hosted.page =
-                (self.hosted.page as i32 + d).rem_euclid(PAGES.len() as i32) as usize;
+            self.hosted.page = choices::pick(self.hosted.page, d, PAGES.len(), |i| PAGES[i])?;
             return Ok(());
         }
         let all: Vec<u64> = self.hosted_seats().iter().map(|x| x.2.uid()).collect();
@@ -762,8 +768,10 @@ impl Studio {
         let p = &p.clone();
         let (uid, name) = (p.uid(), p.name());
         if k == 1 {
-            let at = all.iter().position(|u| *u == uid).unwrap_or(0) as i32;
-            self.hosted.uid = all[(at + d).rem_euclid(all.len() as i32) as usize];
+            let names: Vec<String> = self.hosted_seats().iter().map(|x| x.2.name()).collect();
+            let at = all.iter().position(|u| *u == uid).unwrap_or(0);
+            let row = |i: usize| choices::Row::new(&names[i]).id(all[i]);
+            self.hosted.uid = all[choices::pick(at, d, all.len(), row)?];
             self.hosted.bank = 0;
             return Ok(());
         }
@@ -806,8 +814,11 @@ impl Studio {
                     Some(200),
                     Some(300),
                 ];
-                let at = SCALES.iter().position(|s| *s == p.scale).unwrap_or(0) as i32;
-                let next = SCALES[(at + d).rem_euclid(7) as usize];
+                let name = |s: &Option<u16>| match s {
+                    None => "Screen".to_string(),
+                    Some(n) => format!("{n}%"),
+                };
+                let next = choices::turn(&SCALES, &p.scale, d, name)?;
                 self.plugin_change(seat, "Window scale", |p| {
                     p.scale = next;
                     // The size that it had was for the other scale.
@@ -818,16 +829,22 @@ impl Studio {
             }
             (0, 15) => {
                 const TAILS: [u16; 9] = [0, 1, 2, 5, 10, 15, 20, 30, plugins::MAX_RING];
-                let at = TAILS.iter().rposition(|t| *t <= p.ring).unwrap_or(0) as i32;
-                let next = TAILS[(at + d).clamp(0, 8) as usize];
+                let at = TAILS.iter().rposition(|t| *t <= p.ring).unwrap_or(0);
+                let next = TAILS[choices::pick_to(at, d, TAILS.len(), |i| ring_name(TAILS[i]))?];
                 self.plugin_change(seat, "Longest tail", |p| {
                     p.ring = next;
                     Ok(())
                 })?;
             }
             (1, 2) => {
-                let banks = p.params().len().div_ceil(BANK).max(1) as i32;
-                self.hosted.bank = (self.hosted_bank(p) as i32 + d).rem_euclid(banks) as usize;
+                let (all, now) = (p.params(), self.hosted_bank(p));
+                let name = |i: usize| {
+                    let end = all.len().min((i + 1) * BANK);
+                    let first = all.get(i * BANK).map_or("None", |x| &x.name);
+                    format!("{} to {end}, from {first}", i * BANK + 1)
+                };
+                let banks = all.len().div_ceil(BANK).max(1);
+                self.hosted.bank = choices::pick(now, d, banks, name)?;
             }
             (1, 3) => {
                 let (uid, id) = self.hosted.last.context("Turn a knob of a plug-in first")?;
@@ -859,8 +876,9 @@ impl Studio {
             }
             (2, 8) => self.capture_notes()?,
             (2, 10) => {
-                let n = CONTROLLERS.len() as i32;
-                self.hosted.control = (self.hosted.control as i32 + d).rem_euclid(n) as usize;
+                let n = CONTROLLERS.len();
+                let name = |i: usize| auto::control_name(CONTROLLERS[i]);
+                self.hosted.control = choices::pick(self.hosted.control % n, d, n, name)?;
             }
             (2, 11) => {
                 ensure!(
@@ -941,12 +959,22 @@ impl Studio {
         let info = auto::info(&self.now.session, owner, &param);
         let info = info.context("This parameter is gone")?;
         let now = auto::read(&self.now.session, owner, &param).unwrap_or(0.);
+        if let Some(to) = choices::settings::asked(&info.scale, now) {
+            return self.param_moved(owner, param, to?);
+        }
         let size = match (info.scale.steps(), self.midi.roll.mods.ctrl) {
             (0, false) => 0.02,
             (0, true) => 0.002,
             (n, _) => 1. / n as f32,
         };
         self.param_moved(owner, param, (now + d as f32 * size).clamp(0., 1.))
+    }
+    /// Whether such a parameter is one of a few named things.
+    pub(super) fn hosted_listed(&self, uid: u64, id: u32) -> bool {
+        let s = &self.now.session;
+        let p = s.seat_of(uid).and_then(|seat| Some((seat, s.plugin(seat)?)));
+        let info = p.and_then(|(seat, p)| auto::info(s, seat.owner, &address(seat, p, id)));
+        info.is_some_and(|i| choices::settings::names(&i.scale).is_some())
     }
     /// The same from the inspector: a step, or what was typed.
     pub(super) fn hosted_type(&mut self, uid: u64, id: u32, by: Result<i32, &str>) -> Result<()> {
@@ -1373,12 +1401,15 @@ impl Studio {
             return Ok(());
         };
         ensure!(!list.is_empty(), "This plug-in offers no presets");
-        let n = list.len() as i32;
-        let at = match self.hosted.chosen.get(&uid) {
-            Some(&at) => (at as i32 + d).rem_euclid(n) as usize,
-            None if d > 0 => 0,
-            None => n as usize - 1,
+        let (n, was) = (list.len(), self.hosted.chosen.get(&uid).copied());
+        let step = || {
+            Ok(match was {
+                Some(at) => (at as i32 + d).rem_euclid(n as i32) as usize,
+                None if d > 0 => 0,
+                None => n - 1,
+            })
         };
+        let at = choices::choose(was, n, |i| list[i].name.as_str(), step)?;
         let preset = list[at].clone();
         let more = match list.len() < plugins::presets::MOST {
             true => "",

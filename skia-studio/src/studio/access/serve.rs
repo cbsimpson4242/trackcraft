@@ -685,6 +685,8 @@ pub fn events(old: Option<&Tree>, new: &Tree, name: &str) -> Vec<Message> {
     let (from, to) = (old.focus(), new.focus());
     let from = from.map(|i| old.nodes[i].id);
     let left = from.filter(|_| from != to.map(|i| new.nodes[i].id));
+    // What gets the focus is read with its value, as after a list of choices.
+    let came = to.map(|i| new.nodes[i].id).filter(|id| from != Some(*id));
     let mut late = vec![];
     let held = |s: State| matches!(s, State::FOCUSED | State::ACTIVE);
     for n in &new.nodes {
@@ -728,7 +730,7 @@ pub fn events(old: Option<&Tree>, new: &Tree, name: &str) -> Vec<Message> {
                     v,
                 ));
             }
-            if let Some(x) = n.number.as_ref().filter(|_| left != Some(n.id) && !n.moves) {
+            if let Some(x) = n.number.as_ref().filter(|_| ![left, came].contains(&Some(n.id)) && !n.moves) {
                 if was.value != n.value || was.number.as_ref().map(|x| x.now) != Some(x.now) {
                     let now = x.now.into();
                     late.push(event(
