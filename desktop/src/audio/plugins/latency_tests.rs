@@ -390,7 +390,7 @@ fn a_change_between_two_late_blocks_does_not_click() {
     };
     let change = || {
         // Longer than a block can be away.
-        thread::sleep(Duration::from_millis(80));
+        thread::sleep(Duration::from_millis(300));
         let _change = room.change();
         room.reopen(1024);
     };
@@ -435,7 +435,7 @@ fn a_wave_between_two_late_blocks_has_no_corner() {
         };
         blocks(512 / size);
         for _ in 0..2 {
-            thread::sleep(Duration::from_millis(80));
+            thread::sleep(Duration::from_millis(300));
             drop(room.change());
             room.reopen(300);
             blocks(2048 / size);

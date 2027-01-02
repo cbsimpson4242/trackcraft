@@ -15,6 +15,7 @@
 //! large to be taken apart here goes back to the thread that mixes the rest.
 use super::{
     hands::Hand,
+    inputs::{Feeds, Inputs, Order},
     memory::Aside,
     pages::{Reading, Sheet, Shelf},
     parcel::Parcel,
@@ -39,7 +40,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::Relaxed},
         Arc,
     },
     time::{Duration, Instant},
@@ -89,6 +90,8 @@ pub(in crate::audio) enum Spent {
     Front(Box<Front>),
     Graph(Box<Graph>),
     Media(Arc<Session>),
+    Inputs(Box<Inputs>),
+    Feeds(Box<Feeds>),
 }
 /// What both sides can look at.
 #[derive(Default)]
@@ -99,6 +102,8 @@ pub(in crate::audio) struct Bond {
     pub busy: AtomicBool,
     /// How many parcels there are.
     pub parcels: AtomicUsize,
+    /// Up to where the rest is wanted by now.
+    pub at: AtomicI64,
 }
 /// The ends of all queues that the callback has.
 pub(in crate::audio) struct Ends {
@@ -108,8 +113,13 @@ pub(in crate::audio) struct Ends {
     pub sheets: Consumer<Sheet>,
     pub words: Producer<Word>,
     pub used: Producer<Spent>,
-    pub keys: Consumer<Key>,
+    pub door: Door,
     pub bond: Arc<Bond>,
+}
+/// Where everything comes in that somebody does.
+pub(in crate::audio) struct Door {
+    keys: Consumer<Key>,
+    inputs: Consumer<Order>,
 }
 /// Callbacks whose lengths are remembered.
 const CALLS: usize = 8;
@@ -124,7 +134,7 @@ pub(super) struct Waits {
     key: Key,
 }
 /// Keys on their way to the callback.
-pub(in crate::audio) const KEYS: usize = 1024;
+const KEYS: usize = 1024;
 
 pub(in crate::audio) struct Front {
     graph: Box<Graph>,
@@ -141,6 +151,8 @@ pub(in crate::audio) struct Front {
     /// What it has of files.
     shelf: Shelf,
     hands: Vec<(usize, Hand)>,
+    /// What comes in from the device.
+    inputs: Option<Box<Inputs>>,
     /// Keys, and the frame of the device at which they are heard.
     waiting: VecDeque<Waits>,
     calls: [usize; CALLS],
@@ -154,8 +166,11 @@ pub(in crate::audio) struct Front {
     due_by: Instant,
     /// Entries in the queue that a step takes at most.
     room: usize,
-    /// What is left of the count-in.
+    /// What is left of the count-in, and how much of it is heard.
     counting: u64,
+    intro: u64,
+    /// It has begun within the count-in, as its hardware has to.
+    early: bool,
     /// Put in the place of the queue once the song is over.
     dead: Option<Producer<Frame>>,
     over: bool,
@@ -179,7 +194,7 @@ impl Front {
         tail: Tail,
         ends: Ends,
         report: Report,
-        (rate, counting): (u32, u64),
+        (rate, [counting, intro]): (u32, [u64; 2]),
         hands: Vec<(usize, Hand)>,
         turned: Option<Turning>,
         fed: bool,
@@ -198,6 +213,7 @@ impl Front {
             turned,
             shelf: Shelf::new(),
             hands,
+            inputs: None,
             waiting: VecDeque::with_capacity(WAITING),
             calls: [0; CALLS],
             call: 0,
@@ -206,6 +222,8 @@ impl Front {
             due_by: Instant::now(),
             room,
             counting,
+            intro,
+            early: false,
             dead: Some(RingBuffer::new(1).0),
             over: false,
             fed,
@@ -221,15 +239,22 @@ impl Front {
     pub fn warm(&mut self) -> bool {
         let _own = Aside::enter();
         let mut buf = [[0.; 2]; BLOCK];
+        // Nobody hears it, so no hardware does.
+        let crane = self.graph.crane.take();
+        let now = crane.as_ref().map(|c| c.pause());
         while !self.over && self.graph.ahead_empty() {
             self.parcels();
             if !self.there(BLOCK) {
-                return false;
+                break;
             }
             self.turn(BLOCK, &mut buf);
         }
+        if let Some((crane, now)) = crane.as_ref().zip(now) {
+            crane.resume(now);
+        }
+        (self.graph.crane, self.graph.unsent) = (crane, 0);
         self.parcels();
-        self.there(BLOCK)
+        !self.graph.ahead_empty() && self.there(BLOCK)
     }
     /// The device asks for so many frames, of which the first is its frame
     /// `sat`, at this moment.
@@ -243,10 +268,11 @@ impl Front {
         self.calls[self.call % CALLS] = frames;
         self.call += 1;
         // A device that asks for less at times still plays as late as ever.
+        self.listen(frames);
         let block = self.calls.iter().copied().max().unwrap_or(frames) as f64;
         let rate = self.tail.ears.own.f64() / self.ratio;
-        while !self.ends.keys.is_empty() && self.waiting.len() < WAITING {
-            let Ok(key) = self.ends.keys.pop() else { break };
+        while !self.ends.door.keys.is_empty() && self.waiting.len() < WAITING {
+            let Ok(key) = self.ends.door.keys.pop() else { break };
             let since = at.saturating_duration_since(key.at).as_secs_f64();
             let wait = (block - since * rate).round().max(0.) as u64;
             // What a track gets stays in order.
@@ -254,6 +280,27 @@ impl Front {
             let (last, late) = before.map_or((0, 0), |w| (w.due, w.late));
             let due = last.max(sat + wait + late);
             self.waiting.push_back(Waits { due, late, key });
+        }
+    }
+    /// Hear what came in for the next frames.
+    fn listen(&mut self, frames: usize) {
+        while let Ok(order) = self.ends.door.inputs.pop() {
+            let spent = match order {
+                Order::Open(new) => self.inputs.replace(new).map(Spent::Inputs),
+                Order::Close => self.inputs.take().map(Spent::Inputs),
+                Order::Feeds(new) => Some(Spent::Feeds(match &mut self.inputs {
+                    Some(inputs) => inputs.follow(new),
+                    None => new,
+                })),
+            };
+            if let Some(spent) = spent {
+                let _ = self.ends.used.push(spent);
+            }
+        }
+        if let Some(inputs) = &mut self.inputs {
+            // The filter may take a frame or two more at times.
+            let more = if self.tail.convert.is_some() { 2 } else { 0 };
+            inputs.call((frames as f64 * self.ratio).ceil() as usize + more);
         }
     }
     /// Work out something for the next `left` frames of the device, of which
@@ -270,38 +317,107 @@ impl Front {
         };
         let wanted = wanted.clamp(1, BLOCK);
         let mut buf = [[0.; 2]; BLOCK];
-        if self.counting > 0 {
-            let most = (self.counting as usize).min(wanted);
-            let tail = &mut self.tail;
-            let n = tail.click.count(tail.ears.made, self.counting, &mut buf[..most]);
-            self.counting -= n as u64;
-            match &mut self.before {
-                Some(before) => {
-                    let mut own = [[0.; 2]; BLOCK];
-                    before.along(n, sat, &mut self.waiting, &mut own);
-                    tail.lead_in(&mut before.graph, &own[..n], &mut buf[..n]);
-                }
-                None => tail.count(&mut self.graph, &mut buf[..n]),
-            }
-            tail.send(&buf[..n]);
-            return true;
-        }
         let began = Instant::now();
-        let done = self.step(wanted, sat, &mut buf);
+        let done = match self.counting {
+            0 => self.step(wanted, sat, &mut buf),
+            _ => self.count(wanted, sat, &mut buf),
+        };
         self.tail.hand.add(began);
         done
+    }
+    /// A part of the count-in.
+    fn count(&mut self, wanted: usize, sat: u64, buf: &mut [Frame; BLOCK]) -> bool {
+        let lead = self.graph.lead() as u64;
+        let mut most = (self.counting as usize).min(wanted);
+        if self.graph.crane.is_some() && !self.early {
+            // What goes through hardware first leaves before the song begins.
+            if self.counting > lead {
+                most = most.min((self.counting - lead) as usize);
+            } else if self.counting == lead && self.before.as_ref().is_none_or(|b| !b.sounds()) {
+                (self.early, self.cold) = (true, false);
+                self.begin();
+            }
+        }
+        self.parcels();
+        self.mark();
+        if self.early {
+            let room = self.graph.joint.as_ref().map_or(BLOCK, |j| BLOCK - j.beat.at);
+            most = most.min(room);
+            if !self.there(most) {
+                return false;
+            }
+        }
+        let tail = &mut self.tail;
+        let n = tail.click.count(tail.ears.made, self.counting, &mut buf[..most]);
+        // Nobody counts yet while there is only the hardware to wait for.
+        let quiet = self.counting.saturating_sub(self.intro).min(n as u64);
+        buf[..quiet as usize].fill([0.; 2]);
+        if let Some(joint) = &mut self.graph.joint {
+            joint.leaves = lead as i64 - self.counting as i64;
+        }
+        self.counting -= n as u64;
+        if let Some(mut before) = self.before.take() {
+            let mut own = [[0.; 2]; BLOCK];
+            let held = (&mut self.waiting, &mut self.inputs);
+            before.along(n, sat, held, &mut own);
+            let all = (&mut *self.graph, &mut *before.graph);
+            self.tail.lead_in(all.0, all.1, &own[..n], &mut buf[..n]);
+            self.before = Some(before);
+        } else {
+            if self.early {
+                self.strike(n, sat);
+                let mut inputs = self.inputs.take();
+                self.hear(&mut inputs, n);
+                self.inputs = inputs;
+                self.aim(n, sat);
+                self.turn(n, &mut [[0.; 2]; BLOCK]);
+            }
+            self.tail.count(&mut self.graph, &mut buf[..n]);
+        }
+        self.tail.send(&buf[..n]);
+        true
+    }
+    /// The next step is for `n` frames from frame `sat` of the device on.
+    fn aim(&mut self, n: usize, sat: u64) {
+        if let Some(crane) = &mut self.graph.crane {
+            crane.next(sat, self.ratio, n);
+        }
+    }
+    /// Tell the thread behind how far the rest is wanted.
+    fn mark(&self) {
+        let Some(joint) = &self.graph.joint else {
+            return;
+        };
+        self.ends.bond.at.store(self.place() + joint.spans().1, Relaxed);
+    }
+    /// Where the next frame for the device is in this performance. In a count-in
+    /// that is ahead of its first one.
+    fn place(&self) -> i64 {
+        match self.counting {
+            0 => self.graph.now as i64,
+            left => self.graph.lead() as i64 - left as i64,
+        }
     }
     /// The same once the song has begun.
     fn step(&mut self, wanted: usize, sat: u64, buf: &mut [Frame; BLOCK]) -> bool {
         self.begin();
         self.news();
         self.parcels();
+        self.mark();
         let n = self.graph.joint.as_ref().map_or(BLOCK, |j| BLOCK - j.beat.at);
         let n = n.min(wanted).min(self.until_end());
         if !self.there(n) {
             return false;
         }
         self.strike(n, sat);
+        let mut inputs = self.inputs.take();
+        self.hear(&mut inputs, n);
+        self.inputs = inputs;
+        self.aim(n, sat);
+        let now = self.graph.now as i64;
+        if let Some(joint) = &mut self.graph.joint {
+            joint.leaves = now;
+        }
         let (stepped, valid) = self.turn(n, buf);
         let Some(valid) = valid else {
             return true;
@@ -345,16 +461,23 @@ impl Front {
         &mut self,
         n: usize,
         sat: u64,
-        keys: &mut VecDeque<Waits>,
+        (keys, inputs): (&mut VecDeque<Waits>, &mut Option<Box<Inputs>>),
         out: &mut [Frame; BLOCK],
     ) {
         let (mut done, mut buf) = (0, [[0.; 2]; BLOCK]);
+        let now = self.graph.now as i64;
+        if let Some(joint) = &mut self.graph.joint {
+            joint.leaves = now;
+        }
         while done < n && !self.over {
             let room = self.graph.joint.as_ref().map_or(BLOCK, |j| BLOCK - j.beat.at);
             let step = (n - done).min(room);
+            let sat = sat + (done as f64 / self.ratio) as u64;
             std::mem::swap(&mut self.waiting, keys);
-            self.strike(step, sat + (done as f64 / self.ratio) as u64);
+            self.strike(step, sat);
             std::mem::swap(&mut self.waiting, keys);
+            self.hear(inputs, step);
+            self.aim(step, sat);
             let (stepped, valid) = self.turn(step, &mut buf);
             let valid = valid.unwrap_or(0);
             out[done..done + valid].copy_from_slice(&buf[..valid]);
@@ -375,6 +498,10 @@ impl Front {
                 hand.follow(old, true);
                 hand.anew();
             }
+        }
+        // What is on its way through hardware goes on.
+        if let Some((new, old)) = self.graph.crane.as_mut().zip(before.graph.crane.as_mut()) {
+            new.take_over(old);
         }
         if before.sounds() {
             self.graph.carry(&mut before.graph);
@@ -405,7 +532,8 @@ impl Front {
     /// is at `rx`, from the next frame on.
     pub fn follow(&mut self, mut old: Box<Front>, rx: &mut Consumer<Frame>) {
         // Keys come in where they always did.
-        std::mem::swap(&mut self.ends.keys, &mut old.ends.keys);
+        std::mem::swap(&mut self.ends.door, &mut old.ends.door);
+        std::mem::swap(&mut self.inputs, &mut old.inputs);
         std::mem::swap(&mut self.waiting, &mut old.waiting);
         (self.calls, self.call) = (old.calls, old.call);
         // So does what the filter still holds.
@@ -426,6 +554,14 @@ impl Front {
     /// It is made while another one plays with the same plug-ins.
     pub fn wait(&mut self) {
         (self.cold, self.joins) = (true, true);
+    }
+    /// It has hardware, which is not there before the device plays. What is late
+    /// is run then.
+    pub fn wired(&mut self, stands: bool) -> bool {
+        let rest = self.graph.joint.as_ref().is_some_and(|j| j.wired());
+        let any = !stands && (rest || self.graph.crane.is_some());
+        self.cold |= any;
+        any
     }
     /// It takes the place of the one before it, instead of fading in over it.
     pub fn joins(&self) -> bool {
@@ -501,11 +637,11 @@ impl Front {
     /// Take what has come from the rest, and give back what nobody reads any
     /// more.
     fn parcels(&mut self) {
-        let now = self.graph.now as i64;
+        let now = (self.graph.now as i64).min(self.place());
         while let Ok(sheet) = self.ends.sheets.pop() {
             self.shelf.put(sheet);
         }
-        self.shelf.clear(now as u64);
+        self.shelf.clear(now.max(0) as u64);
         let Some(joint) = &mut self.graph.joint else {
             return;
         };
@@ -611,6 +747,12 @@ impl Front {
             let _ = self.ends.used.push(spent);
         }
     }
+    /// What came in for the next `n` frames of the engine.
+    fn hear(&mut self, inputs: &mut Option<Box<Inputs>>, n: usize) {
+        if let Some(inputs) = inputs {
+            inputs.feed(n, &self.hands, &mut self.graph.sources);
+        }
+    }
     /// Keys for the next `n` frames of the engine.
     fn strike(&mut self, n: usize, sat: u64) {
         let now = self.graph.now;
@@ -652,10 +794,23 @@ impl Graph {
     }
 }
 /// The window's end: where keys go in.
-pub(in crate::audio) struct Keys(pub Producer<Key>);
+pub(in crate::audio) struct Keys {
+    keys: Producer<Key>,
+    pub inputs: Producer<Order>,
+}
 impl Keys {
+    /// Both ends.
+    pub fn new() -> (Self, Door) {
+        let (keys, struck) = RingBuffer::new(KEYS);
+        let (inputs, orders) = RingBuffer::new(16);
+        let door = Door {
+            keys: struck,
+            inputs: orders,
+        };
+        (Self { keys, inputs }, door)
+    }
     pub fn play(&mut self, track: u16, message: LiveMidi, at: Instant) {
-        let _ = self.0.push(Key { track, message, at });
+        let _ = self.keys.push(Key { track, message, at });
     }
 }
 impl crate::audio::Playback {

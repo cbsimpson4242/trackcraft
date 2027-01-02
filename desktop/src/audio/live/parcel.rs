@@ -2,6 +2,7 @@
 //! What the rest hands to the live part, a block at a time. Parcels go round:
 //! whoever has read one gives it back to be filled again.
 use crate::audio::{
+    io::bay::Crane,
     routing::seam::{Seam, WIDE},
     BLOCK,
 };
@@ -30,6 +31,15 @@ impl Parcel {
             pcm: vec![0.; strands * WIDE].into(),
         }
     }
+    /// Take along what was sent to hardware with the last step of so many
+    /// frames.
+    pub fn load(&mut self, crane: &Crane, frames: usize) {
+        for (k, feed) in self.seam.gear() {
+            let mut own = [[0.; 2]; BLOCK];
+            crane.feed(feed, frames, &mut own);
+            self.pcm[k * WIDE..][..WIDE].copy_from_slice(own.as_flattened());
+        }
+    }
 }
 
 /// The parcels around the place where the live part is.
@@ -53,7 +63,13 @@ impl Window {
     #[inline]
     pub fn level(&self, at: u64) -> f32 {
         let way = |from: u64| rounded(at.saturating_sub(from).min(BLOCK as u64) as f32 / BLOCK as f32);
-        self.rises.map_or(1., way) * (1. - self.rests.map_or(0., way))
+        self.rises.map_or(1., way) * self.fades(at)
+    }
+    /// The same but for its beginning.
+    #[inline]
+    pub fn fades(&self, at: u64) -> f32 {
+        let gone = |from: u64| rounded(at.saturating_sub(from).min(BLOCK as u64) as f32 / BLOCK as f32);
+        1. - self.rests.map_or(0., gone)
     }
     /// Nothing of the rest is heard any more.
     pub fn silent(&self, at: u64) -> bool {
