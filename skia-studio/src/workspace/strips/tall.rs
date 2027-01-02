@@ -49,7 +49,7 @@ pub(in crate::workspace) fn draw(
         mix(WELL, FAINT, hot * 0.4)
     };
     let (hx, hw) = (x + w - 46., 40.);
-    d.bezel(hx, y, hw, 16., 2., if l.clip { RED } else { RULE }, face);
+    d.bezel(hx, y, hw, 16., 2., if l.clip { RED } else { KEY_EDGE }, face);
     let ink = if l.clip { ON_RED } else { MID };
     d.center(hx + hw / 2., y + 8., 10., &told(Some(db(l.hold))), ink);
     d.hit(a, hx, y, hw, 18.);
