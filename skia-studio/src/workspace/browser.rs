@@ -744,7 +744,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
             cw,
             22. + VALUE * VALUES as f32,
             4.,
-            if here { MID } else { RULE },
+            if here { MID } else { EDGE },
             BASE,
         );
         let ink = if here || chosen > 0 { TEXT } else { MID };

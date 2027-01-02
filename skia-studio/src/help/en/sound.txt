@@ -171,6 +171,12 @@ If something would be lost, such as an automation curve of a setting that the ne
 - <nest.focus> gives the keys to the list of devices, and once more to this row. <row.leave> gives them back to the arrangement.
 - <row.right> and <row.left> go from card to card, <row.first> and <row.last> to the ends. <row.in> goes into a container or a layer, <row.out> to the card around.
 - <row.open> opens the page of a device, and <row.switch> turns it on or off.
+## A first chain
+- <nest.focus>, pressed twice, gives the keys to the row. <row.after> and the name of an instrument, and it plays this track.
+- <row.after> adds an effect behind it, and once more another one behind that.
+- <row.earlier> moves the second effect ahead of the first.
+- <row.replace> puts something else in its place.
+- <row.right> goes to the other effect, and <row.remove> takes it away. Each of these is one step for <edit.undo>.
 ## Controls of a card
 Along the foot of a card are “Replace”, “Remove”, “Duplicate” and “Rename”, as many as there is room for. All of them have keys, and are in the [panel.palette|command palette].
 The arrow at the right of the title folds a card: a container puts away what it holds, and any other device gets a narrow card. This is only how the row looks, and nothing that you hear.

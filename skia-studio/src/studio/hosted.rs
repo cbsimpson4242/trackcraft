@@ -1771,7 +1771,18 @@ impl Studio {
         self.now.track = w.track;
         if let (Where::Instead, None) = (w.to, old) {
             // What would be lost is told first.
-            let found = self.device_in(w.track, (w.way, w.item)).context(NONE)?;
+            let at = match w.item {
+                // For a layer that is what plays in it.
+                Item::Cell(id) if hosted::role(&plugin) == hosted::Role::Instrument => {
+                    let way = w.way.then(id);
+                    let t = self.now.session.tracks.get(w.track).context(NONE)?;
+                    let l = t.lane.within(way.path()).context(NONE)?;
+                    let own = l.plugin.is_some();
+                    (way, if own { Item::Plugin } else { Item::Instrument })
+                }
+                item => (w.way, item),
+            };
+            let found = self.device_in(w.track, at).context(NONE)?;
             ensure!(
                 super::nest::swap::matches(found.1, &plugin),
                 "This plug-in does something else than the device there"
@@ -2669,6 +2680,9 @@ fn sound_of(s: &mut Session, seat: Seat) -> Result<&mut audio::sound::Patch> {
 #[cfg(test)]
 #[path = "hosting_tests.rs"]
 mod hosting_tests;
+#[cfg(test)]
+#[path = "hosted_row_tests.rs"]
+mod row_tests;
 #[cfg(test)]
 #[path = "hosted_lanes_tests.rs"]
 mod lanes_tests;

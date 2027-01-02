@@ -200,6 +200,14 @@ fn a_gap_takes_only_what_can_stand_there_and_says_why() -> Result<()> {
     let asked = why(a.seat_takes(last, Some(Kind::Instrument)));
     assert!(asked.contains("plays the notes here already"), "{asked}");
     assert!(why(a.seat_takes(last, None)).contains("Only devices"));
+    // Older inserts come last, so there is a place ahead of them and none behind.
+    a.now.session.tracks[0].lane.chain = vec![crate::session::Device::new(crate::session::Fx::Filter)];
+    let p = plan(&a);
+    let (ahead, behind) = (&p.gaps[p.gaps.len() - 2], p.gaps.last().unwrap());
+    assert!(ahead.why.is_none() && ahead.fits().contains(&Kind::Device));
+    assert!(behind.why.as_ref().is_some_and(|w| w.contains("come last")));
+    assert!(why(a.seat_open(behind.seat)).contains("come last"));
+    a.now.session.tracks[0].lane.chain.clear();
     assert!(a.now.session.tracks[0].lane == before.tracks[0].lane);
     // A full chain says so wherever a sound device could go.
     let t = &mut a.now.session.tracks[0].lane.sound;

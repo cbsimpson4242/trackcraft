@@ -26,6 +26,8 @@ use crate::{
     },
 };
 
+pub const LAST: &str = "Older inserts come last. Add a device ahead of the first of them";
+const ORDER: &str = "Effects go behind the patch, and note effects ahead of the instrument";
 pub const LOST: &str = "This place is gone";
 
 /// A gap by what is around it, so that it is found again after other edits.
@@ -166,7 +168,14 @@ impl Build<'_> {
         let old = |p: &Place| matches!(p, Place::Insert(_));
         if gap.places.iter().all(old) && !gap.voice && !gap.patch {
             let why = full.into_iter().flatten().next();
-            gap.why = Some(why.unwrap_or_else(|| "Nothing can stand here".into()));
+            // Where a chain is not full, the order of its parts is the reason.
+            let plays = self.l.plugin.as_ref().is_some_and(|p| p.instrument());
+            let order = match gap.seat.left {
+                Some(Item::Insert(_)) => LAST,
+                Some(Item::Plugin) if !plays => LAST,
+                _ => ORDER,
+            };
+            gap.why = Some(why.unwrap_or_else(|| order.into()));
         }
         gap
     }

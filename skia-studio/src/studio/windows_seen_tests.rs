@@ -88,7 +88,19 @@ impl Look<'_> {
             (x - 2, b + 1),
             (r + 1, b + 1),
         ];
-        let mut grounds: Vec<u32> = around.iter().filter_map(|p| self.at(p.0, p.1)).collect();
+        // A line that passes by is no ground, as it ends right behind it.
+        let goes_on = |&&(px, py): &&(i32, i32)| {
+            let (dx, dy) = (px.clamp(x, r - 1), py.clamp(y, b - 1));
+            let next = self.at(px + 2 * (px - dx).signum(), py + 2 * (py - dy).signum());
+            let here = self.at(px, py);
+            here.zip(next).is_some_and(|(a, b)| theme::ratio(a, b) < 1.1)
+        };
+        let all = || around.iter().filter_map(|p| self.at(p.0, p.1)).collect();
+        let found = around.iter().filter(goes_on).filter_map(|p| self.at(p.0, p.1));
+        let mut grounds: Vec<u32> = found.collect();
+        if grounds.is_empty() {
+            grounds = all();
+        }
         grounds.sort_unstable();
         // What most sides have, or else what is most like the page.
         let base = theme::lookup(theme::BASE);

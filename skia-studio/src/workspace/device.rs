@@ -289,7 +289,10 @@ pub(super) fn graph(
     }
     screen(d, x, y, w, h);
     let labels = !small && w > 160. && h > 90.;
+    // What fills a picture ends where a pixel does.
     let p = Plot::new(x, y, w, h, labels);
+    let (l, t, r, b) = (d.px(p.l), d.py(p.t), d.px(p.r), d.py(p.b));
+    let p = Plot { l, t, r, b };
     let on = s.module.on;
     let accent = if on { RED } else { IDLE };
     if !small {
@@ -599,7 +602,7 @@ fn levels(
 ) {
     // Room for the meter that shows how far the device turns down or up.
     let p = &Plot {
-        r: p.r - if labels { 26. } else { 12. },
+        r: d.px(p.r - if labels { 26. } else { 12. }),
         ..*p
     };
     let range = (low, 0.);
@@ -829,18 +832,26 @@ fn field(d: &mut Draw<'_>, s: &Shown, p: &Plot, f: &[f32; 4], accent: u32) {
         corner(-1., -1.),
         corner(0., -1.),
     ];
+    // Its upright edges keep to whole pixels, with a line of two on each of them.
+    let pts = pts.map(|(x, y)| (d.px(x), d.py(y)));
     if s.module.on {
         d.poly(&pts, TINT);
     }
     let mut closed = pts.to_vec();
     closed.push(pts[0]);
-    d.path(&closed, 1.4, mix(WELL, accent, 0.6));
-    for ((l, rr), name) in [((1., 0.), "L"), ((0., 1.), "R")] {
-        let (x, y) = corner(l, rr);
+    let (fine, _) = d.unit();
+    let thick = 2. * fine * (0.7 / fine).round().max(1.);
+    d.path(&closed, thick, mix(WELL, accent, 0.6));
+    // In mono both end up in one place, where no letter would be right.
+    let ((lx, ly), (rx, ry)) = (corner(1., 0.), corner(0., 1.));
+    let apart = (lx - rx).hypot(ly - ry) > 13.;
+    for ((x, y), name) in [((lx, ly), "L"), ((rx, ry), "R")] {
         d.line(cx, cy, x, y, 2., accent);
         d.circle(x, y, 6.5, WELL);
         d.circle(x, y, 5.5, accent);
-        d.center(x, y, 9., name, ink_on(accent));
+        if apart {
+            d.center(x, y, 9., name, ink_on(accent));
+        }
     }
 }
 /// The colour of a curve, for its name: a red to draw with is too pale to read.

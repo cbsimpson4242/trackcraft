@@ -170,10 +170,16 @@ pub const SHOWN: [(&str, Way); 85] = [
         let w = (0..count).find(|w| a.window_hits(*w).iter().any(|h| h.action == card));
         let w = w.context("no row")?;
         let (x, y) = spot(a, w, card);
+        // Beside itself nothing would change, so it goes as far as it can.
+        let gaps = a.window_hits(w).into_iter().filter_map(|h| match h.action {
+            Action::Nest(nest::Part::Gap(_)) => Some((h.x + h.w / 2., h.y + h.h / 2.)),
+            _ => None,
+        });
+        let to = gaps.max_by(|a, b| a.0.total_cmp(&b.0)).context("no gap")?;
         let id = a.window_ids()[w];
         a.window_enter(id);
         a.window_press(x, y)?;
-        a.window_motion(id, x + 30., y);
+        a.window_motion(id, to.0, to.1);
         ensure!(a.carrying().is_some(), "Nothing is carried: {}", a.status);
         Ok(())
     }),

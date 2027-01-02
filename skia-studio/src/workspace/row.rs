@@ -302,7 +302,7 @@ fn marked(d: &mut Draw<'_>, v: &View<'_>, i: usize, r: &Row, (x, y, w, h): Area)
         return;
     };
     if c.has(v.selected, r) {
-        d.veil(x, y, w, h, 120);
+        d.veil(x, y, w, h, 50);
     }
     if let Some(over) = c.over.as_ref().filter(|o| matches!(o.mark, Mark::Card(c) if c == i)) {
         outline(d, (x, y, w, h), if over.to.is_ok() { HOT } else { DIM });
@@ -459,7 +459,7 @@ fn words(d: &mut Draw<'_>, r: &Row, (x, y, w, h): Area, below: Option<&str>) {
         if ty + 6. > y + h {
             break;
         }
-        d.center(x + w / 2., ty, 9., &line, DIM);
+        d.center(x + w / 2., ty, 9., &line, MID);
         ty += 12.;
     }
 }

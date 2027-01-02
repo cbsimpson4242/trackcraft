@@ -229,7 +229,11 @@ impl Gap {
             (None, Some(p)) if plays => Ok(Land::Place(p)),
             _ if plays && self.voice => Ok(Land::Voice(self.seat.way)),
             _ if plays => Err(self.unplayed().into()),
-            _ => Err(row::stands(family).unwrap_or(STAYS).into()),
+            _ => Err(match self.seat.left {
+                Some(Item::Insert(_)) if family == Family::Modules => row::LAST,
+                _ => row::stands(family).unwrap_or(STAYS),
+            }
+            .into()),
         }
     }
 }

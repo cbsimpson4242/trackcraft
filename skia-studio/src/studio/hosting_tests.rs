@@ -124,7 +124,7 @@ fn a_reload_brings_back_the_sound_from_before_the_crash() -> Result<()> {
 }
 
 /// The plug-in with side inputs in its other format, and the file of that.
-fn sides(folder: &std::path::Path) -> Result<(std::path::PathBuf, Plugin)> {
+pub(super) fn sides(folder: &std::path::Path) -> Result<(std::path::PathBuf, Plugin)> {
     use crate::audio::plugins::tests::compile_with;
     let there = compile_with(folder, "studio_vst3.c", "Studio.vst3", "-DPLAIN");
     let all = Plugin::approve_all(&there)?;
@@ -132,7 +132,7 @@ fn sides(folder: &std::path::Path) -> Result<(std::path::PathBuf, Plugin)> {
     Ok((there, twin.context("no Sides")?))
 }
 /// A list of plug-ins on this computer with that one alone.
-fn known(path: &std::path::Path, twin: &Plugin) -> Result<crate::audio::plugins::census::Census> {
+pub(super) fn known(path: &std::path::Path, twin: &Plugin) -> Result<crate::audio::plugins::census::Census> {
     use crate::audio::plugins::census::{Census, Found};
     let found = Found {
         id: twin.id().into(),
