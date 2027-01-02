@@ -68,9 +68,21 @@ fn seek_and_change_loop_inside_device_blocks() {
 }
 
 #[test]
-fn control_edits_change_samples_and_stems_on_next_quantum() {
+fn control_edits_change_samples_and_stems_in_a_moment_without_a_step() {
     let mut mixer = BlockMixer::prepare(&two_tracks(), 48000, 64, &[1, 1], 2, 0.5).unwrap();
-    let check = |m: &mut BlockMixer, left: f32, right: f32| {
+    let mut last: Option<[f32; 2]> = None;
+    let mut check = |m: &mut BlockMixer, left: f32, right: f32| {
+        // The glide takes 240 frames, and no step of it is a click.
+        for _ in 0..4 {
+            m.input_mut(0).unwrap().fill(0.5);
+            m.input_mut(1).unwrap().fill(0.25);
+            for frame in m.process().chunks_exact(2) {
+                for (c, was) in last.unwrap_or([left, right]).into_iter().enumerate() {
+                    assert!((frame[c] - was).abs() < 0.0015);
+                }
+                last = Some([frame[0], frame[1]]);
+            }
+        }
         m.input_mut(0).unwrap().fill(0.5);
         m.input_mut(1).unwrap().fill(0.25);
         for frame in m.process().chunks_exact(2) {

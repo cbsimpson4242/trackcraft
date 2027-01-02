@@ -1198,7 +1198,9 @@ impl Engine {
             let Some(o) = old.procs.iter().find(same) else {
                 continue;
             };
-            let count = p.cells.len().min(o.cells.len()).min(slots);
+            // What runs once for all voices has its state without any voice.
+            let most = if p.voiced { slots } else { usize::MAX };
+            let count = p.cells.len().min(o.cells.len()).min(most);
             p.cells[..count].copy_from_slice(&o.cells[..count]);
             p.space.copy(&o.space, count);
             if let (Some(new), Some(old)) = (&mut p.gear, &o.gear) {

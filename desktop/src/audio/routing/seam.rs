@@ -174,9 +174,7 @@ impl Router {
                 What::Gifts(all) => {
                     to.fill(0.);
                     for &g in all {
-                        if let Some((from, level)) = self.gift(ways, g) {
-                            add(to, from, level);
-                        }
+                        self.add_gift(ways, g, to);
                     }
                 }
                 What::Tap {

@@ -8,6 +8,7 @@ pub mod ear;
 /// The same file as in the editors, for the same bits.
 #[path = "../../desktop/src/audio/exact/mod.rs"]
 pub mod exact;
+pub mod glide;
 mod jack;
 pub use jack::list_ports as list_jack_ports;
 pub mod media;

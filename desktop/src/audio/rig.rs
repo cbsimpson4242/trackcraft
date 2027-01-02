@@ -992,6 +992,17 @@ impl Source {
         }
         self.guests.iter_mut().for_each(|g| g.source.catch_up(now));
     }
+    /// Devices that `new` does not have any more go in the next block. True if
+    /// there is one.
+    pub(super) fn part(&mut self, new: &mut Source) -> bool {
+        let mut any = self.rack.part(&new.rack);
+        for c in self.inner() {
+            if let Some(n) = new.inner().find(|n| n.id == c.id) {
+                any |= c.source.part(&mut n.source);
+            }
+        }
+        any
+    }
     /// Go on from the source that a graph before this one had here.
     pub(super) fn adopt(&mut self, old: &mut Source) {
         self.adopt_at(old, None);
@@ -1005,10 +1016,11 @@ impl Source {
             std::mem::swap(&mut self.deck, &mut old.deck);
             let (fresh, deck) = (&mut old.deck, &mut self.deck);
             deck.quantum = fresh.quantum;
+            deck.give_back(fresh);
             let (slots, follow) = fresh.surrender();
             deck.play = fresh.play;
             let clips = (&mut old.clips, &self.clips[..]);
-            deck.restretch(slots, follow, &mut old.reel, clips);
+            deck.restretch(slots, follow, (&mut old.reel, &self.reel), clips);
         }
         if let (Some(new), Some(old)) = (&mut self.modulation, &mut old.modulation) {
             new.adopt(old);
@@ -1021,9 +1033,18 @@ impl Source {
             self.mouth.iter_mut().for_each(|m| m.resume());
         }
         self.keep_hand(old, anew);
+        // No jump follows, so nobody tells the devices what is held.
+        let straight = self.next.is_some();
+        if straight {
+            self.rack.straight(&mut old.rack);
+        }
         let whole = self.handed && self.rack.go_on(&mut old.rack);
         if !whole && !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
+        }
+        if straight {
+            let notes = self.notes.as_ref();
+            self.rack.recall(&old.rack, &mut |k| notes.into_iter().for_each(|n| n.each_down(k)));
         }
         // A rack that goes on still speaks to the old followers.
         for (id, ear) in self.modulation.iter().flat_map(|m| m.modules()) {
@@ -1043,11 +1064,8 @@ impl Source {
             }
         }
         self.adopt_spouts(old);
-        // Nothing is run up for what goes on, so its inserts do as well.
-        if anew.is_some() || self.handed {
-            let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
-            inserts.for_each(|(new, old)| new.follow(old));
-        }
+        let inserts = self.inserts.iter_mut().zip(&mut old.inserts);
+        inserts.for_each(|(new, old)| new.follow(old));
         let Some(rig) = &mut self.rig else { return };
         for (ear, wait) in &mut rig.keys {
             let mut before = old.rig.iter_mut().flat_map(|r| &mut r.keys);

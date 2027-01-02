@@ -128,6 +128,40 @@ fn an_input_goes_the_way_of_a_clip() -> Result<()> {
     }
     Ok(())
 }
+/// An edit somewhere else takes nothing away from it: whatever it goes through
+/// goes on with all that it holds.
+#[test]
+fn an_input_does_not_notice_an_edit_elsewhere() -> Result<()> {
+    let mut s = alone()?;
+    let all = [Kind::Saturator, Kind::CompPlus, Kind::DelayPlus];
+    s.tracks[0].lane.sound = devices(all.map(Module::new).into());
+    let room = s.routing.add("Echoes")?;
+    let echoes = vec![Module::new(Kind::DelayPlus), Module::new(Kind::EqPlus)];
+    s.routing.buses[0].effects = devices(echoes);
+    s.tracks[0].lane.routing.sends = vec![crate::audio::routing::Send {
+        bus: room,
+        level: 0.5,
+        pre: false,
+    }];
+    let edit = |on: fn(&mut Session)| Act::Edit(on);
+    let edits = [
+        (SINGS + 20, edit(|s| s.tracks[1].lane.clips[0].silent = true)),
+        (SINGS + 70, edit(|s| s.tracks[1].lane.volume = 0.3)),
+    ];
+    for playing in [false, true] {
+        let start = playing.then_some((STARTS, Act::Start(0)));
+        let sing = |edits: &[(usize, Act)]| -> Result<Vec<Frame>> {
+            let mut p = Player::new(&s, N)?;
+            p.sing(&[0], sung)?;
+            let all: Vec<_> = start.iter().chain(edits).copied().collect();
+            Ok(p.play(SINGS + 140, &all)?.heard)
+        };
+        let (plain, edited) = (sing(&[])?, sing(&edits)?);
+        assert!(plain.iter().any(|f| f[0].abs() > 0.01));
+        same(&format!("playing {playing}"), &plain, &edited);
+    }
+    Ok(())
+}
 /// On a track with an instrument, audio comes in behind it, and both are heard.
 #[test]
 fn an_input_comes_in_beside_what_plays_the_notes() -> Result<()> {

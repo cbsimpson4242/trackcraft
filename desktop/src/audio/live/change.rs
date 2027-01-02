@@ -180,12 +180,11 @@ impl Graph {
         if old.costs.is_some() {
             self.crew_from(old);
         }
-        for (i, (new, was)) in self.sources.iter_mut().zip(&old.sources).enumerate() {
-            if !new.away && !was.away {
-                self.mixer.follow_track(i, &old.mixer);
-                if std::mem::take(&mut new.handed) {
-                    self.mixer.follow_sound(i, &mut old.mixer);
-                }
+        for i in 0..self.sources.len().min(old.sources.len()) {
+            if !self.sources[i].away && !old.sources[i].away {
+                self.follow_strip(i, old);
+                self.sources[i].handed = false;
+                self.mixer.follow_sound(i, &mut old.mixer);
             }
         }
         Ok(true)
@@ -225,7 +224,7 @@ impl Graph {
         gains: [f32; 2],
         (at, n): (usize, usize),
     ) {
-        self.veil(turning, part(gains, at, n));
+        self.veil_for(turning, part(gains, at, n), n);
     }
 }
 impl Graph {
@@ -290,7 +289,8 @@ impl Source {
         let (slots, follow) = fresh.surrender();
         (self.deck.quantum, self.deck.play) = (fresh.quantum, fresh.play);
         let (mut reel, mut clips) = (old.reel.mirror(), old.clips.clone());
-        self.deck.restretch(slots, follow, &mut reel, (&mut clips, &self.clips));
+        let reels = (&mut reel, &self.reel);
+        self.deck.restretch(slots, follow, reels, (&mut clips, &self.clips));
     }
     /// Read what the other one will read for these frames.
     pub(in crate::audio) fn scout_on(&mut self, span: std::ops::Range<i64>) -> Result<()> {
@@ -338,11 +338,27 @@ impl Source {
         }
         self.deck.look_ahead(end + shift, &self.clips, &mut self.reel)
     }
+    /// Whether an edit somewhere else has left this one as it was, as far as it
+    /// plays clips: the same ones, and nothing in front of it that is late and
+    /// has to be filled again. What follows then is no jump for it.
+    fn unmoved(&self, old: &Self) -> bool {
+        let wired = |s: &Self| s.external.is_some() || !s.outboard.is_empty();
+        let alike = match (&self.notes, &old.notes) {
+            (Some(new), Some(old)) => new.alike(old),
+            (None, None) => true,
+            _ => false,
+        };
+        let filled = self.rack.ahead() == 0 || self.rack.as_it_was(&old.rack) && self.rack.stands(&old.rack);
+        let steady = filled && self.rack.recalls(&old.rack);
+        let scouts = self.scout.is_some() || old.scout.is_some();
+        alike && steady && !scouts && !wired(self) && !wired(old) && self.clips == old.clips
+    }
     /// Where a hand plays here and did so before, its notes sound on, and
-    /// nothing begins anew.
+    /// nothing begins anew. The same goes for a track that was not touched.
     pub(in crate::audio) fn keep_hand(&mut self, old: &mut Self, anew: Option<super::carry::Anew>) {
         let played = |s: &Self| s.notes.as_ref().is_some_and(Notes::by_hand);
-        if !played(self) || !played(old) || self.ahead() != old.ahead() {
+        let hand = played(self) && played(old);
+        if self.ahead() != old.ahead() || !hand && (anew.is_some() || !self.unmoved(old)) {
             return;
         }
         let same = match (&mut self.host, &mut old.host) {
@@ -371,6 +387,6 @@ impl Source {
         }
         // What its automation follows is known here as well.
         self.told = None;
-        self.handed = true;
+        self.handed = hand || self.rack.as_it_was(&old.rack);
     }
 }

@@ -240,12 +240,24 @@ impl Sheet {
         r: &Room,
         count: usize,
         at: Option<usize>,
+        f: impl FnMut(usize) -> Row,
+    ) -> usize {
+        self.list_near(parent, r, count, at, at.unwrap_or(0), f)
+    }
+    /// The same with the rows around `near`, if there are many.
+    pub fn list_near(
+        &mut self,
+        parent: usize,
+        r: &Room,
+        count: usize,
+        at: Option<usize>,
+        near: usize,
         mut f: impl FnMut(usize) -> Row,
     ) -> usize {
         let list = self.room(parent, r);
         let (mut from, mut to) = (0, count);
         if count > 2 * AROUND {
-            let mid = at.unwrap_or(0).min(count - 1);
+            let mid = near.min(count - 1);
             (from, to) = (mid.saturating_sub(AROUND), (mid + AROUND).min(count));
             self.tree.nodes[list].state |= State::MANAGES;
         }
