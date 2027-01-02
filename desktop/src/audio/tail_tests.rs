@@ -735,8 +735,11 @@ fn instruments_ring_out(rate: Rate, all: &mut Report) {
     for kind in instruments::Kind::ALL {
         let mut one = |name: String, mut p: instruments::Patch| {
             if kind == instruments::Kind::Sampler {
-                p.zones = vec![instruments::Zone::new("A".into(), 0, 48_000, 60)];
-                p.zones[0].repeat = Some((10_000, 40_000));
+                // Short enough for its length to be a count of frames that
+                // `small` knows at twice the rate as well: it lies beside numbers
+                // of the voice and gets into a register along with them.
+                p.zones = vec![instruments::Zone::new("A".into(), 0, 24_000, 60)];
+                p.zones[0].repeat = Some((5_000, 20_000));
             }
             keys(&format!("{kind:?} {name} at {}", rate.name()), &p, rate, all);
         };
