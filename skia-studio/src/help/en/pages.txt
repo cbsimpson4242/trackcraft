@@ -270,7 +270,7 @@ Set it at any time. Nothing in the project moves, because clips, notes and point
 title: Settings page
 see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays, page.display-system
 How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
-The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the display and the window. The high contrast theme has the clearest lines and text.
+The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the display and the window. The high contrast theme has the clearest lines and text. “Motion” under Displays, set to Less, stops a view where your finger lets go of it, and turns the page with the playhead instead of moving along. Levels and the playhead go on moving, as they are what is shown.
 Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program] and the [page.display-system|display system].
 Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file. “Start page” says whether the program begins with [page.start|all your projects] or with a new one, and “Project folders” where they are looked for.
 When the system asks the program to end, as it does when you log out, unsaved work is kept first, also with autosave off, and offered at the next start.

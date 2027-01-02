@@ -391,7 +391,7 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
 /// The curves of the track or bus. Scrolls to keep the shown one in view.
 fn lanes(d: &mut Draw<'_>, v: &View<'_>, p: &Page, (x, y, w, h): (f32, f32, f32, f32)) {
     ring(d, p, Control::Lanes, (x, y, w, h));
-    d.bezel(x, y, w, h, 3., RULE, WELL);
+    d.bezel(x, y, w, h, 3., EDGE, WELL);
     let fits = ((h - 4.) / LINE).floor().max(1.) as usize;
     let row = ((h - 4.) / fits as f32).min(LINE + 5.);
     let most = p.rows.len().saturating_sub(fits);

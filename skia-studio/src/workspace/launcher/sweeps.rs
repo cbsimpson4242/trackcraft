@@ -186,7 +186,7 @@ pub(super) fn label(d: &mut Draw<'_>, v: &View<'_>, id: u16, (x, y, h): (f32, f3
     let on = live.bus == Some(id);
     let base = if on { mix(RAISED, c, 0.16) } else { PANEL };
     let face = mix(base, LIFT, warm(v, part) * 0.1);
-    d.bezel(x, y, w, h, 3., if on { c } else { RULE }, face);
+    d.bezel(x, y, w, h, 3., if on { c } else { EDGE }, face);
     d.rect(x + 1., y + 1., if on { 6. } else { 4. }, h - 2., 0., c);
     put(d, part, x, y, w, h);
     let cy = y + h / 2.;
@@ -253,12 +253,10 @@ pub(super) fn slot(
     let landing = over && live.grab.is_some_and(|g| g.moved);
     let focus = live.bus == Some(id) && live.slot == j;
     if landing || focus {
-        let c = if landing || live.chip.is_none() {
-            TEXT
-        } else {
-            FAINT
-        };
-        outline(d, bounds, c);
+        match landing || live.chip.is_none() {
+            true => outline(d, bounds, TEXT),
+            false => corners(d, bounds, FAINT),
+        }
     }
 }
 

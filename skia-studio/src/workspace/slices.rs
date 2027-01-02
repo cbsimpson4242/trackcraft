@@ -62,6 +62,9 @@ fn table(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, z: &Zone, area: Area, c:
         let (from, to) = all[i];
         if i == chosen {
             d.rect(x - 3., ty, w + 6., ROW - 1., 2., mix(WELL, c, 0.22));
+            // And a line, which needs no colour to be seen.
+            let (_, thin) = d.unit();
+            d.rect(x - 3., ty + ROW - 1., w + 6., thin, 0., MID);
         }
         let ink = if i == chosen { TEXT } else { MID };
         d.text(x + 2., ty + 7., 9., &(i + 1).to_string(), ink);
@@ -133,6 +136,9 @@ pub(super) fn on_wave(
         let (top, tall) = (to.min(middle), (to - middle).abs());
         d.rect(l, top, r - l, tall, 0., mix(WELL, hue(which, c), 0.35));
         d.rect(l, to.min(y + h - 2.), r - l, 2., 0., hue(which, c));
+        if i == chosen {
+            corners(d, (l, y, r - l, h), TEXT);
+        }
         d.hit(a, l, y, r - l, h);
     }
 }

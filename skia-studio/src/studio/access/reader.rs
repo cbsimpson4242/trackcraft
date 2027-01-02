@@ -253,7 +253,8 @@ impl Stage {
         while !f(self) {
             assert!(
                 begin.elapsed() < Duration::from_secs(20),
-                "waited for: {what}"
+                "waited for: {what}, {}",
+                self.a.status
             );
             self.rest();
         }
@@ -590,5 +591,14 @@ impl Reader {
     /// Whether an event with this detail has come.
     pub fn said(&self, detail: &str) -> bool {
         self.events.iter().any(|m| m.text(0) == detail)
+    }
+    /// Whether an announcement with these words has come.
+    pub fn announced(&self, words: &str) -> bool {
+        let text = |m: &Message| match m.arg(3) {
+            Some(Arg::Any(a)) => a.text().unwrap_or_default().contains(words),
+            a => a.and_then(Arg::text).is_some_and(|t| t.contains(words)),
+        };
+        let all = self.events.iter().filter(|m| m.member == "Announcement");
+        all.into_iter().any(text)
     }
 }

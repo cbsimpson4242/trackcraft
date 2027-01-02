@@ -111,6 +111,9 @@ pub(super) fn draw(
                 _ => WELL,
             };
             d.rect(x, top, name - 4., high, 2., face);
+            if chosen {
+                d.rect(x, top, 3., high, 1., HOT);
+            }
             let ink = if chosen { TEXT } else { MID };
             d.text(x + 5., mid, 10., &(r + 1).to_string(), DIM);
             let says = match q(own::PLAYS) {
@@ -126,10 +129,13 @@ pub(super) fn draw(
             d.hit(part, x, top, name - 4., high);
             // Lit while it plays.
             let lamp = Action::Rows(Part::Mute(r as u8));
-            let on = if mute { FAINT } else { accent };
-            d.circle(x + name - 14., mid, 4., INK);
-            let on = if heat(v, lamp) > 0. { LIFT } else { on };
-            d.circle(x + name - 14., mid, 3., on);
+            let at = x + name - 14.;
+            let hot = heat(v, lamp) > 0.;
+            d.circle(at, mid, 4.5, if hot { LIFT } else { INK });
+            match mute {
+                true => hollow(d, at, mid, 4.),
+                false => d.circle(at, mid, 4., accent),
+            }
             d.hit(lamp, x + name - 23., top, 19., high);
         } else {
             d.text(x, mid, 9., &(r + 1).to_string(), DIM);
@@ -195,8 +201,10 @@ pub(super) fn draw(
                 let a = Action::Rows(Part::Cell(r as u8, i as u8));
                 let hot = heat(v, a) > 0.;
                 if chosen && s.step == i {
-                    let ink = if s.focus { TEXT } else { MID };
-                    ring(d, (from, top, cw, high), ink);
+                    match s.focus {
+                        true => ring(d, (from, top, cw, high), TEXT),
+                        false => corners(d, (from, top, cw, high), MID),
+                    }
                 } else if hot {
                     ring(d, (from, top, cw, high), DIM);
                 }
@@ -322,11 +330,10 @@ pub(super) fn strokes(
         if let Some(s) = sight {
             let a = Action::Rows(Part::Cell(0, i as u8));
             if s.step == i {
-                ring(
-                    d,
-                    (from, top, cw, low - top),
-                    if s.focus { TEXT } else { MID },
-                );
+                match s.focus {
+                    true => ring(d, (from, top, cw, low - top), TEXT),
+                    false => corners(d, (from, top, cw, low - top), MID),
+                }
             } else if heat(v, a) > 0. {
                 ring(d, (from, top, cw, low - top), DIM);
             }
