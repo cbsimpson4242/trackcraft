@@ -6,7 +6,7 @@
 //! rate before it is queued, and takes are converted by their writers, so the
 //! callbacks carry device frames. Only software monitoring converts inside a
 //! callback, from the input's rate straight to the output's.
-use crate::session::{self, launcher::road::Road, rest, rig::Way, tempo, Bpm, Fx, Rate, Session, MAX_FRAMES};
+use crate::session::{self, launcher::road::Road, rest, rig::Way, tempo, Bpm, Fx, Rate, Session};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -158,6 +158,7 @@ pub use handover::{Begin, BLEND};
 pub use hosted::Sent;
 pub use live::{
     board::{number as track_number, Board, Ear},
+    inputs::{Listening, Voice as Listened},
     urgent::granted as device_granted,
 };
 pub use performance::automation as curve_value;
@@ -254,8 +255,8 @@ struct Source {
     /// Clips of audio that come in behind its instrument or its devices. The
     /// chains of a container have none.
     aside: Option<Box<aside::Aside>>,
-    /// Sound from outside that is heard in place of clips, for the monitor.
-    outside: Option<Box<[Frame; BLOCK]>>,
+    /// Sound from an input that is listened to.
+    outside: Option<Box<live::inputs::Outside>>,
     /// Deactivated, and never read.
     asleep: bool,
     /// Only its place: another graph plays it, see `live`.
@@ -622,6 +623,8 @@ pub struct Graph {
     marks: rest::Marks,
     /// Hardware among the devices, if it can be reached.
     crane: Option<io::bay::Crane>,
+    /// Frames of steps whose sends to hardware nobody has taken yet.
+    unsent: usize,
     /// Frames of the last step.
     stepped: usize,
     /// It is one part of a project, and meets the other one here.
@@ -691,37 +694,6 @@ fn group_gains<'a>(
     }
 }
 
-impl Graph {
-    /// Go on at another tempo from here on, in a graph that never jumps.
-    pub(in crate::audio) fn pace(&mut self, bpm: session::Bpm) {
-        let at = self.cursor.position().max(0) as u64;
-        let last = *session::tempo::at(&self.sections, at);
-        if last.bpm == bpm {
-            return;
-        }
-        // Delayed parts may still ask for what was some seconds ago.
-        let while_ago = 8 * last.rate.u64();
-        self.sections
-            .retain(|s| s.end + while_ago > at && s.frame < at);
-        if let Some(s) = self.sections.last_mut() {
-            s.end = at;
-        }
-        let beats = last.beat_at(at as f64);
-        self.sections.push(session::Section {
-            beats,
-            lead: last.lead + beats - last.beats,
-            frame: at,
-            exact: at as f64,
-            bpm,
-            to: bpm,
-            ..last
-        });
-        let map: Arc<[session::Section]> = self.sections.clone().into();
-        self.sources
-            .iter_mut()
-            .for_each(|s| s.sections = map.clone());
-    }
-}
 /// Split the next frames at loops and tempo sections.
 fn stretches(
     spans: &mut Vec<routing::Stretch>,
@@ -1094,6 +1066,7 @@ impl Graph {
             ahead,
             tail,
             crane: None,
+            unsent: 0,
             stepped: 0,
             joint: None,
         };
@@ -1475,6 +1448,8 @@ struct Speaker {
     cue: usize,
     /// Tells hardware returns where silence took the place of the queue.
     holes: Vec<io::rig::Holes>,
+    /// Hardware takes part, so the song keeps the speed of the device.
+    rigid: bool,
     /// Frames of it that are late when it begins.
     late: usize,
     /// It has to begin at some moment, and others may follow it.
@@ -1500,6 +1475,7 @@ impl Speaker {
             drained: false,
             cue: 0,
             holes: vec![],
+            rigid: false,
             late: 0,
             gate: None,
             relay: None,
@@ -1535,7 +1511,7 @@ impl Speaker {
     /// Hardware gives back what it was sent frame by frame, so the song stays
     /// at the speed of the device then.
     fn speed(&self) -> f64 {
-        match self.holes.is_empty() {
+        match self.holes.is_empty() && !self.rigid {
             true => f64::from(self.stats.steer.load(Relaxed)) * 1e-9,
             false => 0.,
         }
@@ -1873,10 +1849,6 @@ impl Playback {
         let on_stage = plugins::live::Stage::enter(tenant);
         // Whatever takes longer joins in when it is ready.
         let _loaded = hosted::load(&s.awake());
-        let bay = desk.enter();
-        // Gear cannot be asked to play sooner once it plays, so a plug-in that
-        // gets later under it needs time that is there already.
-        let shifts = desk.bound() && !s.awake().seats().is_empty();
         // From here on everything is for the engine, at its own rate.
         let (project, own) = (s, s.chosen);
         let map: Arc<[session::Section]> = project.sections().into();
@@ -1886,12 +1858,22 @@ impl Playback {
         let road = Road::of(s, cycle, &map);
         let from = first;
         let (start, first, intro) = (road.gauge.own(start), road.gauge.own(first), own.long(intro));
-        let spare = if shifts { io::bay::SPARE * own.fold() } else { 0 };
+        // Gear cannot be asked to play sooner once it plays, so a plug-in that
+        // gets later under it needs time that is there already.
+        let shifts = !s.awake().seats().is_empty();
+        let spare = |desk: &io::desk::Desk| match desk.ahead() && shifts {
+            true => io::bay::SPARE * own.fold(),
+            false => 0,
+        };
         let past = carried.is_some();
-        let (mut graph, mut front) = match played.is_empty() || desk.bound() {
-            true => (Graph::open_at(s, start, cycle, (0, spare), past)?, None),
+        let (mut graph, mut front) = match played.is_empty() {
+            true => {
+                desk.wire(s, None, stand)?;
+                let _bay = desk.enter();
+                (Graph::open_at(s, start, cycle, (0, spare(&desk)), past)?, None)
+            }
             false => {
-                let hold = live::change::Hold {
+                let mut hold = live::change::Hold {
                     past,
                     ..Default::default()
                 };
@@ -1899,19 +1881,24 @@ impl Playback {
                     true => s.without_late(&played, &hold)?,
                     false => std::borrow::Cow::Borrowed(s),
                 };
-                let [rest, live] = Graph::parted(&s, start, cycle, &played, &hold)?;
+                let sides = live::Part::sides(&s, &played, &hold)?;
+                desk.wire(&s, Some(&sides), stand)?;
+                hold.spare = spare(&desk);
+                let _bay = desk.enter();
+                let [rest, mut live] = Graph::parted(&s, start, cycle, &played, &hold)?;
+                live.crane = desk.crane();
                 (rest, Some(live))
             }
         };
         // The live part plays what the rest makes of such sound.
         let haste = session::stretch::Haste::default();
         graph.play_live(&haste)?;
-        drop((on_stage, bay));
+        drop(on_stage);
         let lead = front.as_ref().unwrap_or(&graph).lead();
         let both = front.iter_mut().chain([&mut graph]);
         both.for_each(|g| g.seed(s.launcher.seed));
         // Hardware needs the time that the mix is behind, before the start.
-        let (wait, whole) = desk.begin(&mut graph, intro);
+        let (wait, whole) = desk.begin(&mut graph, front.as_mut(), intro);
         let strands = desk.strands(rate);
         setup.apart = strands.apart();
         let width = desk.feeds.len();
@@ -1975,12 +1962,12 @@ impl Playback {
             live: live_now.unwrap_or_default(),
             ..hold
         };
-        let (struck, keys) = RingBuffer::new(live::front::KEYS);
+        let (struck, door) = live::front::Keys::new();
         let line = live::board::Line::default();
         let (mut fronts, arriving) = RingBuffer::new(1);
         let (apart, mut front) = match front {
             Some(graph) => {
-                line.set(live::front::Keys(struck));
+                line.set(struck);
                 let open = |g: &mut Graph, tx: &live::report::Report| {
                     g.put_places(&places);
                     match among.zip(opening) {
@@ -1993,7 +1980,7 @@ impl Playback {
                 };
                 let media = (Arc::new(s.clone()), &played[..]);
                 let (apart, front) =
-                    live::worker::join(graph, media, tail, (rate, whole), keys, None, !stand, open);
+                    live::worker::join(graph, media, tail, (rate, [whole, intro]), door, None, !stand, open);
                 (Ok(apart), Some(front))
             }
             None => (Err(tail), None),
@@ -2058,17 +2045,17 @@ impl Playback {
                         live: graph,
                         media,
                         played,
-                        keys,
+                        door,
                     } = *parts;
-                    let Some(keys) = keys else {
+                    let Some(door) = door else {
                         bail!("Nothing can be played into this mix");
                     };
                     let (apart, front) = live::worker::join(
                         *graph,
                         (media.clone(), &played),
                         tail,
-                        (rate, counting),
-                        keys,
+                        (rate, [counting, intro]),
+                        door,
                         Some(turning),
                         true,
                         |_, _| {},
@@ -2280,7 +2267,8 @@ impl Playback {
             // Its plug-ins are still played by the one before.
             front.wait();
         }
-        if let Some(front) = front.as_mut().filter(|_| ready && shared_by.is_none()) {
+        let later = front.as_mut().is_some_and(|f| f.wired(stand));
+        if let Some(front) = front.as_mut().filter(|_| ready && shared_by.is_none() && !later) {
             // The live part catches up with what is late in it.
             while !front.warm() && ready {
                 ready = std::time::Instant::now() < until;
@@ -2298,6 +2286,7 @@ impl Playback {
         speaker.guest = Some(port);
         speaker.gate = begin.map(handover::Gate::new);
         speaker.front = front.map(Box::new);
+        speaker.rigid = p.desk.bound();
         speaker.fronts = Some(arriving);
         Ok((p, speaker))
     }
@@ -2328,17 +2317,23 @@ impl Playback {
         }
         *self.warm.borrow_mut() = warm::Warm::new(s, self.position());
         let on_stage = plugins::live::Stage::enter(self.tenant);
-        let bay = self.desk.enter();
         // Both ways are made from the copy at the rate of the engine.
         let cast = s.at_own();
-        let apart = self.keys.open() || !played.is_empty() && !self.desk.bound();
-        let (mut next, mut parts) = match apart {
+        let (mut next, mut parts) = match self.keys.open() || !played.is_empty() {
             true => {
-                let (rest, live) = self.parts(&cast, cycle, played)?;
+                let Some((rest, live)) = self.parts(&cast, cycle, played)? else {
+                    return Ok(false);
+                };
                 (live, Some(rest))
             }
             false => {
+                let bay = self.desk.enter();
                 let next = Graph::leading(&cast, 0, cycle, (self.lead.get(), 0))?;
+                drop(bay);
+                if self.desk.bound() && next.lead() != self.lead.get() {
+                    // The hardware is that far ahead already.
+                    return Ok(false);
+                }
                 *self.hold.borrow_mut() = live::change::Hold::of(&next, &next);
                 (next, None)
             }
@@ -2346,11 +2341,7 @@ impl Playback {
         let reads = parts.as_mut().unwrap_or(&mut next);
         reads.play_live(&self.haste)?;
         self.prepare_graph(reads)?;
-        drop((on_stage, bay));
-        if self.desk.bound() && next.lead() != self.lead.get() {
-            // The hardware is that far ahead already.
-            return Ok(false);
-        }
+        drop(on_stage);
         self.lead.set(next.lead());
         // Room for more buses is there before the graph that needs it.
         let buses = s.routing.buses.len();
