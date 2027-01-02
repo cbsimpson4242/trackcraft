@@ -129,6 +129,28 @@ A song that gets quieter until it is gone needs one automation curve for everyth
 - Listen to the end. <automation.shape> changes how the line between the two points bends.
 To fade a single clip, drag the handle at its upper corner instead. For one track, click its own fader with Alt held.
 
+# guide.no-sound
+title: Why is there no sound?
+see: guide.sound-path, page.audio-device, page.audio-monitors, page.mixer, page.ports, page.instruments, guide.playing
+Press <transport.play> and look at the meter of the master at the top right. It tells on which half of the way the sound gets lost.
+## The meter moves, and nothing is heard
+The song plays, but it does not reach your speakers.
+- Press <go.audio> and look at “Output device”. Choose the one that your speakers or headphones are connected to. The device can only be changed while nothing plays.
+- <audio.main> turns the main speakers on again, and <audio.phones> the headphones, if they were [page.audio-monitors|turned off here].
+- Turn up the volume of the computer and of the speakers themselves.
+## The meter stands still
+The song makes no sound of its own, or something keeps it back.
+- Is the playhead behind the last clip? <transport.stop> goes back to the start.
+- <track.clear-mutes> lets every track be heard again. <track.clear-solos> does the same if a solo somewhere silences all others.
+- Look at the faders with <go.mixer>, the one of the master too.
+- A track of notes needs an instrument, or its notes are kept and not heard. Choose one from the [page.browser|browser] with <file.library>.
+- A clip with “(muted)” behind its name is kept back. Select it, and <arrange.mute> lets it be heard again.
+- A track that plays to an output of [panel.track-ports|its own] is heard there and not in the master.
+## The keys of a connected keyboard make no sound
+Press <go.ports>, choose your device under “Port” and switch on “Notes” under “Use it for”. Then select a track with an instrument. Without a device, <keys.piano> lets you play with the letters of the computer: if you hear those, the sound works and the port is what is missing. More about both is in [guide.playing|What you hear when you play].
+## It crackles or has gaps
+That is a buffer that is too small for what the computer has to do. Choose a larger one on the [page.audio-device|page of the audio device], or [guide.bounce|turn finished parts into audio].
+
 # guide.bounce
 title: Bouncing and freeing the computer
 see: page.bounce, guide.mixed-tracks, page.rest, page.engine, page.export, page.audio-hardware

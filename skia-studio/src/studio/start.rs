@@ -197,7 +197,7 @@ impl Studio {
         }
     }
     /// Back to the project.
-    fn start_leave(&mut self) -> Result<()> {
+    pub(super) fn start_leave(&mut self) -> Result<()> {
         let back = self.front.back.take().unwrap_or(Tab::Devices);
         self.action(Action::Tab(back))?;
         self.status = format!("{}   •   Space to play", self.title);

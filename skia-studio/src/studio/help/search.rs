@@ -8,6 +8,7 @@ use super::{
     Place,
 };
 use crate::studio::{
+    asked,
     commands::{registry, Run},
     controls,
     palette::score,
@@ -135,6 +136,29 @@ impl Index {
             };
             if low.len() > 1 && low.split_whitespace().all(has) {
                 hits.push((0, *i));
+            }
+        }
+        // Other words for the same, as people ask for it. Without the words that
+        // say nothing, names may still fit.
+        for (id, worth) in asked::topics(query) {
+            let own = |(f, _): &(Found, i32)| f.place == Place::topic(id);
+            let Some(i) = self.all.iter().position(own) else {
+                continue;
+            };
+            match hits.iter_mut().find(|h| h.1 == i) {
+                Some(h) => h.0 = h.0.max(worth + 60),
+                None => hits.push((worth + 60, i)),
+            }
+        }
+        let plain = asked::plain(query);
+        if !plain.is_empty() && plain != low {
+            for (i, (f, worth)) in self.all.iter().enumerate() {
+                if f.place.row.is_some() || hits.iter().any(|h| h.1 == i) {
+                    continue;
+                }
+                if let Some(s) = score(&plain, &f.title, &f.side, "", "") {
+                    hits.push((s + worth - 30, i));
+                }
             }
         }
         hits.sort_by_key(|(s, i)| (-s, *i));

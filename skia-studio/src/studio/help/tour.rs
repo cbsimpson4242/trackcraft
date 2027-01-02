@@ -26,6 +26,10 @@ struct Step {
     done: fn(&Studio, &Count) -> bool,
 }
 fn arrange(a: &mut Studio) -> Result<()> {
+    if a.start_shown() {
+        // The list of projects lies over what the tour is about.
+        a.start_leave()?;
+    }
     a.layout_show(Shape::Arrange)
 }
 fn control(a: &Studio, sheet: Sheet, group: &str, label: &str) -> Option<Action> {
@@ -138,6 +142,10 @@ const STEPS: &[Step] = &[
     Step {
         id: "tour.recording",
         begin: |a| {
+            if a.live.running {
+                // What an earlier step had launched keeps a recording away.
+                a.pause()?;
+            }
             arrange(a)?;
             a.focus_panel();
             a.action(Tab(Page::Tools(1)))
@@ -196,6 +204,17 @@ impl Tour {
     }
     pub fn is_done(&self) -> bool {
         self.done.is_some()
+    }
+    /// The word that says so.
+    pub fn done_word(&self) -> &'static str {
+        match self.at + 1 == STEPS.len() {
+            true => "done-last",
+            false => "done",
+        }
+    }
+    /// It is about the whole browser, and its results have to stay in sight.
+    pub fn browses(&self) -> bool {
+        self.id() == BROWSER
     }
 }
 /// Time to see that it worked.

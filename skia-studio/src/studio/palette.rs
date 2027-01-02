@@ -190,17 +190,33 @@ impl Studio {
     /// Rebuild the list for what is typed and possible now.
     fn palette_list(&mut self) {
         let Some(p) = &self.desk.palette else { return };
-        let query = p.query.trim().to_string();
-        let mut rows = match p.scope {
+        let (query, scope) = (p.query.trim().to_string(), p.scope);
+        let mut rows = match scope {
             Scope::All => self.palette_entries(&query),
             scope => self.list_entries(scope),
         };
         self.palette_beside(&mut rows);
         if !query.is_empty() {
+            // Other words for what the program does, as people ask for it.
+            let asked: Vec<(usize, i32)> = match scope {
+                Scope::All => asked::commands(&query),
+                _ => vec![],
+            }
+            .into_iter()
+            .map(|(id, worth)| (index(id), worth))
+            .collect();
+            let plain = asked::plain(&query);
             let mut rated: Vec<_> = rows
                 .into_iter()
                 .filter_map(|e| {
-                    let s = score(&query, &e.name, &e.category, &e.keys, &e.about)?;
+                    let s = score(&query, &e.name, &e.category, &e.keys, &e.about);
+                    let named = || Some(score(&plain, &e.name, &e.category, "", "")? - 30);
+                    let s = s.or_else(|| named().filter(|_| !plain.is_empty() && plain != query));
+                    let meant = match e.pick {
+                        Pick::Command(i) => asked.iter().find(|a| a.0 == i),
+                        _ => None,
+                    };
+                    let s = s.max(meant.map(|a| a.1))?;
                     let recent = match e.pick {
                         Pick::Command(i) => self.desk.recent.contains(&i),
                         _ => false,
@@ -219,7 +235,8 @@ impl Studio {
                         _ => 0,
                     };
                     let s = s + if recent { 8 } else { 0 } - far;
-                    Some((s - if e.why.is_some() { 65 } else { 0 }, e))
+                    let not = if meant.is_some() { 20 } else { 65 };
+                    Some((s - if e.why.is_some() { not } else { 0 }, e))
                 })
                 .collect();
             rated.sort_by_key(|(s, _)| std::cmp::Reverse(*s));

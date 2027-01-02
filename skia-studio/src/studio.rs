@@ -15,6 +15,8 @@ use std::{
 pub mod access;
 #[path = "studio/arrange.rs"]
 pub mod arrange;
+#[path = "studio/asked.rs"]
+mod asked;
 #[path = "studio/bounce.rs"]
 mod bounce;
 #[path = "studio/browser.rs"]

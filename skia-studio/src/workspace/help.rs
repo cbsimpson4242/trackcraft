@@ -849,7 +849,7 @@ fn tour(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         breaks.push(lines.len());
     }
     if t.is_done() {
-        lines.push((texts.word("done"), true));
+        lines.push((texts.word(t.done_word()), true));
     } else if !t.note.is_empty() {
         lines.extend(wrap(d, &t.note, 11., ROOM).into_iter().map(|l| (l, true)));
     }
@@ -876,7 +876,18 @@ fn tour(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         74. + lines.len() as f32 * 17. + breaks.len() as f32 * 6.,
     );
     let low = h - FOOT;
-    let spot = target.and_then(|t| beside(&t, cw, ch, w, low));
+    let side = v.studio.browser_side();
+    let about = target.map(|h| match t.browses() && side > 0. {
+        true => crate::bridge::Hit {
+            x: w - side,
+            y: TOP,
+            w: side,
+            h: low - TOP,
+            ..h
+        },
+        false => h,
+    });
+    let spot = about.and_then(|t| beside(&t, cw, ch, w, low));
     // In the middle for what has no place, or fills all of it.
     let middle = ((w - cw) / 2., (low - ch) / 2.);
     let corner = (w - cw - 24., TOP + 60.);
