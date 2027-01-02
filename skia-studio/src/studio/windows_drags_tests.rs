@@ -118,26 +118,32 @@ fn look(a: &mut Studio) -> Vec<u8> {
     let map = image.pixmap();
     map.bytes().unwrap().to_vec()
 }
-/// Whether the window changes with the pointer while this place is held.
-fn pulled(a: &mut Studio, x: f32, y: f32) -> bool {
+/// Whether the window changes with the pointer while this place is held, and
+/// whether it changes once more as the pointer goes back. What is done in the
+/// background, such as an export that says that it has ended, changes it once.
+fn pulled(a: &mut Studio, x: f32, y: f32) -> (bool, bool) {
     if a.press(x, y).is_err() {
         let _ = a.release();
-        return false;
+        return (false, false);
     }
     look(a);
     let before = look(a);
     // Else it moves by itself.
     let still = look(a) == before;
-    let mut moved = false;
-    for d in [8., 16., 24.] {
-        if still {
+    let (mut moved, mut back) = (false, false);
+    if still {
+        let mut last = vec![];
+        for d in [8., 16., 24.] {
             a.motion(x + d, y + d * 0.75);
-            moved |= look(a) != before;
+            last = look(a);
+            moved |= last != before;
         }
+        a.motion(x, y);
+        back = look(a) != last;
     }
     let _ = a.release();
     look(a);
-    moved
+    (moved, back)
 }
 impl Pulls {
     fn go(&mut self, a: &mut Studio, what: &str) -> Result<()> {
@@ -173,9 +179,12 @@ impl Pulls {
             };
             last = kind.clone();
             // Something may be done in the background just then, so what has
-            // moved is tried once more, if it still lies there.
+            // moved is tried once more. If it does not lie there any longer, it
+            // has to have gone back with the pointer.
             let on = |a: &Studio| a.hit(x, y).is_some_and(|o| o.action == h.action);
-            if pulled(a, x, y) && (!on(a) || pulled(a, x, y)) {
+            let (moved, back) = pulled(a, x, y);
+            let again = moved && if on(a) { pulled(a, x, y).0 } else { back };
+            if again {
                 self.drags.insert(kind, what.into());
             }
         }

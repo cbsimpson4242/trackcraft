@@ -1,0 +1,384 @@
+# Patches that work on the sound of their track.
+== Effect
+Echo that learns to sing | strange echoes shifted moving | Every repeat is a fifth higher than the one before
+  say The echo goes round through a pitch shifter. What comes back is fed in again, so it climbs: once, twice, three times a fifth. The low-pass keeps the climb from getting sharp.
+  voices 1
+  back: Return
+  sum: Mixer2 Level 2 0.5
+  echo: LongDelay Clock Tempo, Length 0.5, Feedback 0, Mix 1
+  up: PitchShift Semitones 7
+  dull: OnePole Cutoff 5000
+  send: Send
+  wet: Macro "Mix" Value 0.45
+  mix: Blend Blend 0
+  in > sum.In 1; back > sum.In 2; sum > echo > up > dull.Low > send; in > mix.A; dull.Low > mix.B; wet > mix.Blend; mix > out
+Echo that gives way | clean echoes tail | The repeats wait until you have finished
+  say A follower listens to what is played and turns the echo down while it is loud. As soon as you pause, the echo is there. It is the same sound that moves and is moved.
+  voices 1
+  echo: LongDelay Clock Tempo, Length 0.75, Style Ping-pong, Feedback 0.45, Mix 1
+  ear: Follower Attack 4, Release 250, Gain 12
+  inv: MapRange From low 0, From high 1, To low 1, To high 0.1, Limit On
+  duck: Vca
+  wet: Macro "Echo" Value 0.6
+  lvl: Vca
+  in > ear > inv > duck.Level; in > echo > duck > lvl > out; wet > lvl.Level; in > out
+Three rooms in a row | roomy tail fuller darker | Each band has a room of its own size
+  say The low end stays dry and close, the middle stands in a small room and the top in a large one. That is why it sounds deep without becoming muddy.
+  voices 1
+  b: ThreeBands Lower 220, Upper 2200
+  small: Reverb Size 0.35, Mix 0.4
+  large: Reverb Size 0.9, Damping 0.2, Mix 0.55
+  low: Gain Gain 1
+  top: Macro "Top" Value 0.5
+  tv: Vca
+  in > b.Low > low > out; b.Middle > small > out; b.High > large > tv > out; top > tv.Level 2
+Gate that plays along | hard moving | The sound opens its own gate, and the song closes it
+  say Steps in the time of the song cut the sound. A follower decides how deeply: what is loud is cut hard, and quiet tails are left alone.
+  voices 1
+  time: SharedPhase Counts Bars
+  cut: GateSteps "Pattern" Width 0.55 ! 1 1 0 1 1 0 1 0 1 1 0 1 0 1 1 0
+  edge: Slope Rise 1, Fall 20
+  ear: Follower Attack 1, Release 300, Gain 20
+  one: Constant Value 1
+  lim: Clamp
+  at: Lerp
+  amp: Vca
+  deep: Macro "Depth" Value 1
+  by: Multiply
+  time.Phase > cut > edge > at.B; one > at.A; in > ear > lim > by.A; deep > by.B; by > at.At; at > amp.Level; in > amp > out
+Ring that follows the tune | metallic shifted driven | A multiplier that is tuned to what you play
+  say The pitch finder listens to the sound and tunes the second wave of a ring modulator to it. The bell stays in tune with the melody, which a fixed one never does.
+  voices 1
+  ear: PitchFind Lowest 60, Highest 1200
+  times: Ratio Times 3, Over 2
+  osc: Sine Level 1, Keys Fixed
+  ring: Ring
+  lag: Lag Time 15
+  wet: Macro "Mix" Value 0.5
+  mix: Blend Blend 0
+  in > ear; ear.Pitch > lag > times > osc.Pitch; in > ring.A; osc > ring.B; in > mix.A; ring > mix.B; wet > mix.Blend; mix > out
+Left hears right | wide moving wider | Each side is played a moment later by the other
+  say The two sides are taken apart. Each one gets a short, moving delay and is added to the opposite side. In the middle nothing is lost, and at the edges something has appeared.
+  voices 1
+  s: Split
+  a: ShortDelay Time 13, Depth 1.5
+  b: ShortDelay Time 19, Depth 1.5
+  la: Lfo Rate 0.21
+  lb: Lfo Rate 0.34
+  neg: Gain Gain -2
+  j: Join
+  la > a.Time; lb > b.Time; in > s; s.Left > a; s.Right > b; s.Left > j.Left; s.Right > j.Right; b > j.Left 0.7; a > j.Right -0.7; j > out 0.85
+Filter with a memory | funny moving forward brighter | Takes a new place with every stroke and stays there
+  say A comparator sees when a stroke begins and lets Sample hold take a value from a slow wave. The filter rests there until the next stroke, so a loop never sounds the same twice.
+  voices 1
+  ear: Follower Attack 0.5, Release 60, Gain 18
+  hit2: Schmitt High 0.35, Low 0.15
+  w: Lfo Rate 0.37
+  hold: Hold
+  lag: Lag Time 8
+  f: Svf Cutoff 900, Resonance 0.6
+  wide: Macro "Range" Value 0.8
+  by: Multiply
+  in > ear > hit2 > hold.Trigger; w > hold.In; hold > lag > by.A; wide > by.B; by > f.Cutoff 4.5; in > f.Band > out 1.4; in > out 0.12
+Tape that is running out | warm driven moving darker | It slows, it dims, and the edges break
+  say A delay with no echo is moved by two waves, one slow and one quick, which is wow and flutter. Behind it a soft clipper and a filter that dims when it is loud.
+  voices 1
+  line: ShortDelay Time 12, Depth 3
+  slow: Lfo Rate 0.55
+  quick: Lfo Rate 7.3
+  sat: Shape Curve Tube, Drive 11, Output -6
+  ear: Follower Attack 10, Release 200, Gain 6
+  f: Slopes Cutoff 6500, Slope 12 dB
+  age: Macro "Age" Value 0.5
+  a1: Multiply
+  a2: Multiply
+  slow > a1.A; age > a1.B; quick > a2.A; age > a2.B; a1 > line.Time 0.9; a2 > line.Time 0.06; in > line > sat > f > out; in > ear > f.Cutoff -1.2
+Cut above, kept below | rough driven brighter | The heat is made from the low end and heard above it
+  say Two bands. The lower one is folded and the result is filtered so that only new partials are left, which are added above the clean low end. Small speakers then hear a bass that they cannot play.
+  level -3
+  voices 1
+  b: TwoBands Split 260
+  push: Gain Gain 14
+  fold: Fold Folds 8
+  hp: Svf Cutoff 250
+  heat: Macro "Heat" Value 0.3
+  hv: Vca
+  in > b.Low > push > fold > hp.High > hv > out; heat > hv.Level 1; b.Low > out; b.High > out
+Comb that breathes | cold moving hollow | The holes in the spectrum open and close with the loudness
+  say A short delay is added to the sound, which cuts regular holes in it. The follower moves the delay, so a loud note has other holes than its own end.
+  voices 1
+  line: ShortDelay Time 2.5, Depth 2, Feedback 0.5
+  ear: Follower Attack 5, Release 400, Gain 12
+  drift: Lfo Rate 0.13
+  deep: Macro "Depth" Value 0.7
+  dv: Vca
+  in > line > dv > out; deep > dv.Level; ear > line.Time 0.9; drift > line.Time 0.5; in > out 0.8
+Stutter on demand | hard moving | The last sixteenth again, whenever the dice say so
+  say A delay of one sixteenth can play in place of the sound. At each beat Chance decides, and the crossfade goes over to the repeats, which hold what was there.
+  voices 1
+  clk: Clock Length 0.5
+  maybe: Chance Chance 0.5
+  hold2: GateLength Length 240
+  rep: Delay Clock Tempo, Length 0.125, Feedback 0.85, Damping 0, Mix 1
+  edge: Slope Rise 3, Fall 3
+  often: Macro "How often" Value 0.3
+  mix: Blend Blend 0
+  clk.Gate > maybe.Gate > hold2 > edge > mix.Blend; often > maybe.Chance 0.5; in > rep > mix.B; in > mix.A; mix > out
+Room behind the door | tail darker | The reverb opens as the sound gets quieter
+  say The hall lies behind a filter, and the filter is moved by the loudness the wrong way round. Loud passages have a dull room, and the last note opens the door.
+  voices 1
+  hall: Reverb Size 0.85, Damping 0.2, Mix 1
+  f: Svf Cutoff 2500
+  ear: Follower Attack 20, Release 700, Gain 10
+  wet: Macro "Room" Value 0.5
+  rv: Vca
+  dry: Slopes Cutoff 3500, Slope 6 dB
+  in > hall > f.Low > rv > out; in > ear > f.Cutoff -3; wet > rv.Level; in > dry > out 0.9
+Second voice from below | deep fuller shifted darker | A flip-flop under the tune, an octave down
+  say The sound is squared by a comparator, and a flip-flop turns over at every second edge: that is half the frequency. Its loudness is that of the sound, so it comes and goes with it.
+  voices 1
+  lp: Slopes Cutoff 250, Slope 24 dB
+  sq: Schmitt High 0.01, Low -0.01
+  ff: FlipFlop
+  both: Polarity To Both ways
+  ear: Follower Attack 4, Release 90, Gain 3
+  f: Slopes Cutoff 180, Slope 24 dB
+  sv: Vca
+  sub: Macro "Octave" Value 0.5
+  lv: Vca
+  in > lp > sq > ff.Trigger; ff.Gate > both > f > sv > lv > out; in > ear > sv.Level; sub > lv.Level; in > out 0.85
+Eight mirrors | wide moving tail | A chorus of short delays, each in another place
+  say The sound runs through a row of taps. Each is a little later than the one before and stands a little further to the side, and one slow wave moves all of them in turns.
+  voices 1
+  w1: Lfo Rate 0.3
+  w2: Lfo Rate 0.3, Phase 0.33
+  w3: Lfo Rate 0.3, Phase 0.66
+  a: ShortDelay Time 21, Depth 3, Feedback 0.3
+  b: ShortDelay Time 33, Depth 3, Feedback 0.3
+  c: ShortDelay Time 47, Depth 3, Feedback 0.3
+  pa: Pan Pan -0.9
+  pb: Pan Pan 0.9
+  pc: Pan Pan -0.3
+  wet: Macro "Mix" Value 0.5
+  sum: Merge
+  wv: Vca
+  w1 > a.Time; w2 > b.Time; w3 > c.Time; in > a > pa > wv; in > b > pb > wv; in > c > pc > wv; wet > wv.Level 1.2; wv > out; in > out 0.75
+Vowels for a drum | funny moving hollow brighter | Each stroke says another vowel
+  say Strokes step a counter, and the counter chooses the vowel. Four strokes make a word, and the word begins again.
+  voices 1
+  ear: Follower Attack 0.5, Release 50, Gain 18
+  hit2: Schmitt High 0.3, Low 0.12
+  cnt: Counter Length 5
+  m: Vowel Sharpness 0.95
+  lag: Lag Time 12
+  mix: Macro "Mouth" Value 0.8
+  mv: Vca
+  lift: Gain Gain 15
+  in > ear > hit2 > cnt.Clock; cnt.Count > lag > m.Vowel; in > m > lift > mv > out; mix > mv.Level; in > out 0.05
+Frequency ladder | strange shifted echoes moving | Moves everything up by so many hertz, again and again
+  say A frequency shifter adds the same number of hertz to every partial, which breaks harmonies apart. Inside of a loop it does so once more with each round, and the echoes slide off into glass.
+  voices 1
+  into: LineIn
+  from: LineOut Time 180
+  sh: FreqShift Shift 0.6, Range 100 Hz
+  dull: Slopes Cutoff 5000, Slope 6 dB
+  wet: Macro "Mix" Value 0.5
+  wv: Vca
+  in > into; from > sh.Up > dull > into 0.6; dull > wv > out; wet > wv.Level 1.4; in > out 0.85
+Loud side, quiet side | rough driven | What is loud stays, what is quiet is bent
+  say Loud quiet shapes only what lies below a level. Strokes go through untouched while their ends are lifted and roughened, which is the reverse of what a distortion does.
+  voices 1
+  kn: Knees Quiet to -20, Quiet 0.8, Loud 0.3, Drive 3
+  f: Slopes Cutoff 6500
+  dirt: Macro "Dirt" Value 0.5
+  blend: Blend Blend 0
+  sat: Shape Drive 14, Output -9
+  in > blend.A; in > kn > sat > f > blend.B; dirt > blend.Blend; blend > out
+Turns with the bar | wide moving wider | The stereo picture goes round once in two beats
+  say The sides are turned against the middle by a wave in the time of the song. Mono sound stays mono, and what is wide begins to walk.
+  voices 1
+  ms: MidSide
+  w: Lfo Clock Tempo, Length 2, Shape Triangle
+  pan: Pan
+  sv: Vca
+  lift: Gain Gain 3
+  fm: FromMidSide
+  deep: Macro "Turn" Value 1
+  by: Multiply
+  w > by.A; deep > by.B; by > pan.Pan 0.9; in > pan > ms; ms.Mid > fm.Mid; ms.Side > lift > fm.Side; fm > out 0.9
+Duck for the kick | clean moving darker | The low end makes room for itself
+  say A follower behind a low-pass hears only the drum. It turns down what lies above, so the chord steps back for every beat without another track being asked.
+  voices 1
+  b: TwoBands Split 140
+  ear: Follower Attack 2, Release 180, Gain 21
+  deep: Macro "Depth" Value 1
+  by: Multiply
+  lim: Clamp
+  amp: Vca Level 1
+  in > b.Low > ear > lim > by.A; deep > by.B; by > amp.Level -0.95; b.High > amp > out; b.Low > out
+Sixty-four to the second | rough driven moving darker | Time is cut into slices, and each slice is held
+  say Sample hold with a free clock keeps one value until the next pulse. At audible speed this is a crusher whose rate is an oscillator, and here a slow wave plays it.
+  voices 1
+  clk: Clock Clock Free, Rate 900
+  h: Hold
+  w: Lfo Rate 0.25
+  rate: Macro "Rate" Value 0.6
+  f: Slopes Cutoff 7000
+  mix: Blend Blend 0
+  wet: Macro "Mix" Value 0.5
+  w > clk.Rate 0.8; rate > clk.Rate 1.5; in > h.In; clk.Gate > h.Trigger; h > f > mix.B; in > mix.A; wet > mix.Blend; mix > out
+Resonance for a chord | glassy tail brighter | Four strings that answer whatever you play near them
+  say Four combs are tuned to a minor chord with an added ninth and hang there untouched. Any sound that goes past sets them off, and most of all the notes that they know.
+  voices 1
+  a: Comb Keys Fixed, Tune -12, Feedback 0.985, Damping 0.3
+  b: Comb Keys Fixed, Tune -5, Feedback 0.985, Damping 0.3
+  c: Comb Keys Fixed, Tune 3, Feedback 0.98, Damping 0.3
+  d: Comb Keys Fixed, Tune 14, Feedback 0.975, Damping 0.3
+  hp: Slopes Mode High-pass, Cutoff 250
+  key: Macro "Key" Value 0
+  wet: Macro "Strings" Value 0.4
+  base: FixedPitch
+  sum: Mixer Level 1 0.25, Level 2 0.25, Level 3 0.25, Level 4 0.2
+  wv: Vca
+  dc: DcBlock
+  in > hp > a > sum.In 1; hp > b > sum.In 2; hp > c > sum.In 3; hp > d > sum.In 4; sum > dc > wv > out; wet > wv.Level 1.2; key > a.Pitch; key > b.Pitch; key > c.Pitch; key > d.Pitch; in > out 0.8
+Backwards by halves | strange moving darker | Each half beat is played from its end to its start
+  say The recorder goes round all the time. What is read from it runs against its direction, half a beat at a time, and a window hides the seams.
+  voices 1
+  on: Constant Value 1
+  rec: Recorder Mode Round, Length 1000
+  bt: BeatPhase Length 2
+  rev: Reverse
+  take: TakeOut Level 1
+  quarter: PhaseScale Scale 4
+  win: PhaseWindow Shape Flat top, Level 1, Edge 0.1
+  wv: Vca
+  wet: Macro "Mix" Value 0.6
+  mix: Blend Blend 0
+  in > rec; on > rec.Record; bt.Phase > rev > take.Place; bt.Phase > quarter > win > wv.Level; take > wv > mix.B; in > mix.A; wet > mix.Blend; mix > out
+Bias that sags | warm driven darker | The amplifier gets tired when you lean on it
+  say The follower shifts the middle of the clipper to one side as the sound gets louder. Even partials appear, and the loudest notes sink in for a moment, as with a weak supply.
+  voices 1
+  ear: Follower Attack 8, Release 140, Gain 8
+  sat: Shape Curve Tube, Drive 16, Output -8
+  dc: DcBlock
+  f: Slopes Cutoff 5500
+  lean: Macro "Lean" Value 0.5
+  by: Multiply
+  amp: Amp
+  in > ear > by.A; lean > by.B; by > sat.Bias 0.9; in > sat > dc > f > out
+Shimmer with no end | tail shifted moving | A hall in which the sound rises like heat
+  say Diffusers in a ring make the room. Inside of the ring a pitch shifter lifts a part of it by an octave each time, and a filter takes away what gets too high.
+  voices 1
+  back: Return
+  sum: Mixer2 Level 1 0.5, Level 2 0.62
+  a: Diffuser Time 37, Gain 0.65
+  b: Diffuser Time 61, Gain 0.6
+  c: Diffuser Time 89, Gain 0.55
+  line: LongDelay Time 130, Feedback 0, Mix 1, Damping 0.2
+  up: PitchShift Semitones 12, Mix 0.5
+  f: OnePole Cutoff 6000
+  send: Send
+  wet: Macro "Shimmer" Value 0.5
+  wv: Vca
+  in > sum.In 1; back > sum.In 2; sum > a > b > c > line > up > f.Low > send; up > wv > out; wet > wv.Level 1.3; in > out 0.85
+Slow down the walls | roomy echoes moving | The echo time walks up in steps, and the repeats bend after it
+  say A row of steps moves the time of the delay. It glides between them, and as it does, everything that is still in the line changes its pitch.
+  voices 1
+  time: SharedPhase Counts Bars, Rate 0.5
+  st: Steps "Times" Length 4, Step 1, Smooth 0.2 ! 0 0.58 -0.42 1
+  line: LongDelay Time 260, Feedback 0.5, Damping 0.3, Mix 1
+  lag: Lag Time 60
+  wet: Macro "Echo" Value 0.4
+  wv: Vca
+  time.Phase > st; st > lag > line.Time 1; in > line > wv > out; wet > wv.Level; in > out
+Soft on the left | wide wider moving darker | Two filters that swing against each other
+  say One wave opens the left side and closes the right one. Nothing is made louder or later, only darker, so a mono sum loses nothing of it.
+  voices 1
+  s: Split
+  a: Svf Cutoff 1600
+  b: Svf Cutoff 1600
+  w: Lfo Rate 0.4
+  deep: Macro "Swing" Value 0.7
+  by: Multiply
+  j: Join
+  w > by.A; deep > by.B; by > a.Cutoff 3; by > b.Cutoff -3; in > s; s.Left > a.Low > j.Left; s.Right > b.Low > j.Right; j > out
+Noise comes with you | dirty driven | Dust that lies on the record only while it plays
+  say The loudness of the sound opens an amplifier for noise, and small clicks are thrown in by chance. Where the music stops, so does the dust.
+  voices 1
+  n: Colour Colour Pink, Level 0.6
+  ear: Follower Attack 30, Release 500, Gain 6
+  nv: Vca
+  clk: Clock Clock Free, Rate 30
+  maybe: Chance Chance 0.15
+  tick: Burst Kind Click, Length 0.6, Level 0.5
+  f: Svf Cutoff 2500
+  dust: Macro "Dust" Value 0.4
+  dv: Vca
+  sat: Shape Drive 8, Output -5
+  n > nv; in > ear > nv.Level 0.5; clk.Gate > maybe.Gate > tick.Trigger; tick > nv; nv > f.High > dv > out; dust > dv.Level; in > sat > out
+Gate with a tail | hard roomy tail | The room is let in by the stroke and thrown out by a timer
+  say The hall is always there, but nobody hears it. Each stroke opens it for a quarter of a second, and then it is shut, as in a studio with a heavy curtain.
+  voices 1
+  hall: Reverb Size 0.8, Damping 0.3, Mix 1
+  ear: Follower Attack 0.3, Release 40, Gain 18
+  hit2: Schmitt High 0.35, Low 0.15
+  len: GateLength Length 260
+  edge: Slope Rise 1, Fall 25
+  long: Macro "Room" Value 0.6
+  by: Multiply
+  rv: Vca
+  in > hall > rv > out; in > ear > hit2 > len > edge > by.A; long > by.B 1.8; by > rv.Level; in > out 0.9
+Four phasers, one hand | soft moving hollow brighter | One knob walks through four stages that hang on each other
+  say Four all-passes stand in a row at different places and move together. Feedback from the last to the first makes the holes deep. The hand is yours or that of a slow wave.
+  voices 1
+  a: AllPass Centre 300, Stages 2, Mix 1
+  b: AllPass Centre 700, Stages 2, Mix 1
+  c: AllPass Centre 1600, Stages 2, Mix 1
+  d: AllPass Centre 3600, Stages 2, Mix 1
+  back: Return
+  sum: Mixer2 Level 2 0.45
+  send: Send
+  w: Lfo Rate 0.16
+  hand: Macro "Hand" Value 0, Range Both ways
+  m: Merge
+  in > sum.In 1; back > sum.In 2; sum > a > b > c > d > send; w > m.In 1; hand > m.In 2; m > a.Centre 1; m > b.Centre 1.2; m > c.Centre 1.1; m > d.Centre 0.8; d > out 0.7; in > out 0.7
+Loud enough to be seen | hard even driven | A compressor made from a follower and a little arithmetic
+  say The follower gives the level, To dB turns it into decibels, and what lies above the threshold is divided by three. The result goes back from decibels into the gain. Every compressor is this, and here you can look inside.
+  voices 1
+  ear: Follower Attack 5, Release 140
+  db: ToDb
+  over: Subtract B 0
+  pos: Maximum B 0
+  less: Multiply B -0.66
+  back: FromDb
+  amp: Vca
+  make: Gain Gain 9
+  sat: Shape Curve Soft, Drive 3, Output -2
+  thr: Constant "Threshold" Value -30
+  in > ear > db > over.A; thr > over.B; over > pos.A; pos > less.A; less > back > amp.Level; in > amp > make > sat > out
+Scattered to the corners | wide random wider | Strokes land somewhere else each time
+  say Each stroke throws dice for its place between left and right. What lies below a hundred and twenty hertz is taken out first and stays in the middle, where it belongs.
+  voices 1
+  b: TwoBands Split 120
+  ear: Follower Attack 0.5, Release 50, Gain 28
+  hit2: Schmitt High 0.3, Low 0.12
+  d: Dice Low -1, High 1
+  lag: Lag Time 6
+  pan: Pan
+  wide: Macro "Throw" Value 1
+  by: Multiply
+  in > b.Low > out; in > ear > hit2 > d.Trigger; d > lag > by.A; wide > by.B; by > pan.Pan 2; b.High > pan > out
+Drone under everything | tail fuller darker | The last thing you played goes on humming below it
+  say The pitch finder holds the lowest note that it is sure of, and a soft sine plays it two octaves down. It is as loud as the sound was lately, and sinks slowly when that stops.
+  voices 1
+  ear: PitchFind Lowest 50, Highest 600
+  keep: TrackHold
+  lag: Lag Time 120
+  osc: Triangle Level 1, Keys Fixed, Tune -24
+  lev: Follower Attack 60, Release 900, Gain 6
+  f: Slopes Cutoff 300
+  v: Vca
+  hum: Macro "Hum" Value 0.9
+  hv: Vca
+  in > ear; ear.Pitch > keep.In; ear.Found > keep.Gate; keep > lag > osc.Pitch; osc > f > v > hv > out; in > lev > v.Level; hum > hv.Level; in > out 0.85
