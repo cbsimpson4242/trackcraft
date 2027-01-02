@@ -13,6 +13,8 @@ use super::super::{
 use crate::session::Rate;
 use std::{cell::RefCell, collections::HashMap, f64::consts::TAU, rc::Rc};
 
+mod supplied;
+
 /// Those that are compared with the rate of files.
 const RATES: [usize; 3] = [0, 3, 5];
 /// The middles of bands a third of an octave wide, up to where every rate has
