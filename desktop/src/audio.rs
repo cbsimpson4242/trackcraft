@@ -81,6 +81,8 @@ mod edited_tests;
 #[cfg(test)]
 mod turned_tests;
 #[cfg(test)]
+mod unmoved_tests;
+#[cfg(test)]
 mod shaped_tests;
 #[cfg(test)]
 pub(crate) mod older_tests;
@@ -595,6 +597,8 @@ pub struct Graph {
     master: f32,
     /// That on its way from one value to the next.
     lift: Glide<1>,
+    /// Something is faded in this step.
+    veiled: bool,
     /// Those that listen to other tracks have their last block already.
     heard: bool,
     /// Blocks run ahead to make up for latency on buses.
@@ -818,13 +822,37 @@ impl Graph {
     }
     /// Take the next block of what is about to change, or just has, from one
     /// gain to another.
-    fn veil(&mut self, turning: &rest::Turning, [from, to]: [f32; 2]) {
+    fn veil(&mut self, turning: &rest::Turning, gains: [f32; 2]) {
+        self.veil_for(turning, gains, BLOCK);
+    }
+    /// The same for a step of so many frames. What goes into the devices is
+    /// faded as well, or a new echo would begin with a step.
+    fn veil_for(&mut self, turning: &rest::Turning, gains: [f32; 2], frames: usize) {
         for &i in &turning.tracks {
-            self.mixer.veil(i, from, to);
+            self.mixer.veil(i, gains[0], gains[1]);
+            if let Some(source) = self.sources.get_mut(i) {
+                source.all(&mut |s| {
+                    s.rack.brim(Some((gains, frames)));
+                    s.inserts.iter_mut().for_each(|x| x.brim(Some(gains)));
+                });
+            }
         }
         if let Some(router) = &mut self.router {
             let buses = turning.buses.iter();
-            buses.for_each(|id| router.veil(*id, from, to));
+            buses.for_each(|id| router.veil(*id, gains, frames));
+        }
+        self.veiled |= !turning.is_empty();
+    }
+    /// The step is over, also for whoever had nothing to play in it.
+    fn unveil(&mut self) {
+        if std::mem::take(&mut self.veiled) {
+            for source in &mut self.sources {
+                source.all(&mut |s| {
+                    s.rack.brim(None);
+                    s.inserts.iter_mut().for_each(|x| x.brim(None));
+                });
+            }
+            self.router.iter_mut().for_each(|r| r.unveil());
         }
     }
     fn track_peak(&self, track: usize) -> f32 {
@@ -1059,6 +1087,7 @@ impl Graph {
             sources,
             master: s.master,
             lift: Glide::new(trackcraft_native::mixer::moment(s.rate.hz())),
+            veiled: false,
             heard: false,
             ahead,
             tail,
@@ -1714,7 +1743,8 @@ pub struct Playback {
     worker: Option<JoinHandle<Result<()>>>,
     changes: mpsc::Sender<Update>,
     start: u64,
-    end: u64,
+    /// Outside of a loop a song may get longer or shorter while it plays.
+    end: std::cell::Cell<u64>,
     /// The frame of the engine where it begins, and those of the count-in
     /// before it.
     first: u64,
@@ -2126,6 +2156,7 @@ impl Playback {
                                 replacement.crew_from(&mut graph);
                                 replacement.show(&shown);
                                 replacement.follow_strips(&graph);
+                                replacement.follow_inserts(&mut graph);
                                 if startup.is_none() {
                                     replacement.veil(&turning, [0., 1.]);
                                 }
@@ -2218,7 +2249,7 @@ impl Playback {
             worker: Some(worker),
             changes,
             start: from,
-            end: project.end(),
+            end: project.end().into(),
             first,
             intro: whole,
             cycle,
@@ -2279,8 +2310,8 @@ impl Playback {
     pub fn replace_live(&self, s: &Session, cycle: bool, played: &[usize]) -> Result<bool> {
         if self.done()
             || self.cycle != cycle
-            || self.range != s.cycle_range()
-            || self.end != s.end()
+            || cycle && self.range != s.cycle_range()
+            || !cycle && self.cut_short(s)
             || self.own != s.chosen
             || self.bpm != s.bpm
             || self.sections != s.sections()
@@ -2329,6 +2360,7 @@ impl Playback {
             Some(rest) => self.parted(cast, [rest, next], played),
             None => Update::Replace(Box::new(next), Box::new(cast), None),
         };
+        self.end.set(s.end());
         Ok(self.changes.send(update).is_ok())
     }
     /// Send the points of one curve without preparing a new graph. The curve

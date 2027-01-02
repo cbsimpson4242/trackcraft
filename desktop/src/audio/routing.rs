@@ -1570,7 +1570,7 @@ impl Router {
             }
             any |= old.waits.finish(&mut new.waits, more);
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
-                any |= a.0 != b.0 && b.1.finish_pads(&mut a.1);
+                any |= a.0 != b.0 && b.1.part(&a.1) | b.1.finish_pads(&mut a.1);
             }
         }
         any
@@ -1615,9 +1615,11 @@ impl Router {
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
                 if a.0 != b.0 {
                     a.1.follow_pads(&mut b.1);
-                    a.1.keep_rounds(&mut b.1);
+                    a.1.keep_devices(&mut b.1, true);
+                } else if !a.1.resume(&mut b.1) {
+                    // A curve came or went.
+                    a.1.keep_devices(&mut b.1, true);
                 } else {
-                    a.1.resume(&mut b.1);
                     // The rack that goes on still speaks to the old followers.
                     for (id, ear) in new.modulation.iter().flat_map(|m| m.modules()) {
                         a.1.overhear(*id, ear);
@@ -2063,10 +2065,24 @@ impl Router {
             self.nodes[i].cued = on;
         }
     }
-    /// Take the next block of a bus from one gain to another.
-    pub fn veil(&mut self, id: u16, from: f32, to: f32) {
+    /// Take the next block of a bus from one gain to another, and what its
+    /// devices hear in so many frames.
+    pub fn veil(&mut self, id: u16, gains: [f32; 2], frames: usize) {
         if let Some(i) = self.bus(id) {
-            self.nodes[i].veil = Some([from, to]);
+            let n = &mut self.nodes[i];
+            n.veil = Some(gains);
+            if let Some((_, rack)) = &mut n.rack {
+                rack.brim(Some((gains, frames)));
+            }
+        }
+    }
+    /// The block is over, whoever had nothing to do in it.
+    pub fn unveil(&mut self) {
+        for n in &mut self.nodes {
+            n.veil = None;
+            if let Some((_, rack)) = &mut n.rack {
+                rack.brim(None);
+            }
         }
     }
     pub fn level(&self, i: usize) -> [f32; 2] {

@@ -514,6 +514,15 @@ impl Notes {
             passes.for_each(|p| p.control(channel, cc, value));
         }
     }
+    /// Whether what is held here is held there as well: notes that are played
+    /// live settle that by themselves.
+    pub fn alike(&self, old: &Self) -> bool {
+        match (&self.live, &old.live) {
+            (Some(new), Some(old)) => new.hosted == old.hosted,
+            (None, None) => self.notes == old.notes && self.whole == old.whole,
+            _ => false,
+        }
+    }
     /// Follow a track whose notes have changed. What sounds now goes on.
     pub fn follow(&mut self, next: Self) {
         match (&mut self.live, next.live) {

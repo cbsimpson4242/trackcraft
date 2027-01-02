@@ -156,6 +156,13 @@ impl Strip {
             }
         }
         let input = &mut strip.input[..frames * strip.channels];
+        if let Some([from, to]) = strip.veil.filter(|_| !strip.effects.is_empty()) {
+            // An echo would say a step again later.
+            for (i, f) in input.chunks_exact_mut(strip.channels).enumerate() {
+                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                f.iter_mut().for_each(|x| *x *= gain);
+            }
+        }
         for effect in &mut strip.effects {
             effect.process(input, strip.channels);
         }

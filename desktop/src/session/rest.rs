@@ -505,15 +505,98 @@ impl Session {
     }
 }
 
-/// What is deactivated on every track and bus, in short, and where each of them
-/// goes. Where that differs between two states of a project, the engine fades
-/// from one to the other.
+/// What is deactivated on every track and bus, in short, where each of them goes
+/// and which devices play there. Where that differs between two states of a
+/// project, the engine fades from one to the other.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
     pub tracks: Vec<u64>,
     pub buses: Vec<(u16, u64)>,
     /// Of the tracks, then of the buses.
     ways: Vec<Goes>,
+    inserts: Vec<Vec<(usize, Fx, u64)>>,
+    /// The devices of the tracks, then of the buses.
+    racks: Vec<Racks>,
+}
+/// A device that plays: where it is, what it is built from and whether it is
+/// late.
+#[derive(Clone, Debug, PartialEq)]
+struct Seat {
+    id: u16,
+    /// The container that it is in, and its chain.
+    within: Option<(u16, usize)>,
+    built: u64,
+    late: bool,
+}
+/// All of a sound in their order.
+fn seats(p: &sound::Patch, rate: Rate) -> Vec<Seat> {
+    fn all(list: &[sound::Module], within: Option<(u16, usize)>, rate: Rate, out: &mut Vec<Seat>) {
+        for m in list.iter().filter(|m| m.on && !m.off) {
+            let mut hash = DefaultHasher::new();
+            (m.kind as usize, m.routing as usize, m.chains.len()).hash(&mut hash);
+            let built = m.params.iter().enumerate().filter(|(i, _)| m.settled(*i));
+            built.for_each(|(i, v)| (i, v.to_bits()).hash(&mut hash));
+            let late = m.latency_at(rate) > 0;
+            out.push(Seat { id: m.id, within, built: hash.finish(), late });
+            for (i, c) in m.chains.iter().enumerate() {
+                all(c, Some((m.id, i)), rate, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    if p.enabled {
+        all(&p.modules, None, rate, &mut out);
+    }
+    out
+}
+/// Whether one sound becomes the other by devices that come and go alone. Each of
+/// them does so softly in its place, and nothing around it notices. Where anything
+/// is late, the whole sound moves.
+fn mild(new: &[Seat], old: &[Seat]) -> bool {
+    if new == old {
+        return true;
+    }
+    let known = |list: &[Seat], s: &Seat| list.iter().any(|x| x.id == s.id);
+    let both = new.iter().filter(|s| known(old, s));
+    let late = |list: &[Seat], other: &[Seat]| {
+        list.iter().any(|s| s.late && (s.within.is_none() || !known(other, s)))
+    };
+    both.eq(old.iter().filter(|s| known(new, s))) && !late(new, old) && !late(old, new)
+}
+/// The sounds of a track and of every chain of its container, and what else
+/// there is in those chains.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Racks {
+    sounds: Vec<Vec<Seat>>,
+    beside: u64,
+}
+impl Racks {
+    fn of(l: &Lane, rate: Rate) -> Self {
+        fn all(l: &Lane, rate: Rate, out: &mut Racks, hash: &mut DefaultHasher) {
+            out.sounds.push(seats(&l.sound, rate));
+            for c in l.rig.iter().flat_map(|r| &r.cells) {
+                (c.id, c.on, inserts(&c.lane)).hash(hash);
+                all(&c.lane, rate, out, hash);
+            }
+        }
+        let (mut out, mut hash) = (Self::default(), DefaultHasher::new());
+        all(l, rate, &mut out, &mut hash);
+        out.beside = hash.finish();
+        out
+    }
+    fn mild(&self, old: &Self) -> bool {
+        let same = self.beside == old.beside && self.sounds.len() == old.sounds.len();
+        same && self.sounds.iter().zip(&old.sounds).all(|(a, b)| mild(a, b))
+    }
+}
+/// The inserts of a track that are on, in their order, and how late each echo
+/// comes. They begin with nothing in them.
+fn inserts(l: &Lane) -> Vec<(usize, Fx, u64)> {
+    let quick = (usize::MAX, l.fx, 0);
+    let time = |d: &Device| if d.fx == Fx::Delay { d.amount.to_bits() } else { 0 };
+    let all = l.chain.iter().enumerate().filter(|(_, d)| d.enabled && !d.off);
+    let all = all.map(|(i, d)| (i, d.fx, time(d)));
+    [quick].into_iter().chain(all).filter(|d| d.1 != Fx::Dry).collect()
 }
 /// Where a track or bus goes: its output, and its sends with their taps.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -530,7 +613,7 @@ impl Goes {
 }
 impl Marks {
     pub fn of(s: &Session) -> Self {
-        let devices = |hash: &mut DefaultHasher, p: &sound::Patch| {
+        let resting = |hash: &mut DefaultHasher, p: &sound::Patch| {
             let all = (0..p.len()).filter_map(|i| p.module(i));
             all.filter(|m| m.off).for_each(|m| m.id.hash(hash));
         };
@@ -554,7 +637,7 @@ impl Marks {
                 for (i, _) in l.effects().iter().enumerate().filter(|d| d.1.off) {
                     ("notes", i).hash(hash);
                 }
-                devices(hash, &l.sound);
+                resting(hash, &l.sound);
             });
         };
         let track = |t: &Track| {
@@ -575,10 +658,15 @@ impl Marks {
             }
             hash.finish()
         };
+        let racks = s.tracks.iter().map(|t| Racks::of(&t.lane, s.rate));
+        let beds = s.routing.buses.iter().map(|b| Racks {
+            sounds: vec![seats(&b.effects, s.rate)],
+            beside: 0,
+        });
         let bus = |b: &routing::Bus| {
             let mut hash = DefaultHasher::new();
             b.off.hash(&mut hash);
-            devices(&mut hash, &b.effects);
+            resting(&mut hash, &b.effects);
             (b.id, hash.finish())
         };
         let tracks = s.tracks.iter().map(|t| &t.lane.routing);
@@ -587,6 +675,8 @@ impl Marks {
         let buses = buses.map(|b| Goes::of(b.output, &b.sends));
         Self {
             ways: tracks.chain(buses).collect(),
+            inserts: s.tracks.iter().map(|t| inserts(&t.lane)).collect(),
+            racks: racks.chain(beds).collect(),
             tracks: s.tracks.iter().map(track).collect(),
             buses: s.routing.buses.iter().map(bus).collect(),
         }
@@ -619,15 +709,23 @@ impl Marks {
             (Some(new), Some(old)) => new.lost(old),
             _ => false,
         };
+        let wild = |i: usize, j: usize| match (self.racks.get(i), old.racks.get(j)) {
+            (Some(new), Some(old)) => !new.mild(old),
+            _ => false,
+        };
+        let other = |i: usize| self.inserts.get(i) != old.inserts.get(i) || wild(i, i);
         let pairs = self.tracks.iter().zip(&old.tracks).enumerate();
         let places: HashMap<u16, usize> = old.buses.iter().map(|b| b.0).zip(0..).collect();
         let (here, there) = (self.tracks.len(), old.tracks.len());
         let known = |(i, b): &(usize, &(u16, u64))| {
             let j = places.get(&b.0);
-            j.is_some_and(|&j| old.buses[j].1 != b.1 || lost(here + i, there + j))
+            j.is_some_and(|&j| {
+                let (i, j) = (here + i, there + j);
+                old.buses[j - there].1 != b.1 || lost(i, j) || wild(i, j)
+            })
         };
         Turning {
-            tracks: pairs.filter(|(i, (a, b))| a != b || lost(*i, *i)).map(|x| x.0).collect(),
+            tracks: pairs.filter(|(i, (a, b))| a != b || lost(*i, *i) || other(*i)).map(|x| x.0).collect(),
             buses: self.buses.iter().enumerate().filter(known).map(|b| b.1 .0).collect(),
         }
     }
