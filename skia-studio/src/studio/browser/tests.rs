@@ -47,7 +47,7 @@ pub(in crate::studio) fn begin(a: &mut Studio, dir: &Path) {
 fn library(dir: &Path) -> PathBuf {
     dir.join("data/trackcraft/library")
 }
-fn until(a: &mut Studio, what: &str, ok: impl Fn(&Studio) -> bool) -> Result<()> {
+pub(in crate::studio) fn until(a: &mut Studio, what: &str, ok: impl Fn(&Studio) -> bool) -> Result<()> {
     let begun = Instant::now();
     loop {
         a.tick()?;
@@ -62,16 +62,21 @@ fn until(a: &mut Studio, what: &str, ok: impl Fn(&Studio) -> bool) -> Result<()>
         std::thread::sleep(Duration::from_millis(2));
     }
 }
+/// The list on show knows of everything that was asked for.
+pub(in crate::studio) fn listed(a: &Studio) -> bool {
+    let b = &a.browser;
+    // First whether the library went through all orders. The answers after
+    // that are those of the list that came out of it.
+    let here = b.library.as_ref().is_none_or(|l| l.caught_up() && !l.catalogue().busy);
+    let asked = b.shown.is_none() || b.found.as_ref().is_some_and(|f| f.number == b.asked);
+    let seen = b.shown.is_none() || b.library.as_ref().is_none_or(|l| l.number() == b.listed);
+    here && asked && seen
+}
 /// The last question is answered and everything asked for has been done.
 pub(in crate::studio) fn settle(a: &mut Studio) -> Result<()> {
     until(a, "at rest", |a| {
         let b = &a.browser;
-        // First whether the library went through all orders. The answers after
-        // that are those of the list that came out of it.
-        let here = b.library.as_ref().is_none_or(|l| l.caught_up() && !l.catalogue().busy);
-        let asked = b.shown.is_none() || b.found.as_ref().is_some_and(|f| f.number == b.asked);
-        let seen = b.shown.is_none() || b.library.as_ref().is_none_or(|l| l.number() == b.listed);
-        here && asked && seen && !b.active() && b.settled.is_none()
+        listed(a) && !b.active() && b.settled.is_none()
     })
 }
 /// Find something by typing, as the first result.
