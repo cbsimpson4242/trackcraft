@@ -70,6 +70,8 @@ const DRAGS: &[(&str, &[&str])] = &[
     ("Sampler(Zone())", &["zones.left", "zones.up", "zones.next"]),
     ("Device(Handle())", &["device.up", "device.right", "device.wider"]),
     ("Master", &["mixer.up", "mixer.down"]),
+    ("Device(Open())", &["row.earlier", "row.later", "row.outside", "row.into", "row.to-next", "row.to-previous"]),
+    ("Nest(Card())", &["row.earlier", "row.later", "row.outside", "row.into", "row.to-next", "row.to-previous"]),
     ("Nest(Row())", &["tree.up", "tree.down", "tree.into", "tree.out"]),
     ("Pan()", &["mixer.up", "inspector.raise"]),
     ("Patch(Canvas)", &["patch.scroll-left", "patch.scroll-up", "patch.extend-right"]),

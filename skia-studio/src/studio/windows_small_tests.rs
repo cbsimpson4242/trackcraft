@@ -564,6 +564,11 @@ pub fn every_question(look: Look) -> Result<()> {
                 "TrackCraft ended with unsaved work last time".into(),
                 &["Recover", "Leave in snapshots"],
             ),
+            long(
+                Matter::Device,
+                "Replace a device with a long name with another one?".into(),
+                &["Replace device", "Cancel"],
+            ),
             long(Matter::EmptyTrash, "Delete 1000 templates for good?".into(), &["Delete for good", "Cancel"]),
         ] {
             let mut a = new()?;

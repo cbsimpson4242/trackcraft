@@ -25,6 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "walk_tests/chain.rs"]
+mod chain;
+
 const MOST: Duration = Duration::from_secs(60);
 
 /// The program in this home, with this project or with nothing to open.
@@ -832,6 +835,8 @@ fn by_hand(hand: &mut Run, keys: &[&str]) {
             "Escape" => 1,
             "Tab" => 15,
             "Right" => 106,
+            "Left" => 105,
+            "Delete" => 111,
             "Insert" => 110,
             "space" => 57,
             "F1" => 59,

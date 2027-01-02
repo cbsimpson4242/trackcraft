@@ -1326,7 +1326,7 @@ impl Studio {
         })
     }
     fn nest_card(&self, a: Action, part: nest::Part) -> Option<Card> {
-        use nest::{page::Knob, Part as N};
+        use nest::{page::Knob, tree::Item, Part as N};
         let list = || vec![self.page_room(), room("devices", Role::Tree, "Devices")];
         let row = |i: usize| {
             let r = self.tree().into_iter().nth(i)?;
@@ -1379,6 +1379,52 @@ impl Studio {
                     }
                     Knob::Solo => Card::new(Role::Toggle, "Solo", rooms).on(s.soloed),
                 }
+            }
+            N::Card(i) => {
+                let plan = self.plan();
+                let r = plan.rows.get(i)?;
+                let name = match r.item {
+                    Item::Cell(_) if plan.lead && i == 0 => format!("Out of {}", r.name),
+                    Item::Cell(_) => format!("Devices of {}", r.name),
+                    Item::Chain(..) | Item::Insert(_) => format!("Choose {}", r.name),
+                    _ => format!("Open {}", r.name),
+                };
+                let state = match (r.off || r.rests, r.on) {
+                    (true, _) => "deactivated",
+                    (_, false) => "off",
+                    _ => "",
+                };
+                let chosen = self.card_at(&plan) == Some(i);
+                let name = say::list([name.as_str(), state]);
+                Card::new(Role::Button, name, self.group("Devices")).chosen(chosen)
+            }
+            N::Tool(i, t) => {
+                let r = self.plan().rows.into_iter().nth(i)?;
+                let rooms = self.group("Devices");
+                use nest::cards::Tool as T;
+                match t {
+                    T::Power => {
+                        let name = format!("{} power", r.name);
+                        Card::new(Role::Toggle, name, rooms).on(r.on)
+                    }
+                    T::Fold => {
+                        let mut c = Card::new(Role::Button, format!("Fold {}", r.name), rooms);
+                        c.folded = Some(r.folded.unwrap_or(self.slim(&r)));
+                        c
+                    }
+                    _ => Card::new(Role::Button, format!("{} {}", t.name(), r.name), rooms),
+                }
+            }
+            N::Gap(i) => {
+                let plan = self.plan();
+                let g = plan.gaps.get(i)?;
+                let name = format!("Add {}", self.seat_name(&g.seat));
+                let mut c = Card::new(Role::Button, name, self.group("Devices"));
+                c.about = match &g.why {
+                    Some(why) => why.clone(),
+                    None => g.takes(),
+                };
+                c
             }
             N::List | N::Pad => return None,
         })

@@ -106,6 +106,29 @@ fn mixing(a: &mut Studio) -> Result<()> {
     a.layout.strips.lanes = 132;
     Ok(())
 }
+/// The row of devices with note effects, a container and a card in it.
+fn rowed(a: &mut Studio) -> Result<()> {
+    use crate::{
+        audio::sound::Kind as Sound,
+        session::{notefx::Kind as Note, rig::Way},
+        studio::nest::{edits::{New, Where}, tree::Item},
+    };
+    steps(a, Note::Chord)?;
+    a.now.session.tracks[0].lane.sound = Default::default();
+    a.tidy();
+    for (new, to) in [
+        (New::Module(Sound::Gain), Where::Behind),
+        (New::Module(Sound::Chain), Where::Behind),
+        (New::Module(Sound::Reverb), Where::Inside),
+    ] {
+        a.nest_add(new, to)?;
+    }
+    run(a, "go.devices")?;
+    a.tree_go(Way::default(), Item::Instrument);
+    a.card_enter()?;
+    seen(a);
+    Ok(())
+}
 /// Somebody to list: a track that goes by the key of another one.
 fn listening(a: &mut Studio) -> Result<()> {
     use crate::{audio::automation::Owner, session::listening::Who};
@@ -131,7 +154,44 @@ fn launching(a: &mut Studio, page: usize) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 83] = [
+pub const SHOWN: [(&str, Way); 88] = [
+    ("row of devices", rowed),
+    ("row of devices, layers of an instrument", |a| {
+        use crate::studio::nest::edits::{New, Where};
+        rowed(a)?;
+        a.nest_add(New::Rig(session::rig::Kind::Layers), Where::Around)?;
+        a.card_enter()
+    }),
+    ("row of devices, a card on its way", |a| {
+        use crate::studio::nest;
+        rowed(a)?;
+        let card = Action::Nest(nest::Part::Card(0));
+        let count = a.window_ids().len();
+        let w = (0..count).find(|w| a.window_hits(*w).iter().any(|h| h.action == card));
+        let w = w.context("no row")?;
+        let (x, y) = spot(a, w, card);
+        // Beside itself nothing would change, so it goes as far as it can.
+        let gaps = a.window_hits(w).into_iter().filter_map(|h| match h.action {
+            Action::Nest(nest::Part::Gap(_)) => Some((h.x + h.w / 2., h.y + h.h / 2.)),
+            _ => None,
+        });
+        let to = gaps.max_by(|a, b| a.0.total_cmp(&b.0)).context("no gap")?;
+        let id = a.window_ids()[w];
+        a.window_enter(id);
+        a.window_press(x, y)?;
+        a.window_motion(id, to.0, to.1);
+        ensure!(a.carrying().is_some(), "Nothing is carried: {}", a.status);
+        Ok(())
+    }),
+    ("browser for another device", |a| {
+        rowed(a)?;
+        run(a, "row.replace")?;
+        crate::studio::browser::tests::settle(a)
+    }),
+    ("question about a device", |a| {
+        rowed(a)?;
+        a.swap_for_test()
+    }),
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -664,7 +724,7 @@ fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> 
             a.window_pane(w, pane);
             let above = [
                 "curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring", "wavetable",
-                "expression", "choices",
+                "expression", "question", "choices",
             ];
             let lies = if above.iter().any(|n| name.starts_with(n)) { OVER } else { " in " };
             let what = format!("{name}{lies}{profile:?}");

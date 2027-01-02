@@ -656,14 +656,19 @@ fn about(
     let hearing = v.studio.hearing().is_some();
     let play = if hearing { "Stop" } else { "Hear" };
     let mut bx = x;
-    let goal = v.studio.browser.goal.is_some();
+    let b = &v.studio.browser;
+    let verb = match (&b.goal, &b.seat) {
+        (Some(_), _) => "Replace",
+        (_, Some(_)) => "Add",
+        _ => "Use",
+    };
     let project = i.what == What::Project;
     for (k, label) in [
         match project {
             true => (Key::Inside, "Look inside"),
             false => (Key::Hear, play),
         },
-        (Key::Use(false), if project { "Open" } else if goal { "Replace" } else { "Use" }),
+        (Key::Use(false), if project { "Open" } else { verb }),
         (Key::Describe, "Describe"),
         (Key::Collect, "Collect"),
     ] {
@@ -689,9 +694,10 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
     let (x, y) = (d.px(from + (w - pw) / 2.), d.py((h - ph) / 2.));
     window(d, x, y, pw, ph);
     let (left, width) = (x + 14., pw - 28.);
-    let title = match &b.goal {
-        Some(g) => format!("Replace {} on {}", g.name, g.place),
-        None => "Browser".into(),
+    let title = match (&b.goal, &b.seat) {
+        (Some(g), _) => format!("Replace {} on {}", g.name, g.place),
+        (_, Some(o)) => format!("Add {} on {}", o.name, o.place),
+        _ => "Browser".into(),
     };
     let set = &v.settings.browser;
     let mut right = left + width;
@@ -702,7 +708,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
         (Key::Auto, "Hear", set.hear),
         (Key::Fit, "In tempo", set.fit),
     ];
-    if b.goal.is_some() {
+    if b.goal.as_ref().is_some_and(|g| !g.asks) {
         keys.push((Key::Keep, "Keep mappings", set.keep));
     }
     for (k, label, lit) in keys {
@@ -738,7 +744,7 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
             cw,
             22. + VALUE * VALUES as f32,
             4.,
-            if here { MID } else { RULE },
+            if here { MID } else { EDGE },
             BASE,
         );
         let ink = if here || chosen > 0 { TEXT } else { MID };

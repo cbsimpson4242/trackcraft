@@ -201,6 +201,9 @@ impl Studio {
             let rows = self.tree();
             return (!rows.is_empty()).then(|| Action::Nest(Nested::Row(self.tree_at(&rows))));
         }
+        if self.cards_ready() {
+            return self.chosen_card().map(|i| Action::Nest(Nested::Card(i)));
+        }
         if self.rows_ready() {
             let r = &self.midi.fx.rows;
             return Some(Action::Rows(rows::Part::Cell(r.row as u8, r.step as u8)));
@@ -553,6 +556,13 @@ impl Studio {
                     .and_then(|r| self.help_row(r))
                     .unwrap_or_else(list)
             }
+            Nested::Gap(_) => of_command(commands::index("row.after")),
+            Nested::Tool(_, t) => of_command(commands::index(t.command())),
+            Nested::Card(i) => {
+                let row = self.plan().rows.into_iter().nth(i);
+                row.and_then(|r| self.help_row(&r))
+                    .unwrap_or_else(|| Place::topic("page.devices"))
+            }
             Nested::PadAdd => Place::topic("container.Pads"),
             Nested::Pad => self.help_corners(),
             // Level, place and mute are known as settings. The rest is here.
@@ -619,6 +629,7 @@ impl Studio {
             _ if b.inside.is_some() => "page.project-inside",
             B::Column(_) | B::Value(..) => "panel.browser-filters",
             _ if b.goal.is_some() => "page.presets",
+            _ if b.seat.is_some() => "page.devices",
             _ if self.browser_over() => "panel.browser-window",
             _ => "page.browser",
         })

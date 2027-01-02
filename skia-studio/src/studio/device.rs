@@ -896,6 +896,7 @@ impl Studio {
 
     /// Follow the selection, the session and what is playing.
     pub(crate) fn device_tick(&mut self) {
+        self.carry_tick();
         let open = self.device_open();
         let tab = self.tab == Tab::Devices;
         let (place, way) = (self.sound_place(), self.sound_way());
@@ -908,7 +909,7 @@ impl Studio {
             } else {
                 // The row is drawn from no later than where its end is in view.
                 let first = self.viewer.scroll.min(self.viewer.limit.get());
-                wanted.extend((first..p.len()).take(WATCHED));
+                wanted.extend(self.card_modules(first, p).take(WATCHED));
             }
         }
         let mut patch = self.sound_patch().cloned();
@@ -1139,6 +1140,9 @@ impl Studio {
                     self.device_band(hz, db)?;
                 }
             }
+            // On a card of the row it opens once it is let go, unless it was
+            // dragged somewhere else.
+            Part::Open(i) if self.on_devices() => self.carry_module(i, (x, y))?,
             Part::Open(i) => self.open_device(i)?,
             Part::Power(i) => {
                 self.device_ready(false)?;
@@ -1148,7 +1152,8 @@ impl Studio {
                 self.sound_apply(p)?;
             }
             Part::Scroll(d) => self.device_scroll(d),
-            Part::Row => {}
+            // The keys go where the click was.
+            Part::Row => (self.nest.focus, self.nest.cards) = (true, true),
         }
         Ok(())
     }
@@ -1268,7 +1273,7 @@ impl Studio {
         }
         self.device_put(changes, Hold::Drag)
     }
-    fn device_scroll(&mut self, d: i32) {
+    pub(in crate::studio) fn device_scroll(&mut self, d: i32) {
         let v = &mut self.viewer;
         let last = v.limit.get();
         v.scroll = (v.scroll.min(last) as i32 + d).clamp(0, last as i32) as usize;

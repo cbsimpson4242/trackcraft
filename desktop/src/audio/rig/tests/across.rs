@@ -102,3 +102,75 @@ fn a_device_takes_everything_along_from_a_layer_to_a_bus_and_a_track() -> Result
     assert!(loud(&mix(&s, 20_000)?) > 0.);
     Ok(())
 }
+
+/// The same for a note effect, with one in it, from a layer to another track.
+#[test]
+fn a_note_effect_takes_everything_along_to_another_track() -> Result<()> {
+    use crate::session::{
+        notefx::{Device, Kind as Note},
+        rig::Berth,
+    };
+    let mut s = of(vec![
+        with(
+            keys(SOME, Voice::Sine)?,
+            Kind::Layers,
+            vec![layer("A", Voice::Saw)],
+        ),
+        keys(SOME, Voice::Sine)?,
+    ]);
+    let first = rig(&mut s).cells[0].id;
+    let inside = Way::default().then(first);
+    let (track, next) = (Owner::Track(0), Owner::Track(1));
+    // The other track has one already, so the address changes.
+    s.tracks[1].sequence()?;
+    for t in 0..2 {
+        let way = [inside, Way::default()][t];
+        let l = s.tracks[t].lane.within_mut(way.path()).context("no chain")?;
+        let q = l.sequence.as_mut().context("no notes")?;
+        q.fx.0.push(Device::new(Note::Echo));
+        automation::settle_notes(l);
+    }
+    let fx = |s: &Session, t: usize, way: Way| {
+        let l = s.tracks[t].lane.within(way.path()).unwrap();
+        l.sequence.as_ref().unwrap().fx.0.clone()
+    };
+    let id = fx(&s, 0, inside)[0].id;
+    let p = |effect: u16| Param::Notes {
+        effect,
+        param: 1,
+        kind: Note::Echo,
+    };
+    let there = p(id).under(inside);
+    let points = [(0, 0.2), (90_000, 0.8)].map(|p| Point::new(p.0, p.1, Shape::Linear));
+    automation::store(&mut s, track, &there, points.into())?;
+    s.make_block(track, &there, (24_000, 48_000))?;
+    for home in [Home::Notes(id), Home::Track] {
+        let m = modulation::Modulator::new(modulation::Kind::Lfo, home);
+        let all = modulation::all_mut_in(&mut s, track, inside);
+        let k = all.context("no modulators")?.add(m)?;
+        modulation::assign_in(&mut s, track, inside, k, 0, &p(id), 0.2)?;
+    }
+    s.check_whole()?;
+    let count = curve(&s, track, &there);
+    let end = Berth { home: None, at: 1 };
+    let (new, lost) = s.carry_note_across((0, inside), id, (1, Way::default()), end)?;
+    s.check_whole()?;
+    assert_eq!(lost, 0);
+    assert!(fx(&s, 0, inside).is_empty());
+    let list = fx(&s, 1, Way::default());
+    assert_eq!((list.len(), list[1].id), (2, new));
+    assert_ne!(list[0].id, new);
+    assert_eq!(curve(&s, track, &there), 0);
+    assert_eq!(curve(&s, next, &p(new)), count);
+    assert_eq!(s.shelf(next).clips.len(), 1);
+    assert!(s.shelf(track).clips.is_empty());
+    let all = modulation::all_in(&s, next, Way::default()).unwrap();
+    let homes: Vec<_> = all.list.iter().map(|m| m.home).collect();
+    assert_eq!(homes, [Home::Notes(new), Home::Track]);
+    assert!(all.list.iter().all(|m| m.routes[0].to == p(new)));
+    // On the same track it is a move in the list, which has code of its own.
+    assert!(s
+        .carry_note_across((1, Way::default()), new, (1, Way::default()), end)
+        .is_err());
+    Ok(())
+}

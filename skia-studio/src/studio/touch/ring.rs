@@ -142,6 +142,13 @@ things! {
         "track.copy-devices" "sound.device.family" "lanes.show-setting" "go.modulators"
         "track.paste-devices" "sound.device.preset.lower" "sound.device.type.lower" "go.sound"
     ]
+    /// A card of the row of devices.
+    Card "Card" "card" [
+        "row.before" "row.switch" "row.after" "row.replace"
+        "row.inside" "row.remove" "row.fold" "row.duplicate"
+        "row.outside" "row.copy" "row.later" "row.paste"
+        "row.into" "row.cut" "row.earlier" "row.rename"
+    ]
     /// A module of a patch, or the canvas around it.
     Patch "Patch" "patch" [
         "patch.add" "patch.duplicate" "patch.copy" "patch.power"
@@ -382,7 +389,14 @@ impl Studio {
                 self.rail_focus(session::launcher::sweeps::Rail::Bus(id), j);
                 (Under::Slot, None)
             }
-            Device(device::Part::Open(i) | device::Part::Power(i)) => (Under::Device, Some(i)),
+            Device(device::Part::Open(i) | device::Part::Power(i)) => {
+                self.card_take(nest::cards::On::Module(i));
+                (Under::Card, None)
+            }
+            Action::Nest(nest::Part::Card(i) | nest::Part::Tool(i, _)) => {
+                self.card_take(nest::cards::On::Card(i));
+                (Under::Card, None)
+            }
             Action::Curves(curves::Part::Canvas) => {
                 self.curves_near(x, y);
                 (Under::Drawn, None)
@@ -500,6 +514,7 @@ impl Studio {
                 C::Events => self.ring_event(),
                 C::Audio => Under::Audio,
                 C::Mixer => self.ring_strip(),
+                C::Cards => Under::Card,
                 C::Launcher => Under::Slot,
                 C::Canvas => Under::Patch,
                 _ => return None,

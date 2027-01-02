@@ -437,6 +437,14 @@ fn a_chain_goes_into_every_sort_of_chain() {
         id,
         "it keeps its place"
     );
+    // Right ahead of a device, in the chain that it is in and in the outer one.
+    let before = there(&s);
+    s.put_rack(T, &rack, Put::Before(Which::Module(id))).unwrap();
+    let want = [&[Dev::Gain, Dev::Echo][..], &before].concat();
+    assert_eq!(there(&s), want);
+    let outer = sound(&s).modules[0].id;
+    s.put_rack(T, &rack, Put::Before(Which::Module(outer))).unwrap();
+    assert_eq!(kinds(&sound(&s).modules), [Dev::Gain, Dev::Echo, Dev::TwoWay]);
     // Note effects among note effects.
     let mut s = with(keys());
     let fx = &mut s.tracks[0].lane.sequence.as_mut().unwrap().fx;
@@ -458,6 +466,12 @@ fn a_chain_goes_into_every_sort_of_chain() {
     let want = [Note::Layers, Note::Layer, row[0], row[1], Note::Group];
     assert_eq!(all[..5], want);
     assert_eq!(all[5..], row);
+    // Ahead of the group, and ahead of the echo that is in it.
+    s.put_rack(T, &notes, Put::Before(Which::Notes(6))).unwrap();
+    s.put_rack(T, &notes, Put::Before(Which::Notes(4))).unwrap();
+    let all: Vec<Note> = effects(&s).all().iter().map(|d| d.kind).collect();
+    assert_eq!(all[4..8], [row[0], row[1], Note::Group, row[0]]);
+    assert_eq!(all[8..], [row[0], row[1], row[1]]);
     // Nothing goes where it cannot work, and then all is as before.
     let before = effects(&s).clone();
     let mut bad = s.clone();

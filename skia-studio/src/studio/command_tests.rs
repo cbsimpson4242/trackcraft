@@ -2455,6 +2455,7 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
         "notes.duplicate",
         "launcher.duplicate",
         "tree.duplicate",
+        "row.duplicate",
         "patch.duplicate",
     ];
     assert_eq!(found, want);

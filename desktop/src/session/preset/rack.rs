@@ -1042,6 +1042,9 @@ pub(super) fn blank() -> Lane {
 pub enum Put {
     /// Behind this device, or behind all others.
     After(Option<Which>),
+    /// Right ahead of this device, in the chain that it is in. Only sound
+    /// devices, note effects and older devices have such a place.
+    Before(Which),
     /// In place of this device. It keeps its place and whether it is on or
     /// deactivated, and
     /// with `keep` also what modulates it, curves on it and controllers, as far
@@ -1221,7 +1224,7 @@ fn stills(l: &mut Lane, of: &dyn Fn(&Param) -> bool) {
 }
 /// The address of the setting that is called the same on another device in the
 /// same place, or none.
-fn same_setting(p: &Param, old: &Rack, new: &Rack) -> Option<Param> {
+pub(super) fn same_setting(p: &Param, old: &Rack, new: &Rack) -> Option<Param> {
     match p {
         Param::Module {
             module,
@@ -1287,7 +1290,7 @@ fn same_setting(p: &Param, old: &Rack, new: &Rack) -> Option<Param> {
     }
 }
 /// Whether an address names a setting of this device.
-fn is_on(p: &Param, l: &Lane, what: Which) -> bool {
+pub(super) fn is_on(p: &Param, l: &Lane, what: Which) -> bool {
     match (p, what) {
         (_, Which::All) => !(p.strip() || p.envelope()),
         (Param::Module { module, .. } | Param::Hosted { module, .. }, Which::Module(id)) => {
@@ -1852,7 +1855,10 @@ impl Session {
         on_lane(self, owner, |l| {
             l.clone_ids();
             let home = match to {
-                Put::After(Some(what)) | Put::Instead { old: what, .. } | Put::Inside(what, _) => {
+                Put::After(Some(what))
+                | Put::Before(what)
+                | Put::Instead { old: what, .. }
+                | Put::Inside(what, _) => {
                     home_of(l, what)
                 }
                 Put::After(None) | Put::Front => Home::Track,
@@ -2019,9 +2025,12 @@ impl Rack {
         };
         let after = match to {
             Put::After(x) => x,
+            Put::Before(x) => Some(x),
             Put::Instead { old, .. } => Some(old),
             Put::Inside(..) | Put::Front => None,
         };
+        // How far behind the place of that one.
+        let past = usize::from(!matches!(to, Put::Before(_)));
         let all = old == Some(Which::All);
         if all {
             // What is left on its instrument stays: a chain may have none.
@@ -2091,7 +2100,7 @@ impl Rack {
                             list.splice(at..=at, chain.0);
                         }
                         Some((list, at)) => {
-                            list.splice(at + 1..at + 1, chain.0);
+                            list.splice(at + past..at + past, chain.0);
                         }
                         None => {
                             fx.0.splice(end..end, chain.0);
@@ -2139,7 +2148,7 @@ impl Rack {
                 }
             }
             let mut at = match after {
-                Some(Which::Insert(i)) => (i + 1).min(l.chain.len()),
+                Some(Which::Insert(i)) => (i + past).min(l.chain.len()),
                 _ => l.chain.len(),
             };
             let mut new = self.chain.clone();
@@ -2261,7 +2270,7 @@ impl Rack {
                     id = target;
                     l.sound.prune();
                 } else {
-                    list.splice(at + 1..at + 1, new);
+                    list.splice(at + past..at + past, new);
                 }
             } else {
                 let new: Vec<_> = l.sound.modules.drain(first..).collect();

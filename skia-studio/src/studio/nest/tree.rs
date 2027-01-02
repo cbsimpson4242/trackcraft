@@ -317,6 +317,13 @@ pub fn rows(l: &Lane, open: &dyn Fn(Way, Item, bool) -> bool) -> Vec<Row> {
     settle(&mut w.out);
     w.out
 }
+/// The same for any chain, whose rows say that they are on this way.
+pub(super) fn lane_rows(l: &Lane, way: Way, open: &dyn Fn(Way, Item, bool) -> bool) -> Vec<Row> {
+    let mut w = Walk { open, out: vec![] };
+    w.lane(l, way, 0);
+    settle(&mut w.out);
+    w.out
+}
 /// The devices of a bus, in the same way.
 pub fn sound_rows(p: &sound::Patch, open: &dyn Fn(Way, Item, bool) -> bool) -> Vec<Row> {
     let mut w = Walk { open, out: vec![] };

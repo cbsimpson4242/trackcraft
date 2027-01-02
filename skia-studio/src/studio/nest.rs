@@ -11,6 +11,10 @@ use crate::{
 
 #[path = "nest/bus.rs"]
 mod bus;
+#[path = "nest/cards.rs"]
+pub mod cards;
+#[path = "nest/drag.rs"]
+pub mod drag;
 #[path = "nest/edits.rs"]
 pub mod edits;
 #[path = "nest/layers.rs"]
@@ -24,10 +28,28 @@ pub mod page;
 #[path = "nest/panel.rs"]
 pub mod panel;
 #[cfg(test)]
+#[path = "nest/drag_tests.rs"]
+mod drag_tests;
+#[cfg(test)]
+#[path = "nest/play_tests.rs"]
+mod play_tests;
+#[cfg(test)]
+#[path = "nest/row_tests.rs"]
+mod row_tests;
+#[cfg(test)]
 #[path = "nest/tests.rs"]
 mod tests;
 #[path = "nest/plain.rs"]
 mod plain;
+#[path = "nest/row.rs"]
+pub mod row;
+#[path = "nest/seat.rs"]
+pub mod seat;
+#[path = "nest/swap.rs"]
+pub mod swap;
+#[cfg(test)]
+#[path = "nest/swap_tests.rs"]
+mod swap_tests;
 #[path = "nest/tree.rs"]
 pub mod tree;
 pub use panel::Part;
@@ -52,14 +74,19 @@ pub struct Nest {
     folds: HashMap<(usize, Way, Item), bool>,
     /// How many tracks there were, as all of this goes by their places.
     tracks: usize,
-    /// The list has the keys.
+    /// The list has the keys, or the row of devices if `cards` is set.
     pub focus: bool,
+    pub cards: bool,
     /// First row in view, and how many fit, which the drawing finds out.
     pub scroll: usize,
     pub fits: std::cell::Cell<usize>,
     /// What the list was last scrolled to.
     seen: Option<(usize, Option<(Way, Item)>)>,
     held: Option<panel::Held>,
+    /// A card that is pressed, and may be on its way to another place.
+    pub carry: Option<drag::Carry>,
+    /// A device that waits for an answer before it takes the place of another.
+    swap: Option<Box<swap::Pending>>,
     turn: Option<Turn>,
     /// The knob of a plain device that the keys turn.
     knob: Option<plain::Held>,
@@ -84,6 +111,7 @@ struct Turn {
 #[derive(Default)]
 pub struct Sight {
     focus: bool,
+    cards: bool,
     scroll: usize,
     fits: std::cell::Cell<usize>,
     seen: Option<(usize, Option<(Way, Item)>)>,
@@ -97,6 +125,7 @@ impl Nest {
     pub(super) fn trade(&mut self, s: &mut Sight) {
         use std::mem::swap;
         swap(&mut self.focus, &mut s.focus);
+        swap(&mut self.cards, &mut s.cards);
         swap(&mut self.scroll, &mut s.scroll);
         swap(&mut self.fits, &mut s.fits);
         swap(&mut self.seen, &mut s.seen);
@@ -109,6 +138,7 @@ impl Nest {
     /// Nothing is held any more.
     pub(super) fn rest(&mut self) {
         (self.held, self.turn, self.focus) = (None, None, false);
+        self.carry = None;
     }
 }
 

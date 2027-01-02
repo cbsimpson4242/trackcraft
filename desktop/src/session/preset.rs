@@ -27,6 +27,7 @@ mod named;
 pub mod ports;
 pub mod rack;
 mod rig;
+pub mod swap;
 pub mod whole;
 #[cfg(test)]
 mod tests;

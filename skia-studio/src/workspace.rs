@@ -110,6 +110,8 @@ mod radial;
 mod roll;
 #[cfg(test)]
 pub(crate) use roll::note_face;
+#[path = "workspace/row.rs"]
+mod row;
 #[path = "workspace/rows.rs"]
 mod rows;
 #[path = "workspace/sampler.rs"]
@@ -226,6 +228,7 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.over();
     browser::over(d, v, w, h - v.studio.touch_floor());
     browser::carried(d, v);
+    row::carried(d, v, w, h);
     // The help explains what lies below it, also the window of the browser.
     d.over();
     help::draw(d, v, w, h);
@@ -1996,7 +1999,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let end = tabs(d, v, w, y);
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 116.) {
         let mut label = t.lane.name.clone();
-        if let Some(range) = device::range(v, w).filter(|_| v.tab == Tab::Devices) {
+        if let Some(range) = row::range(v, w).filter(|_| v.tab == Tab::Devices) {
             // The name gives way, and then the word that the tab says as well.
             let room = (w - end - 76.).min(320.);
             let whole = format!("{range}, {label}");
@@ -2449,10 +2452,10 @@ fn devices(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     let list = nest::width(w);
     nest::panel(d, v, list, y, h);
-    device::row(d, v, list, w, y, h);
+    row::row(d, v, list, w, y, h);
 }
-#[allow(clippy::too_many_arguments)]
-fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32, w: f32, h: f32) {
+/// A device of an older project as a card, with the lowest `low` of it kept free.
+fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, (x, y, w, h): (f32, f32, f32, f32), low: f32) {
     let ((sx, sy, sw, sh), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     let (ix, iw) = (sx + ux, sw - 2. * ux);
     d.rect(sx, sy + uy, sw, sh + uy, 6., INK);
@@ -2487,8 +2490,10 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
         Fx::Dry => "",
     };
     let named = d.measure_bold(fx_name(dev.fx), 12.);
-    let (kind, size) = told(d, &[kind], 11., w - 90. - named);
-    d.right(x + w - 12., y + 15., size, kind, DIM);
+    // The arrow at the right end is drawn with the row.
+    let (kind, size) = told(d, &[kind], 11., w - 102. - named);
+    d.right(x + w - 24., y + 15., size, kind, DIM);
+    let h = h - low;
 
     let accent = if dev.enabled { RED } else { IDLE };
     let r = ((h - 128.) / 2.5).clamp(26., 38.);

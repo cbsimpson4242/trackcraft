@@ -272,7 +272,7 @@ impl Studio {
         }
         self.trial_end();
         self.hear_stop();
-        self.browser.goal = None;
+        (self.browser.goal, self.browser.seat) = (None, None);
         self.browser.settled = None;
         let mut inside = Inside::new(path);
         inside.begin();

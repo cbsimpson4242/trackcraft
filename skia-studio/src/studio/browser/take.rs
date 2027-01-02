@@ -11,7 +11,7 @@ use crate::audio::{
     plugins::{self, Plugin},
 };
 use crate::studio::midi::instrument::waves;
-use crate::studio::nest::{edits::Where, tree::Item as Entry};
+use crate::studio::nest::{edits::Where, row::Seat, tree::Item as Entry};
 use session::{
     elastic,
     folders::{self, Row},
@@ -36,6 +36,8 @@ pub struct Goal {
     /// What it is called, and what it is on.
     pub name: String,
     pub place: String,
+    /// From the row of devices: what would be lost is told first.
+    pub asks: bool,
 }
 impl Goal {
     pub(in crate::studio) fn narrow(&self, f: &mut Filter) {
@@ -52,10 +54,14 @@ pub enum Target {
     Slot(usize, usize),
     /// In place of this device, or behind it if it is of another sort.
     Device(Site, Which),
+    /// In place of this device, once it was told what would be lost.
+    Swap(Site, Which),
     /// Behind the devices of a track, bus or chain.
     Channel(Site),
     /// Where this row of the list of devices is, on this track.
     Row(usize, Way, Entry),
+    /// Into this gap of the row of devices.
+    Seat(Seat),
     /// The curve on the automation page.
     Curve,
     /// The drawn curve in its window or with the focus.
@@ -111,8 +117,9 @@ impl Target {
     /// The track or bus it is on, if it is about its devices.
     fn owner(self) -> Option<Owner> {
         match self {
-            Self::Device(site, _) | Self::Channel(site) => Some(site.owner),
+            Self::Device(site, _) | Self::Swap(site, _) | Self::Channel(site) => Some(site.owner),
             Self::Track(i, _) | Self::Row(i, ..) => Some(Owner::Track(i)),
+            Self::Seat(s) => Some(Owner::Track(s.track)),
             _ => None,
         }
     }
@@ -274,7 +281,7 @@ fn which_at(l: &session::Lane, way: Way, item: Entry) -> Option<(Way, Which)> {
     Some((way, which))
 }
 /// The row for a device that was put there.
-fn row_of(l: &session::Lane, which: Which) -> Option<Entry> {
+pub(in crate::studio) fn row_of(l: &session::Lane, which: Which) -> Option<Entry> {
     Some(match which {
         Which::Notes(i) => Entry::Notes(*auto::note_ids(l).get(i)?),
         Which::Player(i) => Entry::Player(i),
@@ -357,7 +364,7 @@ impl Studio {
             Home::Insert(id) => Which::Insert(place(auto::device_ids(lane?), id)?),
         })
     }
-    fn lane_of(&self, site: Site) -> Option<&session::Lane> {
+    pub(in crate::studio) fn lane_of(&self, site: Site) -> Option<&session::Lane> {
         match site.owner.host() {
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let t = self.now.session.tracks.get(i)?;
@@ -370,6 +377,18 @@ impl Studio {
     fn row_here(&self) -> Option<(Way, Entry)> {
         self.nest.chosen(self.now.track)?;
         self.chosen_device().map(|r| (r.way, r.item))
+    }
+    /// What a row of a track is in a preset, and where.
+    pub(in crate::studio) fn row_device(
+        &self,
+        track: usize,
+        r: &nest::tree::Row,
+    ) -> Result<(Site, Which)> {
+        let t = self.now.session.tracks.get(track).context(commands::NO_TRACKS)?;
+        let l = t.lane.within(r.way.path());
+        let found = l.and_then(|l| which_at(l, r.way, r.item));
+        let (way, which) = found.context("This device is gone")?;
+        Ok(((Owner::Track(track), way).into(), which))
     }
     /// The track, bus or chain that the page is about.
     pub(in crate::studio) fn site_here(&self) -> Option<Site> {
@@ -463,6 +482,7 @@ impl Studio {
             fits: fits(which, hosted(&rack)),
             name: name.unwrap_or_else(|| "device".into()),
             place: self.site_name(site),
+            asks: false,
         })
     }
     /// The window over everything, to put something in place of the device in
@@ -477,6 +497,17 @@ impl Studio {
     pub(in crate::studio) fn browser_replace_at(&mut self, here: (Site, Which)) -> Result<()> {
         self.editable()?;
         let goal = self.goal_for(here)?;
+        self.browser_show(Place::Popup, Some(goal))
+    }
+    /// The same for a card of the row of devices. What goes over and what is
+    /// lost is told before anything happens, see `nest/swap.rs`.
+    pub(in crate::studio) fn browser_swap(&mut self, here: (Site, Which)) -> Result<()> {
+        self.editable()?;
+        let mut goal = self.goal_for(here)?;
+        goal.asks = true;
+        if let Which::Player(_) = here.1 {
+            goal.fits = vec![Kind::Plugin];
+        }
         self.browser_show(Place::Popup, Some(goal))
     }
     /// A row of the list of devices of any track.
@@ -656,6 +687,14 @@ impl Studio {
                 let row = self.tree().into_iter().nth(i)?;
                 Some((Target::Row(self.now.track, row.way, row.item), hit))
             }
+            // The row: between two cards, or what a card stands for.
+            Action::Nest(nest::Part::Gap(i)) => {
+                Some((Target::Seat(self.plan().gaps.get(i)?.seat), hit))
+            }
+            Action::Nest(nest::Part::Card(i)) => {
+                let row = self.plan().rows.into_iter().nth(i)?;
+                Some((Target::Row(self.now.track, row.way, row.item), hit))
+            }
             Action::Nest(nest::Part::List) => {
                 Some((Target::Channel(Owner::Track(self.now.track).into()), hit))
             }
@@ -687,12 +726,23 @@ impl Studio {
             true => "Folders are still being read",
             false => "Nothing matches",
         })?;
+        if let Some(goal) = self.browser.goal.as_ref().filter(|g| g.asks) {
+            let fits = item.sort().is_some_and(|k| goal.fits.contains(&k));
+            ensure!(fits, "This cannot stand in the place of {}", goal.name);
+            let target = Target::Swap(goal.site, goal.which);
+            self.trial_end();
+            return self.take_item(item, target);
+        }
         if let Some(goal) = &self.browser.goal {
             let on = self.browser.take.trial.as_ref();
             if on.is_some_and(|t| t.item.id == item.id) {
                 return self.trial_accept();
             }
             let target = Target::Device(goal.site, goal.which);
+            return self.take_item(item, target);
+        }
+        if let Some(open) = &self.browser.seat {
+            let target = Target::Seat(open.seat);
             return self.take_item(item, target);
         }
         let target = self.usual_target(&item, beside);
@@ -709,6 +759,9 @@ impl Studio {
             self.browser.take.load.is_none(),
             "Wait for the last one to load"
         );
+        if let Target::Seat(seat) = target {
+            self.seat_takes(seat, item.sort())?;
+        }
         let path = item.path().map(Path::to_owned);
         match (item.what, path) {
             (What::Project, Some(path)) => {
@@ -726,7 +779,11 @@ impl Studio {
                 self.browser_done()?;
                 let owner = target.owner().unwrap_or(Owner::Track(self.now.track));
                 self.plugin_offer(path, owner)?;
-                self.plugin_there(self.plugin_row(target));
+                match target {
+                    Target::Seat(seat) => self.plugin_seat(seat),
+                    Target::Swap(site, which) => self.plugin_instead(site, which)?,
+                    _ => self.plugin_there(self.plugin_row(target)),
+                }
                 return Ok(());
             }
             (What::Sample, Some(path)) if matches!(target, Target::Wave(_)) => {
@@ -846,16 +903,42 @@ impl Studio {
                     (None, Some(owner)) => self.plugin_suits(owner, p),
                     (None, None) => true,
                 };
-                let found = list.iter().find(suits);
+                let found = match target {
+                    Target::Seat(seat) => self.seat_finds(seat, &list, id.as_deref())?,
+                    _ => list.iter().find(suits),
+                };
+                let found = match target {
+                    Target::Swap(_, which) => {
+                        let named = |p: &&Plugin| id.as_ref().is_none_or(|id| p.id() == id);
+                        let mut all = list.iter().filter(named);
+                        let found = all.find(|p| nest::swap::matches(which, p));
+                        ensure!(found.is_some(), "This plug-in does something else than the device there");
+                        found
+                    }
+                    _ => found,
+                };
                 let found = found.or(list.first().filter(|_| id.is_none()));
                 let plugin = found.context("This plug-in is not in its file any more")?;
-                if let Some((track, way, row)) = self.plugin_row(target) {
+                if let Target::Swap(site, which) = target {
+                    let mut p = nest::swap::Pending::hosted((site, which), plugin.clone());
+                    (p.item, p.preset) = (Some(item.id.clone()), preset);
+                    self.browser_done()?;
+                    return self.swap_ready(p);
+                }
+                let place = match target {
+                    Target::Seat(s) => Some((s.track, s.way, Entry::Instrument)),
+                    _ => self.plugin_row(target),
+                };
+                if let Some((track, way, row)) = place {
                     let mut plugin = plugin.clone();
                     plugin.renew();
                     let uid = plugin.uid();
                     self.now.track = track;
                     let label = format!("Insert {}", plugin.name());
                     let done = self.nest_change(&label, |t, around| {
+                        if let Target::Seat(seat) = target {
+                            return t.seat_plugin(seat, plugin, around.pace()).map(Some);
+                        }
                         t.put_plugin(way, row, Where::Behind, plugin, around.pace())
                             .map(Some)
                     });
@@ -881,6 +964,13 @@ impl Studio {
             }
         };
         let name = item.about.name.clone();
+        if let (Target::Swap(site, which), Content::Rack(_, rack)) = (target, &content) {
+            let mut p = nest::swap::Pending::new((site, which), (**rack).clone(), name);
+            p.item = Some(item.id.clone());
+            p.plain = item.what == What::Device;
+            self.browser_done()?;
+            return self.swap_ready(p);
+        }
         let (place, done) = match content {
             Content::Rack(kind, rack) => self.put_devices(kind, &rack, &name, target)?,
             Content::Track(t) => self.put_whole(&t, &name, target)?,
@@ -971,6 +1061,10 @@ impl Studio {
         name: &str,
         target: Target,
     ) -> Result<(String, Done)> {
+        if let Target::Seat(seat) = target {
+            ensure!(kind != Kind::Modulator, "Only devices can stand here");
+            return self.seat_put(rack, name, seat);
+        }
         let label = |verb: &str| format!("{verb} {name}");
         let s = &self.now.session;
         let here = self.device_here();
@@ -1007,6 +1101,7 @@ impl Studio {
                 };
                 ((Owner::Track(i), way).into(), put)
             }
+            Target::Seat(_) | Target::Swap(..) => anyhow::bail!("This has a place of its own"),
             Target::Curve | Target::Drawn => anyhow::bail!("Only a curve goes there"),
             Target::Table | Target::Wave(_) => anyhow::bail!("Only a wavetable goes there"),
             Target::New(to, _) => {
@@ -1116,7 +1211,15 @@ impl Studio {
             Target::Track(i, _)
             | Target::Slot(i, _)
             | Target::Row(i, ..)
+            | Target::Seat(Seat { track: i, .. })
             | Target::Device(
+                Site {
+                    owner: Owner::Track(i),
+                    ..
+                },
+                _,
+            )
+            | Target::Swap(
                 Site {
                     owner: Owner::Track(i),
                     ..
@@ -1159,8 +1262,10 @@ impl Studio {
             Target::Track(i, at) => Spot::Song(Some(i), at.unwrap_or(self.cursor)),
             Target::New(_, at) => Spot::Song(None, at),
             Target::Device(..)
+            | Target::Swap(..)
             | Target::Channel(_)
             | Target::Row(..)
+            | Target::Seat(_)
             | Target::Curve
             | Target::Drawn
             | Target::Table

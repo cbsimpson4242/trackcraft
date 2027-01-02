@@ -235,6 +235,10 @@ impl Chain {
             Some((here, d))
         })
     }
+    /// Whether there is room for one more device.
+    pub fn takes(&self) -> bool {
+        self.all().iter().filter(|d| d.kind != Kind::Layer).count() < MAX_DEVICES
+    }
     pub(super) fn holds_well(&self) -> bool {
         // Layers cost nothing by themselves.
         let real = self.all().iter().filter(|d| d.kind != Kind::Layer).count();

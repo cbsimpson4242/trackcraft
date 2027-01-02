@@ -196,6 +196,7 @@ impl Studio {
                 | browser::Part::Row(_),
             ) => What::List(View::Browser),
             Action::Nest(nest::Part::List | nest::Part::Row(_)) => What::List(View::Tree),
+            Action::Nest(nest::Part::Card(_)) => What::List(View::Devices),
             Action::Start(start::Part::Panel | start::Part::Row(_)) => What::List(View::Front),
             Action::Stock(
                 templates::Part::Panel | templates::Part::Card(_) | templates::Part::Gone(_),
@@ -294,7 +295,7 @@ fn button(a: Action) -> bool {
         Action::Window(part) => !matches!(part, windows::Part::Divider(_)),
         Action::Nest(part) => {
             use nest::Part as N;
-            matches!(part, N::Fold(_) | N::Power(_) | N::Do(_) | N::PadAdd)
+            matches!(part, N::Fold(_) | N::Power(_) | N::Do(_) | N::PadAdd | N::Tool(..) | N::Gap(_))
         }
         Sway(part) => {
             use modulation::Part as M;

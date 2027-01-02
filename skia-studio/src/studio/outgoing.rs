@@ -357,6 +357,12 @@ impl Studio {
         let item = Item::Preset(name.clone(), Arc::new(content));
         Ok(Freight::new(vec![item], name, Sort::Sheet))
     }
+    /// A card of the row of devices, as a preset like those above.
+    fn card_freight(&self, track: usize, row: &nest::tree::Row) -> Result<Freight> {
+        let (content, name) = self.device_content(self.row_device(track, row)?)?;
+        let item = Item::Preset(name.clone(), Arc::new(content));
+        Ok(Freight::new(vec![item], name, Sort::Sheet))
+    }
     fn library_out(&self) -> Result<Freight> {
         let item = self
             .browser
@@ -411,6 +417,9 @@ impl Studio {
         if let Some(d) = &self.drag {
             return d.changed && matches!(d.hit.action, Action::Clip(..));
         }
+        if self.nest.carry.is_some() {
+            return self.carried_device().is_some();
+        }
         self.arrange.carries_row()
     }
     fn out_carried(&self) -> Option<Freight> {
@@ -449,6 +458,9 @@ impl Studio {
             let mut all = self.clips_out(&d.base.session, &clips)?;
             all.session = Some(d.base.session.clone());
             return Some(all);
+        }
+        if let Some((track, row)) = self.carried_device() {
+            return self.card_freight(track, row).ok();
         }
         match self.arrange.grab()? {
             arrange::Grab::Row(Row::Track(i)) => {
@@ -569,6 +581,7 @@ impl Studio {
         self.out.press = None;
         self.browser.carry = None;
         self.live.grab = None;
+        self.nest.carry = None;
         if self.arrange_cancel() {
             // It has only looked different, so nothing has to be heard anew.
             self.arrange_refresh();

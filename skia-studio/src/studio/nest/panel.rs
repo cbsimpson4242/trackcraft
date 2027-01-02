@@ -2,6 +2,7 @@
 //! The pointer on the list of devices and on the mixer of a container, and the
 //! lists that new devices are chosen from.
 use super::{
+    cards::Tool,
     edits::{title, New, Place, Where},
     page::Knob,
     tree::{Family, Row},
@@ -35,6 +36,11 @@ pub enum Part {
     Strip(usize, Knob),
     /// The pad of a container with four corners.
     Pad,
+    /// A card of the row of devices, by its place among the rows of the plan,
+    /// one of its controls, and a gap between cards.
+    Card(usize),
+    Tool(usize, Tool),
+    Gap(usize),
 }
 /// Keys below the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +103,18 @@ pub enum Side {
     Before,
     Inside,
     Behind,
+}
+/// Which side of a row the pointer is on, by how far down it is in it and
+/// whether something fits into what the row stands for, and beside it.
+pub(super) fn side(share: f32, inside: bool, beside: bool) -> Option<Side> {
+    Some(match (share, inside, beside) {
+        (s, true, true) if s < 0.28 => Side::Before,
+        (s, true, true) if s > 0.8 => Side::Behind,
+        (_, true, _) => Side::Inside,
+        (s, false, true) if s < 0.5 => Side::Before,
+        (_, false, true) => Side::Behind,
+        _ => return None,
+    })
 }
 
 /// Everything that can be added, in the order that the list has it.
@@ -182,14 +200,9 @@ impl Studio {
     pub fn nested(&self) -> &Nest {
         &self.nest
     }
-    /// The chosen device among those of its chain, as the signal goes.
+    /// The card of the chosen device in the row, as the signal goes.
     pub fn chosen_card(&self) -> Option<usize> {
-        let (row, l) = (self.chosen_device()?, self.lane()?);
-        match row.item {
-            Item::Insert(i) => Some(l.sound.len() + i),
-            Item::Module(id) => l.sound.index_of(id),
-            _ => None,
-        }
+        self.card_at(&self.plan())
     }
     /// What was chosen in the list, once something was.
     pub(in crate::studio) fn tree_cursor(&self) -> Option<Item> {
@@ -201,13 +214,13 @@ impl Studio {
     }
     /// The list has the keys now.
     pub(in crate::studio) fn tree_ready(&self) -> bool {
-        self.nest.focus && self.tab == Tab::Devices && !self.now.session.tracks.is_empty()
+        self.nest.focus && !self.nest.cards && self.on_devices()
     }
     pub fn tree_enter(&mut self) -> Result<()> {
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
         self.action(Action::Tab(Tab::Devices))?;
         self.focus_panel();
-        self.nest.focus = true;
+        (self.nest.focus, self.nest.cards) = (true, false);
         // Panels at the side stay, and give the keys away.
         self.browser_make_way()?;
         self.browser.keys = false;
@@ -241,6 +254,9 @@ impl Studio {
     }
     /// What the drawing needs to know about a row that is on its way.
     pub fn tree_drop(&self) -> Option<(usize, Side)> {
+        if let Some(drag::Mark::List(i, side)) = self.carrying().filter(|o| o.to.is_ok()).map(|o| o.mark) {
+            return Some((i, side));
+        }
         let h = self.nest.held.as_ref().filter(|h| h.moved)?;
         h.to.map(|t| (t.1, t.2))
     }
@@ -252,14 +268,14 @@ impl Studio {
         y: f32,
     ) -> Result<()> {
         match part {
-            Part::List => self.nest.focus = true,
+            Part::List => (self.nest.focus, self.nest.cards) = (true, false),
             Part::Fold(i) => {
-                self.nest.focus = true;
+                (self.nest.focus, self.nest.cards) = (true, false);
                 self.tree_turn(i);
             }
             Part::Power(i) => {
                 let row = self.tree().get(i).context(NOTHING)?.clone();
-                self.nest.focus = true;
+                (self.nest.focus, self.nest.cards) = (true, false);
                 self.nest_switch(vec![row])?;
             }
             // On other pages a row leads to its device.
@@ -271,7 +287,7 @@ impl Studio {
             Part::Row(i) => {
                 let rows = self.tree();
                 let row = rows.get(i).context(NOTHING)?;
-                self.nest.focus = true;
+                (self.nest.focus, self.nest.cards) = (true, false);
                 let from = self.tree_at(&rows);
                 let from = (rows[from].way, rows[from].item);
                 let twice = self.wave.twice();
@@ -292,7 +308,7 @@ impl Studio {
                 });
             }
             Part::Do(b) => {
-                self.nest.focus = true;
+                (self.nest.focus, self.nest.cards) = (true, false);
                 match b {
                     Button::Add => self.nest_list(Where::Behind)?,
                     Button::Wrap => self.nest_list(Where::Around)?,
@@ -303,6 +319,9 @@ impl Studio {
             }
             Part::Strip(i, k) => self.strip_press(i, k, h, x, y)?,
             Part::Pad => self.corner_press(h, x, y)?,
+            Part::Card(i) => self.carry_press(i, (x, y))?,
+            Part::Tool(i, t) => self.card_tool(i, t)?,
+            Part::Gap(i) => self.card_gap_press(i)?,
         }
         Ok(())
     }
@@ -315,7 +334,7 @@ impl Studio {
             }
             Part::Power(i) => {
                 let row = self.tree().get(i).context(NOTHING)?.clone();
-                self.nest.focus = true;
+                (self.nest.focus, self.nest.cards) = (true, false);
                 let off = row.off;
                 self.rows_rest(&[row], !off)
             }
@@ -325,6 +344,9 @@ impl Studio {
     }
     /// True while something of these is dragged.
     pub(in crate::studio) fn nest_motion(&mut self, x: f32, y: f32) -> bool {
+        if self.carry_motion(x, y) {
+            return true;
+        }
         match self.turn_motion(x, y) {
             Ok(true) => return true,
             Ok(false) => {}
@@ -346,6 +368,9 @@ impl Studio {
     }
     pub(in crate::studio) fn nest_release(&mut self) -> Result<()> {
         self.nest.turn = None;
+        if self.nest.carry.is_some() {
+            return self.carry_release();
+        }
         let Some(h) = self.nest.held.take() else {
             return Ok(());
         };
@@ -392,14 +417,7 @@ impl Studio {
         let family = own.item.family();
         let inside = self.nest_end(family, over, true);
         let beside = |behind: bool| self.nest_near(family, over, behind);
-        let side = match (share, inside.is_some(), beside(false).is_some()) {
-            (s, true, true) if s < 0.28 => Side::Before,
-            (s, true, true) if s > 0.8 => Side::Behind,
-            (_, true, _) => Side::Inside,
-            (s, false, true) if s < 0.5 => Side::Before,
-            (_, false, true) => Side::Behind,
-            _ => return None,
-        };
+        let side = side(share, inside.is_some(), beside(false).is_some())?;
         let to = match side {
             Side::Inside => inside,
             Side::Before => beside(false),
@@ -667,6 +685,7 @@ impl Studio {
                 }
             }
             Part::Pad => "Drag to mix the four corners".into(),
+            Part::Card(_) | Part::Tool(..) | Part::Gap(_) => self.card_about(part),
         }
     }
     /// The address behind a part, to be automated or modulated.

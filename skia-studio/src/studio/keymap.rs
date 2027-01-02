@@ -687,7 +687,7 @@ pub fn over_modulators(c: Context) -> bool {
     use super::controls::Sheet as S;
     use Context as C;
     match c {
-        C::Mixer | C::Device | C::Devices | C::Tree | C::Canvas => true,
+        C::Mixer | C::Device | C::Devices | C::Tree | C::Cards | C::Canvas => true,
         C::ZoneMap | C::Sample | C::Drawn | C::Rows => true,
         C::Sheet(s) => matches!(
             s,

@@ -172,7 +172,7 @@ fn line(
     let note = if r.off { "Deactivated" } else { &r.note };
     if !note.is_empty() && end - used > 28. {
         let note = fit(d, note, 9., end - used);
-        d.right(end, mid, 9., &note, DIM);
+        d.right(end, mid, 9., &note, if at || picked { MID } else { DIM });
     }
 }
 
