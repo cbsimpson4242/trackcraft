@@ -168,7 +168,8 @@ fn controllers_and_scripts_reach_the_commands_of_today() -> Result<()> {
 
 // ---------------------------------------------------------- older projects
 
-const OLD: [&str; 6] = ["groups", "ducked", "rooms", "sines", "desk", "kept"];
+const OLD: [&str; 8] =
+    ["groups", "ducked", "rooms", "sines", "desk", "kept", "comps", "comps-kept"];
 
 /// The editor with an older project open, and the file as it was.
 fn opened(name: &str) -> Result<(Studio, Vec<u8>)> {
@@ -213,16 +214,18 @@ fn bringing_a_project_up_to_date_is_one_step() -> Result<()> {
         assert_eq!(a.renew_refusal(), None);
         a.perform(index("file.renew"))?;
         see(&mut a);
-        let kept = name == "kept";
+        let kept = name.ends_with("kept");
         assert_eq!(a.now.session.has_old_parts(), kept, "{name}");
-        assert_eq!(a.undo.len(), usize::from(!kept), "{name}");
+        // One number of takes stood on a single track, which is put right.
+        let some = name != "kept";
+        assert_eq!(a.undo.len(), usize::from(some), "{name}");
         // What stays says why.
         assert!(!a.status.is_empty() && a.status.contains("stayed") == kept, "{}", a.status);
         let told = &a.exchange.last.as_ref().unwrap().1;
         let stayed = told.0.iter().filter(|l| l.0 == Fate::Stayed).count();
         assert!(!told.0.is_empty() && (stayed > 0) == kept, "{name}");
-        if !kept {
-            assert!(a.renew_refusal().is_some());
+        assert_eq!(a.renew_refusal().is_some(), !kept, "{name}");
+        if some {
             a.action(Undo)?;
         }
         assert!(saved(&a)? == bytes, "{name}");
