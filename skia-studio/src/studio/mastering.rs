@@ -511,7 +511,7 @@ impl Studio {
                     s.quality[i] = choices::turn(s.format.qualities(), &s.quality[i], d, name)?;
                 }
                 None => {
-                    let name = |b: &u16| Settings { bits: *b, ..s.clone() }.spec().depth_name();
+                    let name = |b: &u16| Settings { bits: *b, ..s }.spec().depth_name();
                     s.bits = choices::turn(s.format.depths(), &s.bits(), d, name)?;
                 }
             },

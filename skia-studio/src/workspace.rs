@@ -2807,7 +2807,6 @@ fn hint(a: Action) -> &'static str {
         Action::Piano(part) => piano::describe(part),
         Action::Touch(part) => fingers::describe(part),
         Action::Tempo(part) => tempo_lane::describe(part),
-        Action::Inspect(part) => inspector::describe(part),
         Action::Hand(part) => hands::describe(part),
         _ => "Use this control",
     }
@@ -2826,6 +2825,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
             None => String::new(),
         },
         Action::Roll(part) => roll::describe(v, part),
+        Action::Inspect(part) => inspector::describe(v, part).into(),
         Action::Grid(part) => launcher::describe(v, part),
         Action::Cell(i) => instrument::describe(v, i),
         Action::Sampler(part) => sampler::describe(v, part),

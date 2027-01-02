@@ -285,6 +285,8 @@ pub struct Choices {
     whys: Vec<Vec<String>>,
     /// The line of each row in `found`.
     starts: Vec<usize>,
+    /// How high all of its lines are together, before anything is typed.
+    most: f32,
     folded: Vec<String>,
     again: Again,
     /// The control, where a press opened the list.
@@ -334,6 +336,7 @@ impl Choices {
             wide,
             whys,
             starts: vec![],
+            most: 0.,
             folded: vec![],
             rows: list.rows,
             again,
@@ -342,6 +345,7 @@ impl Choices {
             serial: 0,
         };
         c.search();
+        c.most = c.high();
         c.at = c.now.unwrap_or(0);
         c
     }
@@ -412,29 +416,33 @@ impl Choices {
         let title = if self.spot.is_none() { 24. } else { 0. };
         title + if self.field() { 38. } else { PAD }
     }
-    /// Where it is in a window of that height, and how high.
-    pub fn place(&self, h: f32) -> (f32, f32) {
-        let rows = self.lines.iter().map(|l| Self::height(*l));
-        let mut all = self.above() + PAD;
-        for r in rows {
-            all += r;
+    /// The lines that are left, as far as they can matter.
+    fn high(&self) -> f32 {
+        let mut all = if self.lines.is_empty() { 30. } else { 0. };
+        for l in &self.lines {
+            all += Self::height(*l);
             if all > TALL {
-                all = TALL;
                 break;
             }
         }
-        if self.lines.is_empty() {
-            all += 30.;
-        }
+        all
+    }
+    /// Where it is in a window of that height, and how high. Typing takes lines
+    /// away and never moves the field: below its control the list gets shorter,
+    /// above it the room stays.
+    pub fn place(&self, h: f32) -> (f32, f32) {
+        let more = self.above() + PAD;
+        let all = (more + self.high()).min(TALL);
+        let most = (more + self.most).min(TALL);
         let Some([_, y, _, high]) = self.spot else {
-            let all = all.min(h - 2. * MARGIN);
-            return ((h - all) / 2., all);
+            let most = most.min(h - 2. * MARGIN);
+            return ((h - most) / 2., all.min(most));
         };
         let below = h - MARGIN - (y + high + 2.);
         let above = y - 2. - MARGIN;
-        match all <= below || below >= above {
+        match most <= below || below >= above {
             true => (y + high + 2., all.min(below)),
-            false => (y - 2. - all.min(above), all.min(above)),
+            false => (y - 2. - most.min(above), most.min(above)),
         }
     }
     /// The room for lines in a window of that height.

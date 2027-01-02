@@ -149,8 +149,18 @@ fn walk(what: &str, open: &dyn Fn() -> Result<Studio>, found: &mut Found) -> Res
         let (before, held) = (state(&a), own_state(&a, *action));
         let _ = touch(&mut a, *at);
         let mut fresh = false;
+        // The notes of the inspector say beforehand which rows have a list.
+        if let Action::Inspect(inspector::Part::Row(i)) = *action {
+            let said = a.inspector.rows.get(i).is_some_and(|r| a.listed(r.field));
+            // The press may have been for a finder that was open beside it.
+            let asked = a.desk.choices.is_some();
+            let went = state(&a).0 != before.0;
+            if asked && !said || !asked && said && went {
+                found.wrong.push(format!("{what}, {name}: its note says something else"));
+            }
+        }
         if a.desk.choices.is_some() {
-            *found.lists.entry(format!("{name}")).or_default() += 1;
+            *found.lists.entry(name.clone()).or_default() += 1;
             seen(&mut a);
             if own_state(&a, *action) != held {
                 found.wrong.push(format!("{what}, {name}: asking has changed something"));

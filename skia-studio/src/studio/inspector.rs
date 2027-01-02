@@ -465,6 +465,9 @@ impl Inspector {
         g.is_some_and(|g| g.edge.is_none() && Studio::drags(g.field))
     }
 }
+/// The colour that comes after this one, out of so many, each with its row.
+type Hue<'a> = dyn Fn(u8, u8, &dyn Fn(u8) -> choices::Row) -> Result<u8> + 'a;
+
 impl Studio {
     /// Which rows there are now, and what they say.
     pub(super) fn inspect_refresh(&mut self) {
@@ -1409,7 +1412,7 @@ impl Studio {
         Ok(())
     }
     /// Rows that are one of several things, and open a list.
-    fn listed(&self, f: Field) -> bool {
+    pub fn listed(&self, f: Field) -> bool {
         match f {
             Field::Input
             | Field::Source
@@ -2137,7 +2140,7 @@ impl Studio {
         change: &Change,
         level: &dyn Fn(f64, f64) -> Result<f64>,
         flip: &dyn Fn(bool) -> Result<bool>,
-        hue: &dyn Fn(u8, u8, &dyn Fn(u8) -> choices::Row) -> Result<u8>,
+        hue: &Hue<'_>,
     ) -> Result<()> {
         let (first, _) = s.clip_span(clips).context("Select a clip first")?;
         if f == Field::Start {

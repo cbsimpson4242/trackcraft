@@ -1134,7 +1134,7 @@ impl Studio {
     }
     pub fn strand_step_mode(&mut self, owner: Owner, d: i32) -> Result<()> {
         let all = envelope::MODES;
-        let now = self.strand_own_mode(owner) as usize;
+        let now = self.strand_own_mode(owner);
         let next = choices::pick(now, d, all.len(), |i| all[i])?;
         self.strand_set_mode(owner, next);
         Ok(())

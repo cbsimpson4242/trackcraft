@@ -35,12 +35,6 @@ impl Side {
             Self::B => "B",
         }
     }
-    /// Neither, A, B and back again.
-    pub fn next(now: Option<Self>, by: i32) -> Option<Self> {
-        const ALL: [Option<Side>; 3] = [None, Some(Side::A), Some(Side::B)];
-        let at = ALL.iter().position(|s| *s == now).unwrap_or(0) as i32;
-        ALL[(at + by).rem_euclid(3) as usize]
-    }
 }
 /// How the two sides change over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,13 +351,7 @@ mod tests {
         assert_eq!(blended(0.75), [0.5, 1.]);
     }
     #[test]
-    fn sides_go_round_and_defaults_stay_out_of_the_file() {
-        let mut side = None;
-        for want in [Some(Side::A), Some(Side::B), None] {
-            side = Side::next(side, 1);
-            assert_eq!(side, want);
-        }
-        assert_eq!(Side::next(None, -1), Some(Side::B));
+    fn defaults_stay_out_of_the_file() {
         assert!(Master::default().valid() && Master::default().is_default());
         let bad = Master {
             fade: f32::NAN,

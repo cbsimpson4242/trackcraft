@@ -385,7 +385,7 @@ impl Studio {
             let m = all.get_mut(id).context(NONE)?;
             let r = m.routes.iter_mut().find(|r| r.id == route);
             let r = r.context("This route is gone")?;
-            r.eased = !r.eased;
+            r.eased = choices::either(r.eased, ["At once", "Gently"])?;
             on = r.eased;
             Ok(())
         })?;

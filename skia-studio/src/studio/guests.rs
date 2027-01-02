@@ -338,9 +338,8 @@ impl Studio {
                         None => n - 1,
                     })
                 };
-                let now = part.now.map(|at| at as usize);
                 let row = |i: usize| choices::Row::new(&part.names[i]).id(i as u64);
-                let to = choices::choose(now, n, row, step)?;
+                let to = choices::choose(part.now, n, row, step)?;
                 self.guest_program(&i, part, to)?;
             }
             (5, 4) => self.guest_programs()?,

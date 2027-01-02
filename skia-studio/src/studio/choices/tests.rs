@@ -132,6 +132,33 @@ fn typing_narrows_a_list_to_what_begins_so() -> Result<()> {
     Ok(())
 }
 
+/// What is typed stays where it is, also in a list that is above its control.
+#[test]
+fn the_field_stays_in_place_while_a_list_gets_shorter() -> Result<()> {
+    let mut a = song(3)?;
+    for n in 0..30 {
+        a.now.session.routing.add(&format!("Return {n}"))?;
+    }
+    see(&mut a);
+    click(&mut a, Strip(Part::Output(0)))?;
+    for (spot, below) in [(40., true), (600., false)] {
+        let c = a.desk.choices.as_mut().context("no list")?;
+        c.spot = Some([100., spot, 120., 20.]);
+        let (y, high) = c.place(740.);
+        assert_eq!(y > spot, below);
+        for text in ["room", "zz"] {
+            a.type_text(text)?;
+            let c = a.desk.choices.as_ref().context("no list")?;
+            let now = c.place(740.);
+            assert_eq!(now.0, y, "{text}");
+            assert_eq!(now.1 < high, below, "{text}");
+            keys(&mut a, "Ctrl+Backspace")?;
+        }
+        assert_eq!(a.desk.choices.as_ref().unwrap().place(740.), (y, high));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_send_asks_for_its_bus() -> Result<()> {
     let mut a = song(3)?;

@@ -123,7 +123,6 @@ impl Editor {
 fn cycle(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
-}
 fn title(p: &Patch, i: usize) -> String {
     p.module(i)
         .map_or("None".into(), |m| format!("{} {}", i + 1, m.title()))
