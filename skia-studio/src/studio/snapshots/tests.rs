@@ -96,6 +96,18 @@ fn the_cap_counts_what_is_on_the_disk() -> Result<()> {
 }
 
 #[test]
+fn a_program_that_stands_idle_makes_no_folder() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path())?;
+    settle(&mut a)?;
+    for _ in 0..3 {
+        a.tick()?;
+    }
+    assert!(!dir.path().join("Recovery").exists());
+    Ok(())
+}
+
+#[test]
 fn snapshots_are_written_beside_the_work_and_open_in_every_way() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

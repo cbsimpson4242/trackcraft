@@ -408,13 +408,15 @@ impl Studio {
         if self.shelf.versions.tidy.as_ref().is_some_and(|t| t.is_finished()) {
             self.tidy_join();
         }
+        let desk = &self.shelf.versions;
+        if desk.tidy.is_some() || desk.chores.is_empty() {
+            return;
+        }
+        // Asking for the folder makes it, so only once there is work in it.
         let Ok(dir) = self.place("Recovery") else {
             return;
         };
         let desk = &mut self.shelf.versions;
-        if desk.tidy.is_some() || desk.chores.is_empty() {
-            return;
-        }
         let chores = std::mem::take(&mut desk.chores);
         let (memory, halt) = (desk.memory.clone(), desk.halt.clone());
         let held = self.prefs.journal.held();
