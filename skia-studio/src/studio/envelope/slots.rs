@@ -72,7 +72,7 @@ impl Studio {
         })
     }
     /// The first frame that the graph shows, and how many of them.
-    pub(super) fn curve_view(&self) -> (u64, u64) {
+    pub(in crate::studio) fn curve_view(&self) -> (u64, u64) {
         match self.curve_whole() {
             Some(w) => (0, w.len.max(1)),
             None => (self.start, self.span.max(1)),

@@ -199,7 +199,7 @@ impl Heard {
     }
 }
 impl Mark {
-    fn name(self) -> String {
+    pub fn name(self) -> String {
         match self {
             Self::Start => "Start".into(),
             Self::End => "End".into(),
@@ -210,7 +210,7 @@ impl Mark {
         }
     }
     /// Those a zone has, in the order they are stepped through.
-    fn all(z: &Zone) -> Vec<Self> {
+    pub fn all(z: &Zone) -> Vec<Self> {
         let mut out = vec![Self::Start];
         if z.repeat.is_some() {
             out.extend([Self::LoopStart, Self::LoopEnd]);
@@ -1269,6 +1269,10 @@ impl Studio {
             return Ok(());
         }
         self.marker_do(k, zone)
+    }
+    /// The keys move this marker from now on.
+    pub(in crate::studio) fn mark_choose(&mut self, mark: Mark) {
+        self.midi.inst.more.mark = mark;
     }
     fn say_zone(&mut self) {
         let Some(s) = self.inst() else { return };
