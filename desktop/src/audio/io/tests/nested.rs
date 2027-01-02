@@ -88,7 +88,7 @@ fn hardware_in_the_loop_of_a_delay_keeps_the_repeats_on_their_frames() -> Result
     let beats = |n: u32| if n < 5000 { hum(n) / 2. } else { 0. };
     let mut t = track("Echoes", 60_000, beats);
     let wire = effect(Pair(2), Pair(2), 900).modules.remove(0);
-    let loops = |k: &Kind| k.slots().len() == 2;
+    let loops = |k: &Kind| sound::rounds::loops(*k);
     for kind in Kind::ALL.into_iter().filter(loops) {
         let delay = |inside: &Module, ms: f32| {
             let mut p = holder(kind, Some((0, inside)));
@@ -119,6 +119,44 @@ fn hardware_in_the_loop_of_a_delay_keeps_the_repeats_on_their_frames() -> Result
         near(&heard[from..from + 60_000], &want, &format!("{kind:?}"));
         assert!(!quiet(&pair(&d, 2)), "{kind:?}: nothing was sent");
         assert_eq!(d.bench().allocated, 0);
+    }
+    Ok(())
+}
+/// No line of a reverb is as long as the way out to hardware and back again. So
+/// its rounds take longer, which the device says, and what comes back is the same
+/// whatever the blocks of the sound card are.
+#[test]
+fn hardware_in_the_loop_of_a_reverb_makes_its_rounds_longer() -> Result<()> {
+    let beats = |n: u32| if n < 5000 { hum(n) / 8. } else { 0. };
+    let mut t = track("Hall", 90_000, beats);
+    let wire = effect(Pair(2), Pair(2), 900).modules.remove(0);
+    for kind in [Kind::Reverb, Kind::ReverbPlus] {
+        let place = sound::rounds::place(kind).unwrap();
+        t.lane.sound = holder(kind, Some((place, &wire)));
+        let [all, more] = t.lane.sound.modules[0].round(Rate::FILE).unwrap();
+        let wire = bay::latency(900, Rate::FILE) as f64 / 48.;
+        assert!(more > wire / 2. && more < wire + 10., "{kind:?} {more} {wire}");
+        assert!(all > more, "{kind:?} {all} {more}");
+        let mut before: Option<Vec<Frame>> = None;
+        for block in [256, 64] {
+            let d = taped(4, 4, block);
+            d.bench().cable = Some(900);
+            let rig = d.rig();
+            let p = play(&rig, &song(vec![t.clone()]))?;
+            d.run(120_000);
+            let from = zero(&p);
+            let heard = pair(&d, 0)[from..from + 90_000].to_vec();
+            assert!(!quiet(&pair(&d, 2)), "{kind:?}: nothing was sent");
+            assert_eq!(d.bench().allocated, 0);
+            // It rings on behind the music, and dies down.
+            let level = |x: &[Frame]| x.iter().map(|f| f[0] * f[0]).sum::<f32>();
+            let (early, late) = (level(&heard[10_000..40_000]), level(&heard[60_000..]));
+            assert!(late > 0. && late < early / 2., "{kind:?} {early} {late}");
+            if let Some(b) = &before {
+                near(&heard, b, &format!("{kind:?}"));
+            }
+            before = Some(heard);
+        }
     }
     Ok(())
 }
