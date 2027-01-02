@@ -494,7 +494,7 @@ impl Engine {
     pub fn new(
         s: &Session,
         track: usize,
-        when: (u64, bool),
+        when: deck::When,
         map: &Arc<[session::Section]>,
         lines: &mut Vec<Line>,
     ) -> Result<Option<Self>> {
@@ -538,7 +538,7 @@ impl Engine {
                 let lane = &own.tracks[track].lane;
                 let strip = Strip::new(lane, solo && !lane.solo, &mut lines, s.rate);
                 let outs = sends::Outs::new(c, &out.spouts, &mut lines, s.rate);
-                let source = Source::made(&own, track, when, map, (lines, modulation), true)?;
+                let source = Source::made(&own, track, when.on(&own), map, (lines, modulation), true)?;
                 Ok(Cell {
                     id: c.id,
                     names,
@@ -1033,9 +1033,18 @@ impl Source {
             self.mouth.iter_mut().for_each(|m| m.resume());
         }
         self.keep_hand(old, anew);
+        // No jump follows, so nobody tells the devices what is held.
+        let straight = self.next.is_some();
+        if straight {
+            self.rack.straight(&mut old.rack);
+        }
         let whole = self.handed && self.rack.go_on(&mut old.rack);
         if !whole && !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
+        }
+        if straight {
+            let notes = self.notes.as_ref();
+            self.rack.recall(&old.rack, &mut |k| notes.into_iter().for_each(|n| n.each_down(k)));
         }
         // A rack that goes on still speaks to the old followers.
         for (id, ear) in self.modulation.iter().flat_map(|m| m.modules()) {

@@ -146,11 +146,9 @@ impl Studio {
             tool("Blend", "Fade out", ms(false), c.fade_out.is_some()),
             tool("Blend", "Crossfade", "Overlap", false),
             tool("Blend", "Clear fades", "Reset", false),
-            tool("Takes", "Comp group", l.comp_group, l.comp_group > 0),
-            tool("Takes", "Comp region", "Apply", false),
-            tool("Takes", "Stretch", "±10%", false),
+            tool("Length", "Stretch", "±10%", false),
             tool(
-                "Takes",
+                "Length",
                 "Fit to bar",
                 self.now.session.section(c.start).signature(),
                 false,
@@ -205,15 +203,15 @@ impl Studio {
     pub(super) fn clip_tool(&mut self, k: usize, d: i32) -> Result<()> {
         match k {
             1 => return self.action(Duplicate),
-            10 | 11 => return self.fit_length(k == 11, d),
-            15 => return self.stems(),
-            20 => return self.wave_normalize(d < 0),
-            21 => {
+            8 | 9 => return self.fit_length(k == 9, d),
+            13 => return self.stems(),
+            18 => return self.wave_normalize(d < 0),
+            19 => {
                 return self.wave_warp(Edit::Reverse, "Reversing", "Reversed   •   Ctrl+Z to undo")
             }
-            22 => return self.wave_extend_next(),
-            23 => return self.wave_consolidate(),
-            24..=28 => return self.bounce_row(k - 24),
+            20 => return self.wave_extend_next(),
+            21 => return self.wave_consolidate(),
+            22..=26 => return self.bounce_row(k - 22),
             _ => {}
         }
         let at = self.cursor;
@@ -228,7 +226,7 @@ impl Studio {
             let c = &mut t.lane.clips[j];
             let (lo, hi) = c.elastic_bounds().unwrap_or((0, available));
             let len = c.len;
-            let before = matches!(k, 2 | 4 | 5 | 7 | 18 | 19).then(|| c.clone());
+            let before = matches!(k, 2 | 4 | 5 | 7 | 16 | 17).then(|| c.clone());
             match k {
                 0 => s.edit(i, j, "Group split", at)?,
                 2 => {
@@ -253,11 +251,9 @@ impl Studio {
                     c.fade_in = None;
                     c.fade_out = None;
                 }
-                8 => t.lane.comp_group = (t.lane.comp_group as i32 + d).rem_euclid(17) as u8,
-                9 => s.edit(i, j, "Comp", 0)?,
-                12 | 13 => {
+                10 | 11 => {
                     for part in &mut t.lane.clips {
-                        let by = if k == 12 { -1. } else { 1. };
+                        let by = if k == 10 { -1. } else { 1. };
                         let to = tempo::beat(&map, part.start as f64) + by;
                         ensure!(to >= -1e-6, "Already at start");
                         let to = tempo::frame(&map, to);
@@ -265,12 +261,12 @@ impl Studio {
                         part.start = to;
                     }
                 }
-                14 => {
+                12 => {
                     s.tracks.remove(i);
                 }
-                16 => c.level.shape.0 = c.level.shape.0.step(d),
-                17 => c.level.shape.1 = c.level.shape.1.step(d),
-                18 => {
+                14 => c.level.shape.0 = c.level.shape.0.step(d),
+                15 => c.level.shape.1 = c.level.shape.1.step(d),
+                16 => {
                     let db = 20. * c.level.gain.max(1e-4).xlog10() + d as f32;
                     c.level.gain = if db < -72. {
                         0.
@@ -278,7 +274,7 @@ impl Studio {
                         10f32.xpowf(db / 20.).min(session::level::MAX_GAIN)
                     };
                 }
-                19 => {
+                17 => {
                     let pan = (c.level.pan * 100.).round() + d as f32 * 5.;
                     c.level.pan = (pan / 100.).clamp(-1., 1.);
                 }
@@ -331,9 +327,9 @@ mod tests {
         a.action(Tool(4))?;
         assert!(a.now.session.tracks[0].lane.clips[0].fade_in.is_some());
         let id = a.now.id;
-        assert!(a.action(Tool(12)).is_err());
+        assert!(a.action(Tool(10)).is_err());
         assert_eq!(a.now.id, id);
-        a.action(Tool(14))?;
+        a.action(Tool(12))?;
         assert_eq!(a.now.session.tracks.len(), 5);
         a.action(Undo)?;
         assert_eq!(a.now.session.tracks.len(), 6);
@@ -382,9 +378,9 @@ fn clip_tools_at_their_end_say_so() -> Result<()> {
     a.clip_tool(2, -1)?;
     assert_eq!(at(&a), 480);
     for _ in 0..20 {
-        a.clip_tool(19, 1)?;
+        a.clip_tool(17, 1)?;
     }
-    refused(&mut a, 19, 1, "at its end")
+    refused(&mut a, 17, 1, "at its end")
 }
 #[cfg(test)]
 #[test]
