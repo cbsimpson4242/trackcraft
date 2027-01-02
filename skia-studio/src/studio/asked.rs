@@ -177,6 +177,7 @@ const ASKED: &[Line] = &[
     ("mute, silence track, turn off track", "track.mute mixer.mute rest.track", "panel.track-head page.mixer page.rest"),
     ("solo, only one track, hear one", "track.solo track.solo-only track.clear-solos", "panel.track-head page.mixer"),
     ("delete track, remove track", "track.delete track.mute", "panel.track-head page.arranger"),
+    ("send track, send reverb, send echo, send bus, reverb bus, share reverb", "mixer.add-send go.routing", "page.buses page.mixer"),
     ("group, folder, submix, bus", "track.group go.routing mixer.add-send", "page.folders page.buses"),
     ("rename, name track", "track.rename arrange.name", "panel.track-head panel.inspector"),
     ("color, colour", "track.color-next arrange.color-next view.note-colors", "panel.track-head guide.note-colors"),

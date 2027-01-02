@@ -12,7 +12,7 @@ use crate::studio::{
 use anyhow::{Context as _, Result};
 
 /// A question, the commands that answer it and the topics that do.
-const NEWCOMER: [(&str, &str, &str); 50] = [
+const NEWCOMER: [(&str, &str, &str); 51] = [
     ("how do I make it louder", "go.mixer", "page.mixer"),
     ("why is there no sound", "go.audio", "guide.no-sound"),
     ("record my voice", "transport.record", "page.recording guide.audio-hardware"),
@@ -63,6 +63,8 @@ const NEWCOMER: [(&str, &str, &str); 50] = [
     ("mute a track", "track.mute", "panel.track-head page.mixer"),
     ("delete a track", "track.delete", "panel.track-head page.arranger"),
     ("start over", "file.new", "page.files guide.first-song"),
+    // One that came up later.
+    ("send these tracks to a reverb", "mixer.add-send", "page.buses"),
 ];
 
 fn found(a: &mut Studio, query: &str) -> Result<Vec<String>> {
