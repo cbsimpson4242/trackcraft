@@ -105,6 +105,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_fade_sets_out_and_arrives_without_a_corner() {
+        assert_eq!((rounded(0.0), rounded(1.0)), (0.0, 1.0));
+        let all: Vec<f32> = (-2..=258).map(|i| rounded((i as f32 / 256.0).clamp(0.0, 1.0))).collect();
+        assert!(all.windows(2).all(|w| w[0] <= w[1]));
+        // A straight line has corners of 1 / 256 at its ends.
+        let corner = |w: &[f32]| (w[2] - 2.0 * w[1] + w[0]).abs();
+        assert!(all.windows(3).all(|w| corner(w) < 1e-4));
+        // One way and back come to the whole, so two sounds may cross over.
+        assert!((0..=256).all(|i| (rounded(i as f32 / 256.0) + rounded(1.0 - i as f32 / 256.0) - 1.0).abs() < 1e-6));
+    }
+    #[test]
     fn a_glide_begins_at_rest_and_arrives_at_the_value_itself() {
         let mut g = Glide::<1>::new(4);
         assert!(!g.moving() && !g.open() && g.place().is_none());

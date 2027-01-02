@@ -126,7 +126,9 @@ impl Rack {
     /// It is for the same sound, and may go on as a whole.
     pub(in crate::audio) fn as_it_was(&self, old: &Self) -> bool {
         let Some(made) = &self.made else { return false };
-        let plain = self.hosted.is_none() && !self.outboard && !self.writes;
+        // A plug-in that hears its last frames twice would have them twice in all
+        // that it holds, and a fade around its restart would be there too soon.
+        let plain = !self.outboard && !self.writes;
         self.made == old.made && (plain || made.repeats())
     }
     /// Whether everything in it that is late goes on.

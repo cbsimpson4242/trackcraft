@@ -167,6 +167,15 @@ mod tests {
                 }
             }
         }
+        // What the last one has is later in there. What both have comes from the
+        // one before, and nothing is left out.
+        let (late, buf) = (w.all[2].seam.clone(), &mut buf[..500 * 2]);
+        let place = |s: &Arc<Seam>| (Some(0), if Arc::ptr_eq(s, &late) { 50 } else { 0 });
+        w.read(place, 100, buf);
+        for (i, x) in buf.iter().enumerate() {
+            let more = if i < 296 * 2 { 0 } else { 100 };
+            assert_eq!(*x, (200 + i + more) as f32, "{i}");
+        }
         assert!(w.done(355).is_none());
         assert_eq!(w.done(356).map(|p| p.at), Some(100));
         assert!(w.done(356).is_none());
