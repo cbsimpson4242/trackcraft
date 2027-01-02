@@ -14,8 +14,8 @@ use crate::{
     session::Rate,
 };
 
-/// A track whose devices are moved by what the sheet of an older project held.
-fn moved(kind: Kind, depths: [f32; 4]) -> Result<Session> {
+/// A track of an older project, with the sheet that moves its device.
+fn sheet(kind: Kind, depths: [f32; 4]) -> Result<Session> {
     let mut sound = Patch {
         enabled: true,
         macros: [0.3, 0., 0., 0.],
@@ -43,11 +43,24 @@ fn moved(kind: Kind, depths: [f32; 4]) -> Result<Session> {
     }
     let mut s = session(track("Polysynth", Default::default())?);
     s.tracks[0].lane.sound = sound;
+    Ok(s)
+}
+/// The same with what the sheet was turned into.
+fn moved(kind: Kind, depths: [f32; 4]) -> Result<Session> {
+    let mut s = sheet(kind, depths)?;
     let said = s.bring_up_to_date();
     assert!(said.kept.is_empty(), "{said:?}");
     let gentle = s.tracks[0].lane.modulation.list.iter().flat_map(|m| &m.routes);
     assert_eq!(gentle.filter(|r| r.eased).count(), 4);
     Ok(s)
+}
+
+/// Nothing but what is played live.
+fn quiet(s: &mut Session) -> Result<()> {
+    let mut seq = s.tracks[0].sequence()?;
+    seq.notes.clear();
+    let bank = s.tracks[0].bank.clone();
+    s.reinstrument(0, seq, bank)
 }
 
 #[test]
@@ -71,6 +84,7 @@ fn gentle_routes_go_on_while_a_key_is_held() -> Result<()> {
     for rate in [48_000, 96_000] {
         let mut s = moved(Kind::Gain, [0., 0.4, 0., 0.1])?;
         s.chosen = Rate::try_from(rate).map_err(anyhow::Error::msg)?;
+        quiet(&mut s)?;
         let hold = [(10, Act::On(60)), (170, Act::Off(60))];
         let still = Player::new(&s, 256)?.play(200, &hold)?;
         let top = still.heard.iter().fold(0f32, |m, f| m.max(f[0].abs()));
@@ -80,6 +94,33 @@ fn gentle_routes_go_on_while_a_key_is_held() -> Result<()> {
             let most = far(&still.heard, &p.heard);
             println!("{what} at {rate}: {most} of {top}");
             assert!(top > 0.01 && most < top * 1e-3, "{what} at {rate}: {most} of {top}");
+        }
+    }
+    Ok(())
+}
+/// And all of it is to the bit what the sheet did there.
+#[test]
+fn gentle_routes_do_what_the_sheet_did_under_the_hands() -> Result<()> {
+    let acts = [
+        (10, Act::On(60)),
+        (40, Act::Edit(|s| s.tracks[0].lane.name.push('x'))),
+        (80, Act::Start(0)),
+        (150, Act::Off(60)),
+    ];
+    for kind in [Kind::Gain, Kind::EqPlus] {
+        for rate in [44_100, 48_000, 96_000] {
+            let depths = [0.1, 0.2, 0.15, 0.1];
+            let heard = [sheet(kind, depths)?, moved(kind, depths)?].map(|mut s| {
+                s.chosen = Rate::try_from(rate).map_err(anyhow::Error::msg)?;
+                quiet(&mut s)?;
+                Ok::<_, anyhow::Error>(Player::new(&s, 256)?.play(180, &acts)?.heard)
+            });
+            let [old, new] = heard;
+            let (old, new) = (old?, new?);
+            assert!(old.iter().any(|f| f[0].abs() > 0.01));
+            let same = |(a, b): (&[f32; 2], &[f32; 2])| a.map(f32::to_bits) == b.map(f32::to_bits);
+            let apart = old.iter().zip(&new).position(|x| !same(x));
+            assert_eq!(apart, None, "{kind:?} at {rate}");
         }
     }
     Ok(())
