@@ -162,6 +162,44 @@ fn plays_count_from_the_launch_and_a_relaunch_starts_over() -> Result<()> {
     Ok(())
 }
 
+/// Conditions that go by the note before begin anew in every round of a slot,
+/// as in the arrangement: launched, looped, launched again and printed.
+#[test]
+fn notes_go_by_the_one_before_in_every_round_of_a_slot() -> Result<()> {
+    let mut seq = Sequence::new(120, 1);
+    seq.notes = vec![
+        when(0, |o| o.occurrence = Occurrence::OtherKey),
+        when(480, |o| o.occurrence = Occurrence::SameKey),
+        when(960, |o| o.occurrence = Occurrence::OtherKey),
+    ];
+    let heard = [true, true, false];
+    let s = stage(vec![(seq.clone(), vec![Some(clip(0, FULL))])], 3)?;
+    let mut rig = Rig::new(&s, 0, false)?;
+    rig.run(FULL + 12_000)?;
+    rig.send(Command::Press(0, 0));
+    rig.run(5 * FULL)?;
+    let at = rig.steps()[0].2;
+    assert_eq!(play(&rig.heard, 0), heard);
+    for k in 0..3 {
+        assert_eq!(play(&rig.heard, at + k * FULL), heard, "{k}");
+    }
+    assert_prints(&s, &rig, 5 * FULL, false, "the note before")?;
+    // With "Same key" at the start the round begins in silence, and so does the
+    // next one, although the same key was heard at the end of this one.
+    seq.notes[0].ops.occurrence = Occurrence::SameKey;
+    seq.notes[1].ops.occurrence = Occurrence::Always;
+    seq.notes[2].ops.occurrence = Occurrence::SameKey;
+    let s = stage(vec![(seq, vec![Some(clip(0, FULL))])], 1)?;
+    let mut rig = Rig::new(&s, 0, false)?;
+    rig.send(Command::Press(0, 0));
+    rig.run(3 * FULL)?;
+    for k in 0..3 {
+        assert_eq!(play(&rig.heard, k * FULL), [false, true, true], "{k}");
+    }
+    assert_prints(&s, &rig, 3 * FULL, false, "silent at first")?;
+    Ok(())
+}
+
 #[test]
 fn a_loop_inside_a_clip_counts_its_way_in_as_the_first_play() -> Result<()> {
     // In at the second bar, then the third and fourth again and again.

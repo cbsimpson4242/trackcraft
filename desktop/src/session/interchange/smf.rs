@@ -1053,7 +1053,7 @@ pub(super) fn bytes(
     file.tracks.push(lead.finish(end));
     let mut next = 0u8;
     let mut rich = BTreeSet::new();
-    let (mut parts, mut zoned) = (0, 0u8);
+    let (mut parts, mut zoned, mut channels) = (0, 0u8, false);
     for t in &s.tracks {
         let Ok(seq) = t.sequence() else { continue };
         let notes = sung(s, t, effects)?;
@@ -1164,6 +1164,7 @@ pub(super) fn bytes(
             let names: Vec<_> = left.iter().map(|l| l.name().to_lowercase()).collect();
             rich.insert((l.name.clone(), names.join(" and ")));
         }
+        channels |= seq.notes.iter().any(|n| !n.ops.mute && n.ops.channel > 0);
         let last = notes.iter().map(|n| tick(n.note.1)).max().unwrap_or(0);
         file.tracks.push(e.finish(end.max(last)));
     }
@@ -1173,6 +1174,9 @@ pub(super) fn bytes(
         report.lost(format!(
             "The {lanes} of single notes on {name:?}, which MIDI has no messages for"
         ));
+    }
+    if channels {
+        report.lost("MIDI channels of single notes, as every track of the file has one of its own");
     }
     if zoned > 0 {
         report.kept(format!(

@@ -129,7 +129,24 @@ pub(super) fn last(seed: u64, plain: bool, s: &mut Session) -> Result<()> {
     loops(&mut Dice::new(seed + 21_000), s)?;
     waves(&mut Dice::new(seed + 22_000), s);
     rooms(&mut Dice::new(seed + 23_000), s)?;
-    sidechains(&mut Dice::new(seed + 24_000), s)
+    sidechains(&mut Dice::new(seed + 24_000), s)?;
+    nears(&mut Dice::new(seed + 25_000), s);
+    Ok(())
+}
+/// Notes on channels of their own, some of which go by the notes before them.
+fn nears(d: &mut Dice, s: &mut Session) {
+    use session::notefx::Occurrence;
+    let all: Vec<_> = Occurrence::ALL.into_iter().filter(|o| o.of_notes()).collect();
+    for q in s.tracks.iter_mut().filter_map(|t| t.lane.sequence.as_mut()) {
+        for n in &mut q.notes {
+            if d.one(4) {
+                n.ops.channel = d.of(3) as u8;
+            }
+            if d.one(5) {
+                n.ops.occurrence = d.pick(&all);
+            }
+        }
+    }
 }
 /// Waves that are worked out for every frame, have a length of their own or only
 /// turn down, and spaces that are added to the sound.

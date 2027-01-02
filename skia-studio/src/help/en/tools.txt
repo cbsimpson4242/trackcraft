@@ -126,7 +126,7 @@ see: page.operators, page.events, page.event-curves, page.groove
 Conditions for the events of an audio clip: how likely an event plays, in which passes of the loop, and how often it repeats inside its length. They follow the same rules as [page.operators|operators on notes].
 Choose events in the audio editor, and press <events.panel> until the page with operators is beside them. With them a short loop of drums or voices goes on changing.
 - Chance is how likely the event plays in a pass. It is decided anew in every pass, but always the same way for the same seed, so an export sounds like playback. <events.seed> lets all choices of the clip fall differently.
-- A condition lets the event play in the first pass only, in all but the first, in fills or outside of them, or depending on whether the event before it played. <events.fills> says when the project plays fills.
+- A condition lets the event play in the first pass only, in all but the first, in fills or outside of them, or depending on whether the event before it played. An event has no key and no channel, so the conditions that compare those are there for notes alone. <events.fills> says when the project plays fills.
 - A pattern of passes has a length of up to eight. <events.pass> marks one of them, and <events.pass-switch> lets the event play or rest in it.
 - Repeats start the event several times inside its length, or at a steady rate such as every thirty-second note. They can speed up or slow down, and grow louder or fade.
 <events.slice-operators> gives a chance or repeats to the pieces that the next slicing makes, for quick variations of a drum loop.

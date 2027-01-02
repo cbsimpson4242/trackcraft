@@ -2,7 +2,7 @@
 //! What the colours of notes say, and what lies behind them. Each window
 //! remembers its own choice, with its tools. Nothing here is in the project.
 //!
-//! A note does not carry a channel of its own: it goes out on the one of its
+//! A note carries a channel of its own, mostly the first. It goes out on the one of its
 //! track, unless a note effect of the track sends it to another.
 use super::*;
 use crate::{
@@ -259,7 +259,10 @@ impl<'a> Ink<'a> {
             Tint::Pitch => Some(u16::from(n.key % 12)),
             Tint::Channel => Some(match self.out {
                 Some(o) => o.channel.into(),
-                None => sent(self.track.map_or(&[], chain), n, 0).clamp(0, 15) as u16,
+                None => {
+                    let own = i16::from(n.ops.channel);
+                    sent(self.track.map_or(&[], chain), n, own).clamp(0, 15) as u16
+                }
             }),
             Tint::Layer => self.places.find(n),
         }

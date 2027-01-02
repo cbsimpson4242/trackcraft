@@ -1749,6 +1749,7 @@ impl Roll {
                     Change::Repeats(_) => n.ops.repeats = ops.repeats,
                     Change::Timing(_) => n.ops.curve = ops.curve,
                     Change::Loudness(_) => n.ops.ramp = ops.ramp,
+                    Change::Channel(_) => n.ops.channel = ops.channel,
                     Change::Clear => {
                         let layer = n.ops.layer;
                         n.ops = ops;

@@ -54,11 +54,10 @@ fn chance(d: &mut Draw<'_>, o: &Operators, x: f32, y: f32) {
 }
 /// A diamond: full if it plays then, empty if it plays at all other times.
 fn condition(d: &mut Draw<'_>, o: &Operators, x: f32, y: f32) {
-    use Occurrence::{NotFill, NotFirst, NotPrevious};
     let m = SIGN / 2.;
     let around = |r: f32| [(x + m, y + m - r), (x + m + r, y + m), (x + m, y + m + r), (x + m - r, y + m)];
     d.poly(&around(m), TEXT);
-    if matches!(o.occurrence, NotFirst | NotFill | NotPrevious) {
+    if o.occurrence.turned() {
         d.poly(&around(m - 1.8), INK);
     }
 }

@@ -194,6 +194,9 @@ impl Studio {
                 // All of them get what follows the first one's.
                 let mut o = s.events()[picks[0]].acts();
                 Change::When(d).apply(&mut o)?;
+                while o.occurrence.of_notes() {
+                    Change::When(d).apply(&mut o)?;
+                }
                 let to = o.occurrence;
                 return self.events_turn(&format!("Condition: {}", to.name()), |o| {
                     o.occurrence = to;

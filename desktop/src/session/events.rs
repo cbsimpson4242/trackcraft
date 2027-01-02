@@ -666,7 +666,7 @@ impl Clip {
             && self.curves.iter().all(|c| known(&c.param) && !automation::dice::diced(&c.points))
             && self.elastic.as_ref().is_none_or(|w| w.valid(self, frames))
             && fades.all(|(a, b)| a < b && b <= frames)
-            && t.ops.valid()
+            && t.ops.valid_event()
             && !t.ops.mute
             && names(&t.name)
             && t.onsets.as_ref().is_none_or(|o| {

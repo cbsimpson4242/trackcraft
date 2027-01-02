@@ -184,9 +184,16 @@ pub enum Occurrence {
     /// Only if the notes before it in this play were heard, or were not.
     Previous,
     NotPrevious,
+    /// Only if the notes that were heard last before it in this play have one on
+    /// the same key, or have none there.
+    SameKey,
+    OtherKey,
+    /// The same for the MIDI channel that notes carry.
+    SameChannel,
+    OtherChannel,
 }
 impl Occurrence {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::Always,
         Self::First,
         Self::NotFirst,
@@ -194,7 +201,21 @@ impl Occurrence {
         Self::NotFill,
         Self::Previous,
         Self::NotPrevious,
+        Self::SameKey,
+        Self::OtherKey,
+        Self::SameChannel,
+        Self::OtherChannel,
     ];
+    /// Whether it asks for something that only notes have.
+    pub fn of_notes(self) -> bool {
+        use Occurrence::*;
+        matches!(self, SameKey | OtherKey | SameChannel | OtherChannel)
+    }
+    /// Whether it is the opposite of another one.
+    pub fn turned(self) -> bool {
+        use Occurrence::*;
+        matches!(self, NotFirst | NotFill | NotPrevious | OtherKey | OtherChannel)
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Always => "Always",
@@ -204,6 +225,10 @@ impl Occurrence {
             Self::NotFill => "No fill",
             Self::Previous => "Prev played",
             Self::NotPrevious => "Prev silent",
+            Self::SameKey => "Same key",
+            Self::OtherKey => "Other key",
+            Self::SameChannel => "Same channel",
+            Self::OtherChannel => "Other channel",
         }
     }
 }
@@ -229,6 +254,10 @@ pub struct Operators {
     /// for that.
     #[serde(skip_serializing_if = "steady")]
     pub rate: u16,
+    /// The MIDI channel that a note goes out on, from zero. What plays it and
+    /// its note effects can go by that.
+    #[serde(skip_serializing_if = "lowest")]
+    pub channel: u8,
     /// The clip that the note belongs to while a roll shows several of them.
     /// Zero, and never saved, anywhere else.
     #[serde(skip)]
@@ -236,6 +265,34 @@ pub struct Operators {
 }
 fn steady(rate: &u16) -> bool {
     *rate == 0
+}
+fn lowest(channel: &u8) -> bool {
+    *channel == 0
+}
+/// The notes that were heard at one moment: their keys and their channels.
+#[derive(Clone, Copy, Default)]
+struct Struck {
+    keys: u128,
+    channels: u16,
+}
+impl Struck {
+    fn add(&mut self, n: &Note) {
+        self.keys |= 1 << (n.key & 127);
+        self.channels |= 1 << (n.ops.channel & 15);
+    }
+    /// What a condition asks of a note with these before it. Where there are
+    /// none, nothing is the same.
+    fn meets(&self, n: &Note) -> bool {
+        let key = self.keys >> (n.key & 127) & 1 != 0;
+        let channel = self.channels >> (n.ops.channel & 15) & 1 != 0;
+        match n.ops.occurrence {
+            Occurrence::SameKey => key,
+            Occurrence::OtherKey => !key,
+            Occurrence::SameChannel => channel,
+            Occurrence::OtherChannel => !channel,
+            _ => true,
+        }
+    }
 }
 impl Default for Operators {
     fn default() -> Self {
@@ -249,11 +306,13 @@ impl Default for Operators {
             cycles: 1,
             mask: u8::MAX,
             rate: 0,
+            channel: 0,
             layer: 0,
         }
     }
 }
 impl Operators {
+    pub const CHANNELS: u8 = 16;
     pub const MAX_REPEATS: u8 = 32;
     pub const MAX_CYCLES: u8 = 8;
     /// Most attacks that a rate makes. The last of them lasts to the end.
@@ -273,6 +332,11 @@ impl Operators {
             && self.ramp.unsigned_abs() <= 100
             && (1..=Self::MAX_CYCLES).contains(&self.cycles)
             && (self.rate == 0 || RATES.iter().any(|r| r.0 == self.rate as u32))
+            && self.channel < Self::CHANNELS
+    }
+    /// The same for an event of audio, which has neither a key nor a channel.
+    pub(super) fn valid_event(&self) -> bool {
+        self.valid() && !self.occurrence.of_notes() && self.channel == 0
     }
     /// Whether play number `cycle` is one of the chosen ones.
     pub fn recurs(&self, cycle: u32) -> bool {
@@ -340,6 +404,8 @@ impl Operators {
                 Occurrence::NotFill => !fill(),
                 Occurrence::Previous => previous(),
                 Occurrence::NotPrevious => !previous(),
+                // The one who plays notes looks at those itself; see `Struck`.
+                _ => true,
             }
     }
     /// Short text for each operator in use.
@@ -358,6 +424,9 @@ impl Operators {
         }
         if self.occurrence != Occurrence::Always {
             out.push(self.occurrence.name().into());
+        }
+        if self.channel > 0 {
+            out.push(format!("channel {}", self.channel + 1));
         }
         if self.cycles > 1 && (0..self.cycles as u32).any(|i| !self.recurs(i)) {
             let on: Vec<_> = (0..self.cycles as u32)
@@ -2801,15 +2870,19 @@ impl Plan {
             }
             input.push(Event {
                 expression,
+                channel: n.ops.channel,
                 ..Event::on(a, id, n.key, velocity, b - a)
             });
             input.push(Event::off(b, id));
         };
         // Whether anything played at the last attack, and at this one.
         let (mut previous, mut now, mut tick) = (false, None, 0);
+        // The notes that were heard last before this attack, and those of it.
+        let (mut last_struck, mut struck) = (None, None::<Struck>);
         for n in &self.notes[self.own_notes(first, last)] {
             if n.tick != tick {
                 previous = now.take().unwrap_or(previous);
+                last_struck = struck.take().or(last_struck);
                 tick = n.tick;
             }
             let o = &n.ops;
@@ -2822,11 +2895,13 @@ impl Plan {
                 let at = span.song.frame(at - span.from as i64);
                 self.play.fills(&self.sections, at)
             };
-            let on = o.plays((seed, span.cycle), id, || previous, fill);
+            let on = o.plays((seed, span.cycle), id, || previous, fill)
+                && last_struck.unwrap_or_default().meets(n);
             now = Some(now.unwrap_or(false) || on);
             if !on {
                 continue;
             }
+            struck.get_or_insert_default().add(n);
             let (at, len) = (n.tick as Time * SUB, n.len as Time * SUB);
             if o.attacks(n.len as f64) <= 1 {
                 note(at, at + len, id, n.velocity, n);
@@ -2874,6 +2949,8 @@ mod more_tests;
 mod meet_tests;
 #[cfg(test)]
 mod moving_tests;
+#[cfg(test)]
+mod near_tests;
 #[cfg(test)]
 mod nest_tests;
 #[cfg(test)]
@@ -3298,10 +3375,10 @@ mod tests {
         assert!(out.len() < 200_000);
     }
 
-    fn plan(seq: &Sequence, play: Play) -> Plan {
+    pub(super) fn plan(seq: &Sequence, play: Play) -> Plan {
         Plan::new(seq, 0, play, Session::default().sections().into())
     }
-    fn span(cycle: u32) -> Span {
+    pub(super) fn span(cycle: u32) -> Span {
         Span {
             start: 96_000 * cycle as u64,
             from: 0,
@@ -3315,7 +3392,7 @@ mod tests {
         }
     }
     /// Attacks of one pass as (tick, key, velocity), at 120 BPM.
-    fn heard(plan: &Plan, span: Span) -> Vec<(u64, u8, u8)> {
+    pub(super) fn heard(plan: &Plan, span: Span) -> Vec<(u64, u8, u8)> {
         let mut out = vec![];
         plan.pass(span).advance(u64::MAX / 4, |c| {
             if c.on {
@@ -3324,7 +3401,7 @@ mod tests {
         });
         out
     }
-    fn bar(notes: &[(u32, u8, Operators)]) -> Sequence {
+    pub(super) fn bar(notes: &[(u32, u8, Operators)]) -> Sequence {
         let mut seq = Sequence::new(120, 1);
         seq.notes = notes
             .iter()
@@ -3340,7 +3417,7 @@ mod tests {
         assert!(seq.valid());
         seq
     }
-    fn ops(change: impl FnOnce(&mut Operators)) -> Operators {
+    pub(super) fn ops(change: impl FnOnce(&mut Operators)) -> Operators {
         let mut o = Operators::default();
         change(&mut o);
         o

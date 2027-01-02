@@ -218,6 +218,7 @@ pub enum Change {
     Repeats(i8),
     Timing(i8),
     Loudness(i8),
+    Channel(i8),
     Clear,
 }
 impl Change {
@@ -256,6 +257,9 @@ impl Change {
             }
             Self::Timing(d) => o.curve = signed(o.curve, d as i32),
             Self::Loudness(d) => o.ramp = signed(o.ramp, d as i32),
+            Self::Channel(d) => {
+                o.channel = step_by(o.channel, d as i32, 1, 0, Operators::CHANNELS as i32 - 1)
+            }
             Self::Clear => {
                 let layer = o.layer;
                 *o = Operators {
@@ -581,6 +585,7 @@ impl Studio {
                         value == "Plays" && o.cycles > 1,
                     ));
                 }
+                out.push(tool("Goes out on", "Channel", o.channel + 1, o.channel > 0));
                 out
             }
             Page::Groove => {
@@ -1312,6 +1317,7 @@ impl Studio {
             9 => Change::Timing(d),
             10 => Change::Loudness(d),
             11 => return self.action(Action::Tab(Tab::Notes)),
+            20 => Change::Channel(d),
             _ => Change::Turn(i as u8 - 12),
         };
         self.roll_command(Key::Operate(change))

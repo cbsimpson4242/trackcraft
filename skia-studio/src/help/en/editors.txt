@@ -290,7 +290,7 @@ title: Colors of notes
 see: page.piano, page.note-tools, page.layers, page.tools, guide.sound-behind
 Notes have the color of their clip or track. They can show something else instead: the channel that they are sent on, their pitch class, how hard they are played, or the layer, the pad or the zone that plays them.
 <view.note-colors> goes to the next way and <view.note-colors-back> to the one before. The View page of the [page.note-tools|note tools] has the same as “Colors”. The choice counts for the piano roll and for every small picture of notes: in clips, in the launcher and in the lanes of takes. Each window keeps its own, and nothing in the project changes.
-- Channel: the channel of the MIDI output of the track, or the one that its note effects “To channel” send the note to.
+- Channel: the channel of the MIDI output of the track. Without one it is the channel of the note, or the one that its note effects “To channel” send it to.
 - Pitch: C is always the same color, in every octave.
 - Velocity: soft notes have a cool color and loud ones a warm one.
 - Layer or pad: the first layer, pad, sample zone or slice that takes the note. Notes that none of them takes are gray, and so are all notes of a track without any.
@@ -359,10 +359,18 @@ While an automation curve or a modulator is chosen for a step, it moves the valu
 # page.operators
 title: Note operators
 see: page.piano, page.event-operators, page.launcher, page.notefx
-Conditions for single notes: how likely a note plays, how often it repeats inside its length, and in which passes of the loop it plays.
+Conditions for single notes: how likely a note plays, how often it repeats inside its length, in which passes of the loop it plays, and after which notes.
 Select notes in the piano roll, then set them here or with their keys. Chance is decided anew in every pass, but always the same way for the same seed. An export therefore sounds like playback. Another seed gives other choices.
 The loop length is the number of passes after which the pattern of played and skipped passes starts again. “On fill” notes play in the bars that the groove page calls fills.
-! notes.operators notes.chance-* notes.repeats-* notes.condition-*
+## By the note before
+Some conditions look at the notes that come before in the same clip. Notes that begin together count as one moment, and they are never compared with each other.
+- “Prev played” and “Prev silent” ask whether anything was heard at the moment before.
+- “Same key” plays only if one of the notes that were heard last has the same key, and “Other key” only if none of them has. Notes that were left out by chance or by a condition do not count, and the search goes on behind them.
+- “Same channel” and “Other channel” ask the same about the MIDI channel of the notes, which is set under “Channel”.
+Every pass begins anew: when a loop comes round or a clip is launched, nothing was heard before the first note. So “Same key” and “Same channel” stay silent there, and “Other key” and “Other channel” play. Notes are compared as they stand in the clip, before note effects change them. All of this is the same while you listen, in a bounce and in an export.
+## The channel of a note
+Every note carries a MIDI channel, the first if you choose no other. Plug-ins get the note on it, and note effects such as the [notefx.ChannelFilter|channel filter] and the [notefx.Chord|chord effect] can go by it. An instrument outside gets all notes on the channel that is chosen for the track.
+! notes.operators notes.chance-* notes.repeats-* notes.condition-* notes.channel-*
 
 # page.groove
 title: Groove

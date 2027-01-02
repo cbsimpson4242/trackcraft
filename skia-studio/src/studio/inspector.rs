@@ -101,6 +101,8 @@ pub enum Field {
     Repeats,
     When,
     NoteMute,
+    /// The MIDI channel that notes carry.
+    Sent,
     /// Of the chosen points of a curve, wherever that is.
     Range,
     Dice,
@@ -542,6 +544,13 @@ impl Studio {
                 Field::NoteMute,
                 "Mute",
                 agree(all().map(|n| n.ops.mute), |m| on_off(*m)),
+                true,
+            );
+            row(
+                N,
+                Field::Sent,
+                "Channel",
+                agree(all().map(|n| n.ops.channel), |c| (c + 1).to_string()),
                 true,
             );
         }
@@ -1450,6 +1459,7 @@ impl Studio {
                 | Field::Repeats
                 | Field::When
                 | Field::NoteMute
+                | Field::Sent
                 | Field::Range
                 | Field::Dice
                 | Field::Event(_)
@@ -1779,7 +1789,8 @@ impl Studio {
                 | Field::Chance
                 | Field::Repeats
                 | Field::When
-                | Field::NoteMute,
+                | Field::NoteMute
+                | Field::Sent,
                 _,
             ) => return self.inspect_notes(f, &change),
             (Field::Event(_) | Field::EventTurn, _) => return self.events_inspect(f, &change),
@@ -2366,6 +2377,14 @@ impl Studio {
                     let all = Occurrence::ALL;
                     let at = all.iter().position(|x| *x == lead).unwrap_or(0) as i32;
                     n.ops.occurrence = all[(at + d).rem_euclid(all.len() as i32) as usize];
+                }
+                (Field::Sent, Change::Set(t)) => n.ops.channel = set(t, 1., 16.)? as u8 - 1,
+                (Field::Sent, Change::Add(t)) => {
+                    let to = n.ops.channel as f64 + number(t)?.0;
+                    n.ops.channel = to.round().clamp(0., 15.) as u8;
+                }
+                (Field::Sent, Change::Step(d, _)) => {
+                    n.ops.channel = step(n.ops.channel as i64, *d, 1, 0, 15) as u8;
                 }
                 (Field::NoteMute, Change::Set(t)) => n.ops.mute = switch(t)?,
                 (Field::NoteMute, Change::Step(d, _)) => n.ops.mute ^= d % 2 != 0,

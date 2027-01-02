@@ -1605,6 +1605,8 @@ fn notes(r: &mut Rows) {
     r.add("notes.repeats-up", &["E"], "More repeats", "Repeat the selected notes inside their length", N(Note::Operate(Change::Repeats(1))));
     r.add("notes.repeats-down", &["Shift+E"], "Fewer repeats", "Take away a repeat", N(Note::Operate(Change::Repeats(-1))));
     r.add("notes.condition-next", &["O"], "Next playing condition", "Play the selected notes on a first pass, a fill and so on", N(Note::Operate(Change::When(1))));
+    r.add("notes.channel-up", &[], "Next channel of notes", "Give the selected notes the next MIDI channel, for note effects, plug-ins and conditions", N(Note::Operate(Change::Channel(1)))).repeats();
+    r.add("notes.channel-down", &[], "Previous channel of notes", "Give the selected notes the MIDI channel before", N(Note::Operate(Change::Channel(-1)))).repeats();
     r.add("notes.condition-previous", &["Shift+O"], "Previous playing condition", "Go back one playing condition", N(Note::Operate(Change::When(-1))));
 
     r.section("Notes: expression", here, 0);

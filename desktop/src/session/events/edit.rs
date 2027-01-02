@@ -808,7 +808,7 @@ impl Session {
     }
 }
 fn act(s: &mut Sheet, ops: Operators) -> Result<()> {
-    ensure!(ops.valid() && !ops.mute, "Invalid operators");
+    ensure!(ops.valid_event() && !ops.mute, "Invalid operators");
     each(s, |e| e.tag_mut().ops = ops);
     Ok(())
 }
