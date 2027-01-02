@@ -5,6 +5,7 @@
 
 use crate::bail;
 use crate::dsp::{pan_matrix, Effect};
+use crate::glide::Glide;
 use crate::project::{Project, Track, EFFECTS};
 use crate::room::{Kernel, Room};
 use crate::util::Result;
@@ -39,6 +40,11 @@ impl Controls {
     }
 }
 
+/// Frames in which a strip goes to what its controls were set to.
+pub fn moment(rate: u32) -> usize {
+    rate as usize / 200
+}
+
 pub fn audible_tracks(p: &Project) -> Vec<bool> {
     let solo = p.tracks.iter().any(|t| t.solo);
     p.tracks
@@ -66,6 +72,11 @@ pub struct Strip {
     open: f32,
     /// It closed in the last block.
     closing: bool,
+    /// What the controls come to: the four gains of a stereo mix, and that of a
+    /// mono one. All are zero where the strip is not heard.
+    gains: Glide<5>,
+    /// It was in the mix of the last block.
+    sounds: bool,
     /// Gains at the start and the end of the next block.
     veil: Option<[f32; 2]>,
     /// The signal behind the inserts, for a host that wants to have it.
@@ -79,7 +90,7 @@ impl Strip {
         self.listened || self.open > 0.0
     }
     fn wanted(&self, any_solo: bool) -> bool {
-        self.audible(any_solo) || self.tapped()
+        self.audible(any_solo) || self.tapped() || self.gains.open()
     }
     /// The tap opens and closes over one block.
     fn tap(&mut self, frames: usize) {
@@ -115,7 +126,19 @@ impl Strip {
     /// the strip is heard, or None where nothing has ever passed through it.
     fn render(&mut self, frames: usize, outputs: usize, solo: bool) -> Option<bool> {
         let strip = self;
-        let audible = strip.controls.audible(solo);
+        let matrix = pan_matrix(strip.controls.pan, strip.channels);
+        let wanted = strip.controls.audible(solo);
+        let volume = if wanted { strip.controls.volume } else { 0.0 };
+        strip.gains.aim(match wanted {
+            true => {
+                let [a, b, c, d] = matrix.map(|x| x * volume);
+                [a, b, c, d, volume]
+            }
+            false => [0.0; 5],
+        });
+        // Still heard while it closes.
+        let audible = strip.gains.open();
+        strip.sounds = audible;
         let tapped = strip.tapped();
         strip.closing = false;
         // Let stateful processors decay through silence instead of freezing
@@ -133,6 +156,13 @@ impl Strip {
             }
         }
         let input = &mut strip.input[..frames * strip.channels];
+        if let Some([from, to]) = strip.veil.filter(|_| !strip.effects.is_empty()) {
+            // An echo would say a step again later.
+            for (i, f) in input.chunks_exact_mut(strip.channels).enumerate() {
+                let gain = from + (to - from) * (i + 1) as f32 / frames as f32;
+                f.iter_mut().for_each(|x| *x *= gain);
+            }
+        }
         for effect in &mut strip.effects {
             effect.process(input, strip.channels);
         }
@@ -144,8 +174,6 @@ impl Strip {
         if let Some(ear) = &mut strip.ear {
             ear[..input.len()].copy_from_slice(input);
         }
-        let matrix = pan_matrix(strip.controls.pan, strip.channels);
-        let volume = strip.controls.volume;
         for (input, frame) in input
             .chunks_exact(strip.channels)
             .zip(stem.chunks_exact_mut(2))
@@ -155,6 +183,16 @@ impl Strip {
                 input[1] as f64
             } else {
                 0.0
+            };
+            let (matrix, volume) = match strip.gains.moving() {
+                true => {
+                    let [a, b, c, d, mono] = strip.gains.next();
+                    match outputs {
+                        1 => (matrix, mono),
+                        _ => ([a, b, c, d], 1.0),
+                    }
+                }
+                false => (matrix, volume),
             };
             if outputs == 1 {
                 // Mono mixes skip panning. Keep the room return stereo.
@@ -287,6 +325,8 @@ impl BlockMixer {
                 listened: false,
                 open: 0.0,
                 closing: false,
+                gains: Glide::new(moment(rate)),
+                sounds: false,
                 veil: None,
                 ear: None,
                 spent: Default::default(),
@@ -348,14 +388,25 @@ impl BlockMixer {
         // The last block of a tap that has closed is still to be heard.
         (strip.open > 0.0 || strip.closing).then(|| &strip.cue[..self.valid_frames * 2])
     }
-    /// Go on with the taps of another mixer for the same tracks.
-    pub fn follow(&mut self, old: &Self) {
-        (0..self.strips.len()).for_each(|i| self.follow_track(i, old));
-    }
-    /// The same for one track.
+    /// Go on with the tap and the gains that a track had in another mixer.
     pub fn follow_track(&mut self, track: usize, old: &Self) {
         if let (Some(new), Some(old)) = (self.strips.get_mut(track), old.strips.get(track)) {
             new.open = old.open;
+            new.gains.follow(&old.gains);
+        }
+    }
+    /// The gains that a track has reached: those of the stereo mix, and that of
+    /// a mono one.
+    pub fn gains(&self, track: usize) -> Option<[f64; 5]> {
+        self.strips.get(track)?.gains.place()
+    }
+    /// Let a track go on from other gains, or begin where its controls are.
+    pub fn stand(&mut self, track: usize, at: Option<[f64; 5]>) {
+        if let Some(strip) = self.strips.get_mut(track) {
+            match at {
+                Some(at) => strip.gains.hold(at),
+                None => strip.gains.forget(),
+            }
         }
     }
     /// What the inserts and the room of a track still hold sounds on in this
@@ -480,10 +531,9 @@ impl BlockMixer {
 
     /// Add up the strips in their order, after `played`.
     pub fn sum(&mut self) -> &[f32] {
-        let solo = self.soloed();
         let master = &mut self.master[..self.valid_frames * 2];
         master.fill(0.0);
-        for strip in self.strips.iter().filter(|s| s.audible(solo)) {
+        for strip in self.strips.iter().filter(|s| s.sounds) {
             for (sum, sample) in master.iter_mut().zip(&strip.stem) {
                 *sum += *sample;
             }

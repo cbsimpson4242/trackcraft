@@ -32,7 +32,7 @@ fn song(frames: u64) -> Result<Session> {
     s.tracks.push(t);
     Ok(s)
 }
-fn steepest(x: &[f32]) -> f32 {
+pub(super) fn steepest(x: &[f32]) -> f32 {
     let step = |k: usize| {
         let side: Vec<f32> = x.iter().skip(k).step_by(2).copied().collect();
         side.windows(2)
