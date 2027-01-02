@@ -139,11 +139,11 @@ impl Studio {
         from: usize,
         sent: &[audio::Sent],
     ) -> Vec<(f64, LiveMidi)> {
-        let channel = self.now.session.tracks[i].lane.midi.input.channel;
+        let input = &self.now.session.tracks[i].lane.midi.input;
         let mut out: Vec<(f64, LiveMidi)> = vec![];
         for s in sent.iter().filter(|s| s.track == from) {
             session::midi_messages(s.data, |m| {
-                if channel.is_none_or(|c| c == m.channel() % 16) {
+                if input.channel.is_none_or(|c| c == m.channel() % 16) && input.takes(m) {
                     out.push((s.frame as f64, m));
                 }
             });
@@ -243,10 +243,7 @@ impl Studio {
     pub(in crate::studio) fn monitor_step(&mut self, i: usize, d: i32) -> Result<()> {
         let all = Monitor::ALL;
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
-        ensure!(
-            t.lane.records(Holds::Audio),
-            "Notes are heard through MIDI cue on F4"
-        );
+        let [notes, audio] = Holds::ALL.map(|k| t.lane.records(k));
         let at = all.iter().position(|m| *m == t.lane.record.monitor);
         let next = all[(at.unwrap_or(0) as i32 + d).rem_euclid(3) as usize];
         self.arrange_mark("Monitoring of the track", |s| {
@@ -254,6 +251,9 @@ impl Studio {
             Ok(())
         })?;
         self.status = match (next, self.panel.listen) {
+            (Monitor::Off, _) if notes => "What is played for this track is recorded, but not heard".into(),
+            (Monitor::On, _) if notes && !audio => "Always heard while keys are played   •   Needs MIDI cue on F4 or the piano".into(),
+            (Monitor::Auto, _) if notes && !audio => "Heard while it is armed, or selected with nothing armed".into(),
             (Monitor::Off, _) => "This input is not heard".into(),
             (_, false) => "Turn on Monitor on the Takes page to hear inputs. Use headphones".into(),
             (m, _) => format!("Monitor {}   •   Use headphones", m.name()),

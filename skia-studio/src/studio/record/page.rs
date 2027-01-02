@@ -76,10 +76,8 @@ impl Studio {
             let text = c.map_or("All".into(), |c| (c + 1).to_string());
             all.push(tool(g, "Channel", text, c.is_some()));
         }
-        if !of(Holds::Notes) || of(Holds::Audio) {
-            let m = t.map_or(Monitor::Auto, |t| t.lane.record.monitor);
-            all.push(tool(g, "Heard", m.name(), m == Monitor::On));
-        }
+        let m = t.map_or(Monitor::Auto, |t| t.lane.record.monitor);
+        all.push(tool(g, "Heard", m.name(), m != Monitor::Auto));
         all
     }
     pub(in crate::studio) fn track_record_tool(&mut self, k: usize, d: i32) -> Result<()> {

@@ -1668,7 +1668,7 @@ impl Studio {
         if key.is_some() {
             self.midi.listened();
         }
-        let live = key.is_some() && self.hand_answers();
+        let live = key.is_some() && self.hand_answers_here();
         if key.is_some() && !live && self.cue().is_none() {
             match audio::audition::Cue::through(&self.rig(), self.now.session.chosen) {
                 Ok(cue) => self.midi.idle_cue = Some(cue),
@@ -1697,7 +1697,7 @@ impl Studio {
             velocity,
         });
         for message in off.into_iter().chain(on) {
-            if self.hand_play(None, message, Instant::now()) {
+            if self.hand_sample(message) {
                 continue;
             }
             let Some(cue) = self.cue() else { return };
@@ -1913,12 +1913,9 @@ impl Studio {
 
     /// Whether a track listens to a message from an open port.
     pub(super) fn hears(&self, track: usize, slot: usize, m: LiveMidi) -> bool {
-        if slot == piano::SLOT {
-            return true;
-        }
-        let port = self.control.ports.id_of(slot);
+        let port = (slot != piano::SLOT).then(|| self.control.ports.id_of(slot));
         let t = self.now.session.tracks.get(track);
-        t.is_none_or(|t| t.lane.midi.input.hears(port, m.channel()))
+        t.is_none_or(|t| t.lane.midi.input.hears(port, m))
     }
     /// Semitones that a full wheel bends the instrument that is heard.
     pub(super) fn bend_range(&self) -> f32 {
@@ -2355,6 +2352,7 @@ impl Studio {
             let mine = self.hears(self.now.track, slot, message);
             let take = self.midi.take.as_ref().map(|t| t.frame(at));
             let raw = message;
+            self.handplay.struck(raw);
             // The board knows which key went down for this one.
             let port = (slot != piano::SLOT).then(|| self.control.ports.id_of(slot));
             let heard = self.midi.monitor || slot == piano::SLOT;
@@ -2376,9 +2374,16 @@ impl Studio {
             if self.midi.take.is_none() && idle {
                 self.tape_midi(at, raw, slot);
             }
-            if (self.midi.monitor || slot == piano::SLOT) && mine {
+            if heard {
+                self.hand_thru(slot, raw);
+            }
+            // With others armed, or switched off, it is not the selected track
+            // that is heard. What has gone down comes up in any case.
+            let down = matches!(raw, LiveMidi::On { velocity: 1.., .. });
+            let here = !down || self.hand_heard().contains(&self.now.track);
+            if heard && mine && here {
                 self.control.external.thru(self.now.track, message);
-                if struck || self.hosted_play(message) {
+                if struck || down && !plain || self.hosted_play(message) {
                     // Heard through its track, or from the plug-in, along with
                     // the song.
                 } else if let Some(cue) = self.cue() {
